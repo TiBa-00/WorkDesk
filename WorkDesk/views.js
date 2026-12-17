@@ -172,6 +172,10 @@ export function viewEmployerSettings(S, e) {
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
+  const starts = [['', 'Aus (Kommen/Gehen stempeln)']];
+  for (let mins = 300; mins <= 720; mins += 15) starts.push([L.minutesToTime(mins), `${L.minutesToTime(mins)} Uhr`]);
+  html += section('Arbeitsbeginn', selectField('defaultStart', 'Standard-Beginn', e.defaultStart || '', starts),
+    'Mit festem Beginn gibt es statt „Kommen“ nur „Gehen“: gebucht wird vom Standard-Beginn bis jetzt, beides vor dem Sichern änderbar. Auch „Manuell eintragen“ ist damit vorausgefüllt. Gebuchte Einträge bleiben jederzeit bearbeitbar.');
   html += reminderSection(e, toggle, selectField, section);
   html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
     'Für Arbeitgeber, die nicht sofort oder nicht den genauen Betrag zahlen (z. B. bar, später). Beim Abrechnen geht die ganze Arbeitszeit aufs Konto, als wäre noch nichts bezahlt. Unter „Zeiterfassung“ erscheint dann der Knopf „€ Geld erhalten“: Betrag eintragen, er wird in Stunden umgerechnet und vom Konto abgezogen.');
