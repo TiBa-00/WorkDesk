@@ -520,3 +520,19 @@ export function readHours(el) {
   return (h * 60 + m) * (el.sign.value === 'minus' ? -1 : 1);
 }
 
+
+/** Stundenanzeige „25,50 von 35,00 h“ mit Balken und Eurobetrag (ohne Stundenlohn). */
+export function hoursMeter(worked, limit, wageCents, rightNote = '') {
+  const dh = L.decimalHours;
+  const over = limit !== null && worked > limit;
+  const pct = limit ? Math.min(100, Math.round(worked / limit * 100)) : 0;
+  const money = wageCents ? `<span class="meter-money">${L.euro(L.payCents(worked, wageCents))}</span>` : '';
+  const left = limit === null ? ''
+    : over ? `<span class="warn">${dh(worked - limit)} h über der Grenze</span>`
+    : `<span>noch ${dh(limit - worked)} h frei</span>`;
+  return `<div class="meter ${over ? 'over' : ''}">
+    <div class="meter-top"><span class="meter-big"><b>${dh(worked)}</b>${limit !== null ? `<span class="meter-of"> von </span><b class="meter-max">${dh(limit)}</b>` : ''}<span class="meter-of"> h</span></span>${money}</div>
+    ${limit !== null ? `<div class="meter-bar"><span style="width:${pct}%"></span></div>` : ''}
+    ${left || rightNote ? `<div class="meter-sub">${left || '<span></span>'}<span>${rightNote}</span></div>` : ''}
+  </div>`;
+}

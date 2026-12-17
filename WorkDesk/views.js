@@ -20,6 +20,7 @@ import {
   navLink,
   navButton,
   shiftMonth,
+  hoursMeter,
 } from './ui.js';
 
 export function closingBase(S, e, m) {
@@ -57,10 +58,11 @@ export function viewClosing(S, e, m) {
   html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}" data-mode="hours">`;
   html += section('Prüfung', checks.length ? checks.map(([t, w]) => `<p class="row-text ${w ? 'warn' : ''}">${t}</p>`).join('') : '<p class="row-text"><span class="ok">✓</span> Alles vollständig.</p>');
   html += section('Monat',
-    row('Gearbeitet', `${dh(b.worked)} h · ${b.list.length} Einträge`)
-    + (b.limit !== null ? row('Monatsgrenze', `${dh(b.limit)} h (≙ ${L.euro(L.payCents(b.limit, b.wage))})`) : '')
-    + row('Stundenlohn', L.euro(b.wage))
-    + row('Überstundenkonto jetzt', L.hours(b.before), b.before < 0 ? 'negative' : 'muted'));
+    hoursMeter(b.worked, b.limit, b.wage, `${b.list.length} ${b.list.length === 1 ? 'Eintrag' : 'Einträge'}`)
+    + `<div class="mini-facts">
+        ${b.limit !== null ? `<span>Grenze ≙ ${L.euro(L.payCents(b.limit, b.wage))}</span>` : ''}
+        <span>Stundenlohn ${L.euro(b.wage)}</span>
+        <span>${e.payLater ? 'Konto' : 'Überstundenkonto'} <b class="${b.before < 0 ? 'negative' : ''}">${L.hours(b.before)}</b></span></div>`);
 
   if (e.payLater) {
     html += section('Buchung',
