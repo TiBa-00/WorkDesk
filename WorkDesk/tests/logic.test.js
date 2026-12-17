@@ -118,12 +118,15 @@ test('Feiertage NRW 2027', () => {
   assert.ok(L.holidays(2027, 'SN').has('2027-11-17'));
 });
 
-test('Ausgleichstage nach Priorität Sa, Fr, Mo …', () => {
+test('Ausgleichstage: Priorität Sa, Fr, Mo …, 2–13 h je Tag, Viertelstunden', () => {
   const e = { ...L.newEmployer('A'), stateCode: 'NW', allocationMaxMinutes: 480 };
   const entries = [{ employerId: e.id, date: '2027-02-06' }]; // Sa belegt
   const a = L.allocateCompensation(e, entries, 2027, 2, 20 * 60);
-  assert.deepEqual(a.map(x => [x.date, x.minutes]), [['2027-02-13', 480], ['2027-02-20', 480], ['2027-02-27', 240]]);
-  const many = L.allocateCompensation(e, entries, 2027, 2, 30 * 8 * 60);
-  assert.equal(many, null);
+  assert.equal(a.error, null);
+  assert.deepEqual(a.items.map(x => [x.date, x.minutes]), [['2027-02-13', 405], ['2027-02-20', 405], ['2027-02-27', 390]]);
+  for (const x of a.items) assert.ok(x.minutes >= 120 && x.minutes <= 780 && x.minutes % 15 === 0);
+  assert.deepEqual(L.allocateCompensation(e, entries, 2027, 2, 90), { items: [], error: 'small' });
+  assert.equal(L.allocateCompensation(e, entries, 2027, 2, 30 * 8 * 60).error, 'days');
+  assert.deepEqual(L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1500).items.map(x => x.minutes), [750, 750]);
   assert.equal(L.specialMinutes(136000, 1700), 4800);
 });

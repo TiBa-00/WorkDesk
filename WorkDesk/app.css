@@ -230,3 +230,7 @@ a.pill-btn { text-decoration: none; }
 .viewer-head .action-btn { background: var(--accent); color: #fff; border-radius: 16px; padding: 6px 14px; }
 #close-paid, #close-euro { background: var(--field); border-radius: 8px; padding: 7px 10px; max-width: 130px; font-weight: 600; }
 .chip.accent-chip { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.special-row { gap: 10px; padding: 0; }
+.special-row .list-row { flex: 1; min-width: 0; }
+.row .del:first-child { margin-left: 0; margin-right: 2px; }
+#alloc-msg[hidden] { display: none !important; }

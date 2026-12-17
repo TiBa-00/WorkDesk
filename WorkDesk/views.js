@@ -78,14 +78,15 @@ export function viewClosing(S, e, m) {
      <p class="row-text hint-credit" id="close-credit" hidden>Nichts wird ausgezahlt. Die gearbeiteten Tage erscheinen im Stundenzettel <b>gelb markiert</b> und werden dem Überstundenkonto gutgeschrieben.</p>`,
     `Immer auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über der Monatsgrenze' : ''}. Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto.`);
 
-  html += `<section id="alloc-section" hidden><h2 class="card-title">Ausgleichstage (vom Konto ausgezahlt)</h2><div class="card">
+  html += `<section id="alloc-section" hidden><h2 class="card-title">Überstundenverrechnung (vom Konto ausgezahlt)</h2><div class="card">
+      <p class="row-text warn small" id="alloc-msg" hidden></p>
       <div id="alloc-list"></div>
       <div class="row"><span>Summe</span><b id="alloc-sum">–</b></div>
       <div class="btn-row"><button class="btn slim" data-action="alloc-regen">Neu verteilen</button><button class="btn slim" data-action="alloc-add">+ Tag</button></div></div>
-      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, höchstens ${dh(e.allocationMaxMinutes || 480)} h pro Tag, in Viertelstunden. Sie stehen auf dem Überstunden-Blatt für deinen Chef, nicht im Stundenzettel.</p></section>`;
+      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, je Tag 2 bis ${dh(Math.min(780, e.allocationMaxMinutes || 480))} h in Viertelstunden. Im Stundenzettel stehen sie als „Überstundenverrechnung“, ohne Uhrzeit.</p></section>`;
 
   html += section('Sonderleistungen in diesem Monat',
-    (specials.map(x => `<div class="row"><span>${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="negative nowrap">-${L.hours(x.minutes)}</span></div>`).join('')
+    (specials.map(x => `<div class="row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button><span class="grow">${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="negative nowrap">-${L.hours(x.minutes)}</span></div>`).join('')
       || '<p class="row-text muted">Keine.</p>')
     + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}" data-date="${monthKey(m)}-${String(Math.min(new Date().getDate(), L.daysInMonth(m.year, m.month))).padStart(2, '0')}">+ Sonderleistung erfassen</button>`,
     'Bereits mit dem Überstundenkonto verrechnet. Sie erscheinen auf dem Überstunden-Blatt für deinen Chef.');
@@ -167,10 +168,10 @@ export function viewEmployerSettings(S, e) {
     + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`,
     'Erscheinen beim Eintragen als Vorschläge für die Bemerkung.');
 
-  html += section('Ausgleichstage',
-    `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
+  html += section('Überstundenverrechnung',
+    `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600, 780].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
     + toggle('allocationOnHolidays', 'Auch an Feiertagen', e.allocationOnHolidays),
-    'Gilt, wenn bei der Abrechnung mehr ausgezahlt als gearbeitet wird. Feiertage nach Bundesland in den Stammdaten.');
+    'Gilt, wenn bei der Abrechnung mehr ausgezahlt als gearbeitet wird. Jeder Tag bekommt mindestens 2 und höchstens 13 Stunden. Feiertage nach Bundesland in den Stammdaten.');
 
   html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
      ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
