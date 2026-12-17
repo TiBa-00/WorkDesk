@@ -28,10 +28,12 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet } from './sheets.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle } from './extras.js';
+import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.10';
+export const APP_VERSION = '1.0';
 
 let state;
 let loadFailed = false;
@@ -142,6 +144,7 @@ function viewHome() {
     const re = employerById(r.employerId);
     html += `<a class="running" href="#/a/${re.id}"><span class="pulse"></span><span class="grow">Eingestempelt bei <b>${esc(re.name)}</b> seit ${L.timeOfDate(new Date(r.rawStart))}</span><span class="chev">›</span></a>`;
   }
+  html += homeHints(S());
   const now = L.currentMonth(new Date());
   const list = activeEmployers().map(e => {
     const minutes = L.entriesInMonth(state.entries, e.id, now.year, now.month).reduce((s, x) => s + L.entryMinutes(x), 0);
@@ -215,7 +218,8 @@ function viewEmployer(e) {
     ${closingInfo(e, viewMonth)}`);
   const yearBox = section('Jahresabrechnung', `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${viewYear}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
     <a class="btn table-btn" href="#/a/${e.id}/jahr/${viewYear}">${TABLE_ICON}Tabelle ${viewYear}<span class="chev">›</span></a>
-    ${docButtons('year')}`,
+    ${docButtons('year')}
+    ${yearClosingInfo(S(), e, viewYear)}`,
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   html += paymentsSection(S(), e, viewYear);
@@ -235,8 +239,8 @@ const docButtons = scope => `<div class="doc-row"><button class="btn doc-btn" da
 function closingInfo(e, m) {
   const reports = L.reportsFor(state.reports, e.id, m.year, m.month);
   const last = reports.at(-1);
-  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Abrechnung fertig</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
-    + `<a class="btn primary tint closing-btn" data-action="start-closing" data-closed="${last ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung fertig machen</a>`;
+  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Abrechnung erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
+    + `<a class="btn primary tint closing-btn" data-action="start-closing" data-closed="${last ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung erstellen</a>`;
 }
 
 // ---------- Monatsabschluss ----------
@@ -489,13 +493,39 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   store.set(`pdf:${report.id}`, bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
 }
 
+/** Jahresabschluss: Vorschau (Texte änderbar), „Abschließen & senden“ archiviert das PDF als neue Version. */
+async function previewYearClosing(e, year) {
+  const d = R.reportData(state, e, year, 12, true);
+  const build = pdfBuilder(await loadJsPDF(), d);
+  const first = build(null);
+  const viewer = openViewer({
+    title: `Jahresabschluss ${year}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
+    action: {
+      label: 'Abschließen & senden',
+      onClick: cur => {
+        const version = (L.reportsFor(state.reports, e.id, year, 0).at(-1)?.version || 0) + 1;
+        const report = { id: L.uuid(), employerId: e.id, year, month: 0, yearly: true, version, createdAt: new Date().toISOString(),
+          fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf') };
+        pdfCache.set(report.id, cur.bytes);
+        state.reports.push(report);
+        viewer.setShare(cur.blob, report.fileName, `Jahresabschluss ${year} · erstellt`);
+        shareFile(cur.blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+        viewYear = year;
+        commit(`Jahresabschluss ${year}`);
+        render();
+        store.set(`pdf:${report.id}`, cur.bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
+      },
+    },
+  });
+}
+
 // ---------- Sonderleistungen ----------
 
 function openArchived(id) {
   const report = state.reports.find(r => r.id === id);
   const bytes = pdfCache.get(id);
   if (!report || !bytes) return toast('Dieses PDF ist auf diesem Gerät nicht vorhanden.', true);
-  openViewer({ title: `${monthTitle(report)} · Version ${report.version}`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
+  openViewer({ title: `${reportTitle(report)} · Version ${report.version}`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
 }
 
 // ---------- Tabellen ----------
@@ -743,12 +773,7 @@ function entrySheet(existing, stamp, preset = {}) {
       <input name="note" class="note-input" placeholder="Was hast du gemacht?" value="${esc(v.note)}" autocomplete="off">
       ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain" data-note="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}</div>
     <div data-travel ${emp0.travelEnabled ? '' : 'hidden'}>
-      <h2 class="card-title">Fahrt</h2><div class="card">
-        <label class="field"><span>Start</span><input name="from" value="${esc(route.from || 'Zuhause')}"></label>
-        <label class="field stack"><span>Ziele, eins pro Zeile</span><textarea name="stops" rows="2" placeholder="z. B. Druckerei Arnsberg">${esc((route.stops || []).join('\n'))}</textarea></label>
-        <label class="row"><span>Hin- und Rückfahrt</span><input type="checkbox" class="switch" name="roundTrip" ${route.roundTrip !== false ? 'checked' : ''}></label>
-        <label class="field"><span>Kilometer</span><input name="km" inputmode="decimal" placeholder="z. B. 42,6" value="${route.kmTenths ? L.formatAmount(route.kmTenths, 10, 1) : ''}"></label></div>
-      <p class="card-foot">Kilometer bitte vorerst selbst eintragen. Die automatische Routenberechnung folgt.</p></div>
+      <h2 class="card-title">Fahrt</h2>${routeFields(route, state.settings)}</div>
     ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Eintrag löschen</button>' : ''}`;
 
   const form = openSheet({
@@ -775,7 +800,7 @@ function entrySheet(existing, stamp, preset = {}) {
         const kmTenths = L.parseAmount(el.km.value, 10);
         if (kmTenths === null) return 'Bitte die Kilometer prüfen (z. B. 42,6).';
         const stops = el.stops.value.split('\n').map(s => s.trim()).filter(Boolean);
-        if (kmTenths > 0 || stops.length) newRoute = { from: el.from.value.trim() || 'Zuhause', stops, roundTrip: el.roundTrip.checked, kmTenths, manual: true };
+        if (kmTenths > 0 || stops.length) newRoute = { from: el.from.value.trim() || 'Zuhause', stops, roundTrip: el.roundTrip.checked, kmTenths, manual: true, points: routePoints(f) };
       } else if (existing?.route) {
         newRoute = existing.route; // Fahrtdaten bleiben erhalten, auch wenn Fahrtkosten später ausgeschaltet wurden
       }
@@ -810,6 +835,7 @@ function entrySheet(existing, stamp, preset = {}) {
   };
   updateDuration();
   wireTimePickers(form);
+  wireRoute(form, state.settings);
   form.addEventListener('tpchange', updateDuration);
   form.addEventListener('input', updateDuration);
   form.addEventListener('change', ev => {
@@ -917,6 +943,15 @@ const actions = {
     state.settings.presetTexts = state.settings.presetTexts.filter(x => x !== t);
     commit(`Standardtext „${t}“ gelöscht`);
     render();
+  },
+  'year-close': b => {
+    if (b.dataset.closed && !confirm(`Der Jahresabschluss ${b.dataset.year} ist schon erstellt.\n\nNochmal erstellen? Es entsteht eine neue Version, die alte bleibt im Archiv.`)) return;
+    previewYearClosing(employerById(b.dataset.id), Number(b.dataset.year));
+  },
+  'calendar-reminder': b => {
+    const e = employerById(b.dataset.id);
+    shareFile(new Blob([reminderIcs(e)], { type: 'text/calendar' }), L.safeFileName(`WorkDesk Erinnerung ${e.name}`) + '.ics')
+      .catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   },
   'start-closing': b => {
     if (b.dataset.closed && !confirm(`${b.dataset.title} ist schon abgerechnet.\n\nNochmal abrechnen? Es entsteht eine neue Version, die alte bleibt im Archiv, und die Überstunden werden neu gebucht.`)) return;
