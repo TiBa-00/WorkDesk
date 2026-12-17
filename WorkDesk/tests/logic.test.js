@@ -121,12 +121,28 @@ test('Feiertage NRW 2027', () => {
 test('Ausgleichstage: Priorität Sa, Fr, Mo …, 2–13 h je Tag, Viertelstunden', () => {
   const e = { ...L.newEmployer('A'), stateCode: 'NW', allocationMaxMinutes: 480 };
   const entries = [{ employerId: e.id, date: '2027-02-06' }]; // Sa belegt
-  const a = L.allocateCompensation(e, entries, 2027, 2, 20 * 60);
-  assert.equal(a.error, null);
-  assert.deepEqual(a.items.map(x => [x.date, x.minutes]), [['2027-02-13', 405], ['2027-02-20', 405], ['2027-02-27', 390]]);
-  for (const x of a.items) assert.ok(x.minutes >= 120 && x.minutes <= 780 && x.minutes % 15 === 0);
+  for (let run = 0; run < 200; run++) {
+    const a = L.allocateCompensation(e, entries, 2027, 2, 20 * 60);
+    assert.equal(a.error, null);
+    assert.deepEqual(a.items.map(x => x.date), ['2027-02-13', '2027-02-20', '2027-02-27']);
+    assert.equal(a.items.reduce((s, x) => s + x.minutes, 0), 1200);
+    for (const x of a.items) assert.ok(x.minutes >= 120 && x.minutes <= 480 && x.minutes % 15 === 0, String(x.minutes));
+    assert.equal(new Set(a.items.map(x => x.minutes)).size, 3, 'ungleichmäßig: ' + a.items.map(x => x.minutes));
+  }
+  // krumme Minuten: Rest landet auf einem Tag, Summe stimmt, nie über dem Maximum
+  for (let run = 0; run < 200; run++) {
+    const a = L.allocateCompensation(e, entries, 2027, 2, 1007);
+    assert.equal(a.items.reduce((s, x) => s + x.minutes, 0), 1007);
+    for (const x of a.items) assert.ok(x.minutes >= 120 && x.minutes <= 480);
+  }
   assert.deepEqual(L.allocateCompensation(e, entries, 2027, 2, 90), { items: [], error: 'small' });
   assert.equal(L.allocateCompensation(e, entries, 2027, 2, 30 * 8 * 60).error, 'days');
-  assert.deepEqual(L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1500).items.map(x => x.minutes), [750, 750]);
+  // 25 h bei max. 13 h: 2 Tage, nur 750/750 oder 720/780 usw. möglich – nie gleich, wenn es anders geht
+  for (let run = 0; run < 100; run++) {
+    const m = L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1500).items.map(x => x.minutes);
+    assert.equal(m[0] + m[1], 1500); assert.ok(m.every(x => x <= 780 && x >= 120)); assert.notEqual(m[0], m[1]);
+  }
+  // Grenzfall: 26 h bei max. 13 h geht nur gleichmäßig
+  assert.deepEqual(L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1560).items.map(x => x.minutes), [780, 780]);
   assert.equal(L.specialMinutes(136000, 1700), 4800);
 });
