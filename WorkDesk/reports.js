@@ -63,7 +63,7 @@ const today = () => {
 };
 
 /** Unterschriftsfelder je nach Einstellung des Arbeitgebers; ein einzelnes Feld steht rechts. */
-function signatures(doc, x1, x2, y, d) {
+function signatures(doc, x1, x2, y, d, maxH = 11) {
   const w = (x2 - x1 - 16) / 2;
   doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(110).setLineWidth(0.3);
   if (d.signEmployee !== false) {
@@ -72,7 +72,7 @@ function signatures(doc, x1, x2, y, d) {
     doc.text('Datum, Unterschrift Mitarbeiter', x, y + 4);
     if (d.signature) {
       doc.setFontSize(10).setTextColor(0).text(today(), x + 1, y - 1.6);
-      drawSignature(doc, d.signature, x + 24, y, w - 26, 15);
+      drawSignature(doc, d.signature, x + 24, y, Math.min(w - 26, 46), maxH); // nicht in den Text darüber ragen
       doc.setFontSize(8.5).setTextColor(110);
     }
   }
@@ -253,7 +253,7 @@ export function addOvertimePage(doc, d) {
     const rh = Math.min(6.6, 95 / o.banked.length);
     for (const e of o.banked) {
       const p = L.parseDate(e.date);
-      if (d.previewMarks && e.splitPart) doc.setFillColor(...SPLIT_FILL).rect(mx, y, W - 2 * mx, rh, 'F');
+      if (d.previewMarks) doc.setFillColor(...SPLIT_FILL).rect(mx, y, W - 2 * mx, rh, 'F'); // Vorschau: alle verschobenen Tage orange
       const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, e.note || '', L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))];
       x = mx;
       cols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + rh - 1.8, a); x += w; });
@@ -373,7 +373,7 @@ export function sauerwaldPDF(jsPDF, d) {
   [['Von', 2], ['Bis', 3], ['Stunden', 4], ['8+?', 5], ['Nachtst.', 6]].forEach(([t, i]) => doc.text(t, xs[i] + 1.5, top - 1.6));
   for (let day = 1; day <= rows; day++) {
     const fill = d.credited && days.has(day) ? CREDIT_FILL : d.previewMarks && alloc.has(day) ? ALLOC_FILL
-      : d.previewMarks && d.entries.some(x => x.splitPart && L.parseDate(x.date).day === day) ? SPLIT_FILL : null;
+      : d.previewMarks && (d.bankedDays?.includes(day) || d.entries.some(x => x.splitPart && L.parseDate(x.date).day === day)) ? SPLIT_FILL : null;
     if (fill) doc.setFillColor(...fill).rect(xs[1], top + (day - 1) * h, xs[7] - xs[1], h, 'F');
   }
   doc.setLineWidth(0.45);
@@ -475,7 +475,7 @@ export function monthlyPDF(jsPDF, d) {
     const a = alloc.get(day);
     if (d.credited && e) doc.setFillColor(...CREDIT_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
     else if (d.previewMarks && a) doc.setFillColor(...ALLOC_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
-    else if (d.previewMarks && e?.split) doc.setFillColor(...SPLIT_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
+    else if (d.previewMarks && (e?.split || d.bankedDays?.includes(day))) doc.setFillColor(...SPLIT_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
     doc.setFont('helvetica', e || a ? 'bold' : 'normal').setFontSize(9).setTextColor(weekend && !e && !a ? 140 : 0);
     x = mx;
     cellText(doc, String(day), x, cols[0][1], y, 'right'); x += cols[0][1];
@@ -515,7 +515,7 @@ export function monthlyPDF(jsPDF, d) {
   doc.text('Betrag', 125, y + 1.5);
   doc.text(L.euro(d.credited ? 0 : L.payCents(total, d.wageCents)), W - mx, y + 1.5, { align: 'right' });
 
-  signatures(doc, mx, W - mx, 268, d);
+  signatures(doc, mx, W - mx, 268, d, Math.max(6, Math.min(11, 268 - (y + 4))));
   footer(doc, `${d.employer.name} · ${texts.title} ${L.MONTH_NAMES[d.month - 1]} ${d.year}`);
   return doc;
 }
