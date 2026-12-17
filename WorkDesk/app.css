@@ -290,3 +290,7 @@ table.grid td.time { line-height: 1.25; font-size: 12.5px; }
 table.grid.wide th { font-size: 11px; }
 .text-hit.added { border-style: solid; background: color-mix(in srgb, #2e9d4f 22%, transparent); border-color: #2e9d4f; }
 .viewer-body .pdf-wrap { cursor: text; }
+.viewer-tools [data-viewer-reset][hidden] { display: none; }
+.viewer-tools { flex-wrap: nowrap; height: 56px; box-sizing: border-box; }
+.viewer-tools .mini-btn { flex: 0 0 auto; white-space: nowrap; }
+.viewer-tools .hint { flex: 1; min-width: 0; font-size: 12px; line-height: 1.25; }
