@@ -10,7 +10,7 @@ export const DEFAULT_EMPLOYER = {
   name: '', street: '', postalCode: '', city: '',
   contactPerson: '', contractReference: '', costCenter: '',
   stateCode: 'NW', color: 'blue',
-  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '',
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '', quarterHours: true,
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
@@ -276,10 +276,16 @@ export function minutesToTime(minutes) {
 
 export const timeOfDate = date => minutesToTime(date.getHours() * 60 + date.getMinutes());
 
-/** Viertelstunden-Rundung für eine Uhrzeit "HH:MM" (Regel wie roundToQuarterHour). */
-export function roundTime(text) {
+/** Abrechnungstakt eines Arbeitgebers in Minuten: 15 (Viertelstunden, Standard) oder 1 (minutengenau). */
+export const unit = employer => (employer?.quarterHours === false ? 1 : 15);
+/** Auf den Takt abrunden. */
+export const floorUnit = (minutes, step = 15) => Math.floor(minutes / step) * step;
+
+/** Viertelstunden-Rundung für eine Uhrzeit "HH:MM" (Regel wie roundToQuarterHour); minutengenau bei employer.quarterHours === false. */
+export function roundTime(text, employer) {
   const m = timeToMinutes(text);
   if (m === null) return '';
+  if (unit(employer) === 1) return minutesToTime(m);
   const rest = m % 15;
   return minutesToTime(rest < 8 ? m - rest : m + 15 - rest);
 }
@@ -339,7 +345,7 @@ export function monthLimitMinutes(employer, year, month) {
   const s = settingsFor(employer, year, month);
   if (!s || !(s.limitValue > 0)) return null; // Grenze 0 = keine Grenze eingetragen
   const raw = s.limitKind === 'hours' ? s.limitValue : minutesWithin(s.limitValue, s.hourlyWageCents);
-  return raw === null ? null : floorQuarter(raw);
+  return raw === null ? null : floorUnit(raw, unit(employer));
 }
 
 /** Auf volle Viertelstunden abrunden (damit eine Grenze nie überschritten wird). */
@@ -377,7 +383,7 @@ export const SPLIT_KEEP_MIN = 360; // ein geteilter Tag behält mindestens 6 h a
  * mindestens 6 h bleiben auf dem Stundenzettel (Beginn bis Beginn+x), der Rest geht aufs Überstundenkonto.
  * Ergebnis: { keep, bank, minutes, split: null | { date, keep: Minuten auf dem Zettel } }
  */
-export function pickPaidDays(entries, target) {
+export function pickPaidDays(entries, target, step = 15) {
   const byDate = new Map();
   for (const e of entries) byDate.set(e.date, [...(byDate.get(e.date) || []), e]);
   const days = [...byDate].map(([date, list]) => ({ date, list, minutes: list.reduce((s, e) => s + entryMinutes(e), 0) }))
@@ -397,7 +403,7 @@ export function pickPaidDays(entries, target) {
   days.forEach((d, i) => {
     if (d.list.length !== 1 || d.minutes <= SPLIT_KEEP_MIN || best.minutes === target) return;
     for (const [s, idx] of reachOf(i)) {
-      const part = Math.min(d.minutes - 15, floorQuarter(target - s));
+      const part = Math.min(d.minutes - step, floorUnit(target - s, step));
       if (part >= SPLIT_KEEP_MIN && s + part > best.minutes) best = { minutes: s + part, idx: [...idx, i], split: { date: d.date, keep: part } };
     }
   });
