@@ -28,12 +28,12 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.2';
 
 let state;
 let loadFailed = false;
@@ -307,6 +307,10 @@ function readClosing(e, m) {
   if (paid === null) return document.getElementById('closing').dataset.mode === 'euro'
     ? 'Bitte den Betrag in Euro als Zahl eintragen (und einen Stundenlohn hinterlegen).'
     : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
+  // Weniger als gearbeitet: nur ganze Tage auf den Stundenzettel, der Rest aufs Konto (Überstundenblatt).
+  const target = paid;
+  const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid) : null;
+  if (pick) paid = pick.minutes;
   let diff = b.worked - paid;
   let need = Math.max(0, -diff);
   // Unter 2 h kann kein Tag erzeugt werden: ohne selbst eingetragenen Tag bleibt der Rest auf dem Konto.
@@ -319,7 +323,7 @@ function readClosing(e, m) {
     need = 0;
   }
   return {
-    ...b, paid, diff, after: b.before + diff, need, held, capped,
+    ...b, paid, target, banked: pick?.bank || [], split: pick?.split || null, dayCount: pick ? pick.keep.length + pick.bank.length : 0, diff, after: b.before + diff, need, held, capped,
     allocations: need ? closingAlloc.items.filter(a => a.date && a.minutes > 0).map(a => ({ date: a.date, minutes: a.minutes })) : [],
     credited: paid === 0 && b.worked > 0,
     note: document.getElementById('close-note')?.value.trim() || '',
@@ -370,7 +374,9 @@ function updateClosing(fromAllocInput = false) {
   document.getElementById('close-credit').hidden = !c.credited;
   // Nur der gerade gültige Vorschlag ist hervorgehoben; passt keiner, dann „Eigener Wert“.
   const chips = [...document.querySelectorAll('#closing [data-action="set-paid"].chip')];
-  const hit = chips.find(x => Number(x.dataset.min) === c.paid + c.held);
+  const hit = chips.find(x => Number(x.dataset.min) === (c.target ?? c.paid) + c.held);
+  const days = document.getElementById('close-days');
+  if (days) { days.innerHTML = bankedInfo(c); days.hidden = !c.banked?.length && !c.split; }
   chips.forEach(x => x.classList.toggle('selected', x === hit));
   const overSel = host.dataset.over === '1' && c.limit !== null && c.paid > c.limit;
   document.querySelector('#closing [data-action="custom-paid"]').classList.toggle('selected', !hit && !overSel);
@@ -412,6 +418,8 @@ function closingData(e, m, c) {
   }
   d.allocations = c.allocations;
   d.credited = c.credited;
+  const { kept, banked } = L.sheetEntries(d.entries, c);
+  d.entries = kept;
   d.payLater = !!e.payLater;
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
@@ -428,7 +436,7 @@ function closingData(e, m, c) {
   }
   d.overtime = {
     before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
-    allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note,
+    allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note, banked,
     date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
   };
   return d;
@@ -477,7 +485,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   const report = {
     id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version, createdAt: now,
     workedMinutes: c.worked, paidMinutes: c.paid, wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
-    allocations: c.allocations, credited: c.credited,
+    allocations: c.allocations, credited: c.credited, banked: c.banked, split: c.split,
     fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
   };
   pdfCache.set(report.id, bytes);
