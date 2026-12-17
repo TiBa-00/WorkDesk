@@ -225,6 +225,8 @@ export function viewSettings(S) {
     + section('Fahrtkosten', `<label class="field"><span>Heimatadresse</span><input data-setting="homeAddress" data-label="Heimatadresse" value="${esc(S.state.settings.homeAddress)}" autocomplete="street-address"></label>`,
       'Standard-Startadresse für Fahrten.')
     + section('Rundungsregel', `<p class="row-text">Beim Stempeln werden Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
-    + section('Info', row('Version', S.version) + row('Speicher', S.persisted ? 'dauerhaft' : 'normal'));
+    + section('Info', row('Version', S.version) + row('Speicher', S.persisted ? 'dauerhaft' : 'normal')
+      + `<button class="btn" data-action="check-update">Nach Update suchen</button>`,
+      'Lädt die neueste Version der App. Deine Daten bleiben dabei erhalten.');
 }
 
