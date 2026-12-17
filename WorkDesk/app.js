@@ -28,12 +28,12 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.3.1';
+export const APP_VERSION = '1.4';
 
 let state;
 let loadFailed = false;
@@ -213,7 +213,7 @@ function viewEmployer(e) {
     const wage = L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0;
     stats += `<div class="row"><span>Konto (noch nicht bezahlt)</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal > 0 ? ` <small class="muted">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
   } else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
-  html += section(monthTitle(now), stats);
+  html += e.monthlyReportRequired ? section(monthTitle(now), stats) : section(`Jahr ${now.year}`, yearCard(S(), e, now.year) + stats.slice(stats.indexOf('<div class="row">') >= 0 ? stats.indexOf('<div class="row">') : stats.length));
 
   // Monat und Jahr
   const monthBox = section('Monat', `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>
