@@ -234,3 +234,38 @@ a.pill-btn { text-decoration: none; }
 .special-row .list-row { flex: 1; min-width: 0; }
 .row .del:first-child { margin-left: 0; margin-right: 2px; }
 #alloc-msg[hidden] { display: none !important; }
+
+/* ---------- 0.8.1: Arbeitgeberseite und Tabellen ---------- */
+.btn.table-btn { display: flex; align-items: center; gap: 12px; text-align: left; font-size: 19px; padding: 16px 16px; background: var(--accent); color: #fff; }
+.btn.table-btn svg { width: 26px; height: 26px; flex: 0 0 auto; }
+.btn.table-btn .chev { margin-left: auto; color: #fff; opacity: .85; font-size: 26px; }
+.mini-row { display: flex; gap: 8px; justify-content: flex-end; padding: 0 0 12px; }
+.card > .mini-row { border-top: 0; }
+.mini-btn { border: 1px solid var(--sep); background: transparent; color: var(--accent); font: inherit; font-size: 14px; font-weight: 600; padding: 6px 16px; border-radius: 16px; cursor: pointer; }
+.card > .btn.table-btn + .mini-row { margin-top: -4px; }
+/* Vorschläge bei der Auszahlung: nur der aktive ist hervorgehoben */
+.chip.plain.selected { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.chip.accent-chip { border-color: var(--sep); color: inherit; font-weight: 400; }
+.chip.accent-chip.selected { border-color: var(--accent); }
+
+/* Tabellen: klare Zeilen, Arbeitstage abgesetzt, im dunklen Modus gut lesbar */
+:root { --row-alt: #f7f7fa; --row-work: color-mix(in srgb, var(--accent) 9%, #fff); --grid-line: #e2e2e8; --head-bg: #f0f0f5; }
+@media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) { --row-alt: #232326; --row-work: color-mix(in srgb, var(--accent) 22%, #1c1c1e); --grid-line: #3a3a3e; --head-bg: #2c2c2e; } }
+:root[data-appearance="dark"] { --row-alt: #232326; --row-work: color-mix(in srgb, var(--accent) 22%, #1c1c1e); --grid-line: #3a3a3e; --head-bg: #2c2c2e; }
+.table-wrap { box-shadow: inset 0 0 0 1px var(--grid-line); }
+table.grid th { background: var(--head-bg); color: var(--text); opacity: .85; position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--grid-line); }
+table.grid td { border-bottom: 1px solid var(--grid-line); }
+table.grid tbody tr.empty:nth-child(even) td { background: var(--row-alt); }
+table.grid tbody tr.empty td { color: var(--muted); }
+table.grid tbody tr.empty.weekend td.day { opacity: .5; }
+table.grid tbody tr[data-action="edit-entry"] td, table.grid tbody tr[data-action="toggle-select"] td { background: var(--row-work); }
+table.grid tbody tr[data-action="edit-entry"] td:first-child, table.grid tbody tr[data-action="toggle-select"] td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+table.grid tbody tr[data-action]:active td { filter: brightness(.92); }
+table.grid tr.picked td { background: color-mix(in srgb, var(--accent) 38%, var(--card)) !important; }
+table.grid tr.month-head td { background: var(--head-bg); border-top: 1px solid var(--grid-line); }
+table.grid tfoot td { background: var(--head-bg); border-top: 2px solid var(--accent); }
+table.grid.summary tbody tr:nth-child(even) td { background: var(--row-alt); }
+.box { box-shadow: inset 0 0 0 2px var(--muted); }
+.box.on { background: var(--accent); box-shadow: inset 0 0 0 4px var(--accent), inset 0 0 0 6px #fff; }
+.btn.primary.tint { background: color-mix(in srgb, var(--accent) 16%, var(--card)); color: var(--accent); }
+table.grid td.note { word-break: normal; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }

@@ -170,3 +170,33 @@ export function overtimeSheet(ctx, emp, mode) {
   });
 }
 
+
+export function customPaidSheet(b, apply) {
+    const form = openSheet({
+      title: 'Eigener Wert', submitLabel: 'Übernehmen',
+      body: `<div class="card">
+          <label class="field"><span>Angabe in</span><select name="mode"><option value="hours">Stunden</option><option value="euro">Euro</option></select></label>
+          <label class="field"><span>Ausgezahlt</span><input name="value" inputmode="decimal" placeholder="z. B. 30 oder 30,5" autocomplete="off"></label>
+          <div class="row"><span>Ergibt</span><b id="custom-result">–</b></div></div>
+        <p class="card-foot">Gearbeitet: ${L.decimalHours(b.worked)} h${b.limit !== null ? ` · Grenze: ${L.decimalHours(b.limit)} h (${L.euro(L.payCents(b.limit, b.wage))})` : ''}. Es wird auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über die Grenze ausgezahlt' : ''}.</p>`,
+      onSubmit: f => {
+        const mode = f.elements.mode.value;
+        const value = L.parseAmount(f.elements.value.value, mode === 'euro' ? 100 : 60);
+        if (value === null || f.elements.value.value.trim() === '') return 'Bitte eine Zahl eintragen.';
+        if (mode === 'euro' && !b.wage) return 'Für diesen Monat ist kein Stundenlohn hinterlegt.';
+        apply(mode, L.formatAmount(value, mode === 'euro' ? 100 : 60, 2));
+      },
+    });
+    const update = () => {
+      const mode = form.elements.mode.value;
+      const value = L.parseAmount(form.elements.value.value, mode === 'euro' ? 100 : 60);
+      const out = form.querySelector('#custom-result');
+      if (value === null || form.elements.value.value.trim() === '' || (mode === 'euro' && !b.wage)) { out.textContent = '–'; return; }
+      let min = L.floorQuarter(mode === 'euro' ? Math.floor(value * 60 / b.wage) : value);
+      if (b.limit !== null) min = Math.min(min, b.limit);
+      out.textContent = `${L.decimalHours(min)} h · ${L.euro(L.payCents(min, b.wage))}`;
+    };
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    form.elements.value.focus();
+  }
