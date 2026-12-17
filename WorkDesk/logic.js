@@ -118,7 +118,9 @@ export function normalizeData(raw = {}) {
       .map(e => ({ ...DEFAULT_ENTRY, ...e, id: e.id || uuid(), history: Array.isArray(e.history) ? e.history : [] })),
     overtime: list(raw.overtime)
       .filter(t => typeof t.employerId === 'string' && Number.isFinite(t.minutes))
-      .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null })),
+      .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null,
+        kind: t.kind || 'correction', reportKey: t.reportKey || null })),
+    reports: list(raw.reports).filter(r => typeof r.employerId === 'string' && Number.isInteger(r.year)).map(r => ({ ...r })),
     running: raw.running && typeof raw.running.employerId === 'string' && raw.running.rawStart ? { ...raw.running } : null,
     settings: normalizeSettings(raw.settings),
   };
@@ -141,13 +143,13 @@ export function normalizeState(raw) {
 
 export function backupData(state) {
   return JSON.parse(JSON.stringify({
-    employers: state.employers, entries: state.entries, overtime: state.overtime, running: state.running, settings: state.settings,
+    employers: state.employers, entries: state.entries, overtime: state.overtime, reports: state.reports, running: state.running, settings: state.settings,
   }));
 }
 
 /** Eine Sicherungsdatei mit allen Daten. "files" nimmt später die PDFs auf. */
-export function makeBackup(state, now = new Date()) {
-  return { app: 'WorkDesk', format: BACKUP_FORMAT, createdAt: now.toISOString(), data: backupData(state), files: [] };
+export function makeBackup(state, now = new Date(), files = []) {
+  return { app: 'WorkDesk', format: BACKUP_FORMAT, createdAt: now.toISOString(), data: backupData(state), files };
 }
 
 export function parseBackup(text) {
@@ -160,7 +162,8 @@ export function parseBackup(text) {
     throw new Error('Diese Sicherung stammt aus einer neueren WorkDesk-Version. Bitte die App zuerst neu laden.');
   }
   const created = new Date(raw.createdAt);
-  return { createdAt: isNaN(created) ? null : created.toISOString(), data: normalizeData(raw.data), files: raw.files || [] };
+  const files = (Array.isArray(raw.files) ? raw.files : []).filter(f => f && typeof f.reportId === 'string' && typeof f.base64 === 'string');
+  return { createdAt: isNaN(created) ? null : created.toISOString(), data: normalizeData(raw.data), files };
 }
 
 /** Immer derselbe Name, damit die neue Sicherung die alte im Ordner ersetzt. Das Datum steht in der Datei. */
@@ -316,5 +319,68 @@ export function exampleData(employer, now = new Date()) {
       ...DEFAULT_ENTRY, id: uuid(), employerId: employer.id, date, start, end, breakMinutes, note, createdAt: at, updatedAt: at, history: [], example: true,
     })),
     monthSetting: { ...DEFAULT_MONTH, year: 2026, month: 10, hourlyWageCents: 1700, updatedAt: at, example: true },
+  };
+}
+
+// ---------- Monatsabschluss ----------
+
+export const closingKey = (employerId, year, month) => `${employerId}:${year}-${String(month).padStart(2, '0')}`;
+
+/** Kontostand ohne die Buchungen eines (früheren) Abschlusses desselben Monats. */
+export function overtimeBalanceExcept(employer, overtime, reportKey) {
+  return overtimeBalance(employer, overtime.filter(t => t.reportKey !== reportKey));
+}
+
+export function reportsFor(reports, employerId, year, month) {
+  return reports.filter(r => r.employerId === employerId && r.year === year && r.month === month).sort((a, b) => a.version - b.version);
+}
+
+export function bytesToBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+export function base64ToBytes(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+const sumBy = (list, f) => list.reduce((s, x) => s + f(x), 0);
+
+/**
+ * Jahresübersicht wie die Numbers-Tabelle: je Monat gearbeitet, ausgezahlt (aus dem Abschluss),
+ * Überstunden (gearbeitet − ausgezahlt) und Bemerkung; dazu Übertrag aus dem Vorjahr und Endstand.
+ */
+export function yearSummary(state, employer, year) {
+  const start = `${year}-01-01`, end = `${year}-12-31`;
+  const ot = state.overtime.filter(t => t.employerId === employer.id);
+  const carryIn = (employer.openingOvertimeMinutes || 0) + sumBy(ot.filter(t => t.date && t.date < start), t => t.minutes);
+  const inYear = ot.filter(t => t.date >= start && t.date <= end);
+  const months = [];
+  for (let month = 1; month <= 12; month++) {
+    const list = entriesInMonth(state.entries, employer.id, year, month);
+    const worked = sumBy(list, entryMinutes);
+    const report = reportsFor(state.reports || [], employer.id, year, month).at(-1) || null;
+    const wage = report?.wageCents ?? settingsFor(employer, year, month)?.hourlyWageCents ?? 0;
+    months.push({
+      month, worked, count: list.length, wage, closed: !!report, note: report?.note || '',
+      paid: report ? report.paidMinutes : null,
+      overtime: report ? report.workedMinutes - report.paidMinutes : null,
+    });
+  }
+  const closed = months.filter(m => m.closed);
+  return {
+    year, months, carryIn,
+    totals: {
+      worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
+      workedCents: sumBy(months, m => payCents(m.worked, m.wage)), paidCents: sumBy(closed, m => payCents(m.paid, m.wage)),
+      overtimeCents: sumBy(closed, m => payCents(m.overtime, m.wage)),
+    },
+    corrections: sumBy(inYear.filter(t => t.kind !== 'closing'), t => t.minutes),
+    endBalance: carryIn + sumBy(inYear, t => t.minutes),
+    wages: [...new Set(months.filter(m => m.wage).map(m => m.wage))],
   };
 }
