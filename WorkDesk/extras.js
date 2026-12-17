@@ -1,6 +1,7 @@
 // Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
 import * as L from './logic.js';
 import { esc, MONTHS, monthTitle, monthKey, fmtDate } from './ui.js';
+import * as store from './store.js';
 
 const pad = n => String(n).padStart(2, '0');
 const icsText = s => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
@@ -109,6 +110,42 @@ export function breakdownHtml(e, entries) {
     `<div class="row"><b>Gesamtverdienst</b><b>${L.euro(r.total)}</b></div>`];
   return `<section><h2 class="card-title">Aufschlüsselung</h2><div class="card">${rows.join('')}</div>
     <p class="card-foot">${r.wages.length > 1 || r.rates.length > 1 ? 'Im Jahr gab es verschiedene Sätze; jeder steht in einer eigenen Zeile.' : 'Stunden und Kilometer mit dem jeweiligen Satz.'}</p></section>`;
+}
+
+/**
+ * Werte löschen – endgültig, auch aus dem Speicher des iPhones (archivierte PDFs).
+ * employerId = null: alle Arbeitgeber (Arbeitgeber und Einstellungen bleiben). removeEmployer: Arbeitgeber ganz entfernen.
+ * Zwei Sicherheitsabfragen. Danach gibt es kein „Rückgängig“.
+ */
+export async function wipe(ctx, employerId, removeEmployer = false) {
+  const st = ctx.state;
+  const emp = st.employers.find(e => e.id === employerId);
+  const what = removeEmployer ? `den Arbeitgeber „${emp.name}“ mit allen Einträgen, Abrechnungen, PDFs und Einstellungen`
+    : emp ? `alle Einträge, Abrechnungen, Überstunden, Sonderleistungen und PDFs von „${emp.name}“ (Name und Einstellungen bleiben)`
+      : 'alle Einträge, Abrechnungen, Überstunden, Sonderleistungen und PDFs aller Arbeitgeber (Arbeitgeber und Einstellungen bleiben)';
+  if (!confirm(`Achtung: Das löscht ${what}.\n\nWeiter?`)) return false;
+  if (!confirm('Wirklich endgültig löschen?\n\nDas lässt sich NICHT rückgängig machen. Tipp: vorher „Alle Daten sichern“.')) return false;
+  const mine = x => employerId === null || x.employerId === employerId;
+  const pdfIds = st.reports.filter(mine).map(r => r.id);
+  st.entries = st.entries.filter(x => !mine(x));
+  st.overtime = st.overtime.filter(x => !mine(x));
+  st.reports = st.reports.filter(x => !mine(x));
+  st.specials = st.specials.filter(x => !mine(x));
+  if (st.running && mine(st.running)) st.running = null;
+  if (removeEmployer) st.employers = st.employers.filter(e => e.id !== employerId);
+  ctx.commit(removeEmployer ? `${emp.name} gelöscht` : 'Werte gelöscht');
+  ctx.purge(pdfIds);
+  const all = employerId === null ? (await store.keys()).filter(k => String(k).startsWith('pdf:')) : pdfIds.map(id => `pdf:${id}`);
+  await Promise.all(all.map(k => store.del(k)));
+  return true;
+}
+
+/** Gefahrenzone (rot) in den Einstellungen. */
+export function dangerZone(e) {
+  return `<section class="danger-zone"><h2 class="card-title">Löschen</h2><div class="card">
+    <button class="btn danger" data-action="wipe-data" ${e ? `data-id="${e.id}"` : ''}>${e ? `Alle Werte von ${esc(e.name)} löschen …` : 'Alle Werte löschen …'}</button>
+    ${e ? `<button class="btn danger" data-action="delete-employer" data-id="${e.id}">Arbeitgeber komplett löschen …</button>` : ''}</div>
+    <p class="card-foot">Kritischer Eingriff mit zwei Sicherheitsabfragen. Gelöschtes ist endgültig weg, auch aus dem Speicher des iPhones, und lässt sich nicht rückgängig machen – außer mit einer vorher gemachten Sicherung.${e ? ' „Alle Werte löschen“ behält den Arbeitgeber mit Namen, Stundenlohn und Einstellungen.' : ' Arbeitgeber, Stundenlöhne und Einstellungen bleiben erhalten.'}</p></section>`;
 }
 
 export { MONTHS };
