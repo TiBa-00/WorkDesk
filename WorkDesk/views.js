@@ -62,7 +62,13 @@ export function viewClosing(S, e, m) {
     + row('Stundenlohn', L.euro(b.wage))
     + row('Überstundenkonto jetzt', L.hours(b.before), b.before < 0 ? 'negative' : 'muted'));
 
-  html += section('Auszahlung',
+  if (e.payLater) {
+    html += section('Buchung',
+      row('Gearbeitet', `${dh(b.worked)} h · ${L.euro(L.payCents(b.worked, b.wage))}`)
+      + `<div class="row"><span>Aufs Konto (noch nicht bezahlt)</span><b id="close-diff">–</b></div>
+         <div class="row"><b>Konto danach</b><b id="close-after">–</b></div>`,
+      'Lohn kommt später: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
+  } else html += section('Auszahlung',
     `<div class="segmented"><button class="selected" data-action="paid-mode" data-mode="hours">in Stunden</button><button data-action="paid-mode" data-mode="euro">in Euro</button></div>
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
      <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
@@ -79,7 +85,7 @@ export function viewClosing(S, e, m) {
      <p class="row-text hint-credit" id="close-credit" hidden>Nichts wird ausgezahlt. Die gearbeiteten Tage erscheinen im Stundenzettel <b>gelb markiert</b> und werden dem Überstundenkonto gutgeschrieben.</p>`,
     `Immer auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über der Monatsgrenze' : ''}. Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto.`);
 
-  html += `<section id="alloc-section" hidden><h2 class="card-title">Überstundenverrechnung (vom Konto ausgezahlt)</h2><div class="card">
+  if (!e.payLater) html += `<section id="alloc-section" hidden><h2 class="card-title">Überstundenverrechnung (vom Konto ausgezahlt)</h2><div class="card">
       <p class="row-text warn small" id="alloc-msg" hidden></p>
       <div id="alloc-list"></div>
       <div class="row"><span>Summe</span><b id="alloc-sum">–</b></div>
@@ -150,11 +156,12 @@ export function viewEmployerSettings(S, e) {
       : '')
     + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
     + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
-    + (e.monthlyReportRequired ? toggle('autoPrepareMonthlyReport', 'Monatsabschluss vorbereiten', e.autoPrepareMonthlyReport) : '')
+    + (e.monthlyReportRequired ? toggle('payLater', 'Lohn kommt später', e.payLater) : '')
     + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
     + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled),
     [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
+      e.payLater ? '„Lohn kommt später“: Beim Abrechnen geht die ganze Arbeitszeit aufs Konto. Eingegangenes Geld trägst du auf der Arbeitgeberseite mit „Geld erhalten“ ein.' : '',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
   html += section('Stundenlohn, Grenze, Kilometersatz',
@@ -261,8 +268,11 @@ export function viewYearReport(S, year) {
         paid += L.payCents(m.reportPaid, m.wage);
       }
     }
+    paid += s.months.reduce((sum, m) => sum + (m.paymentCents || 0), 0);
     const goods = s.months.reduce((sum, m) => sum + m.specialCents, 0);
-    return { e, worked: s.totals.worked, paid, open, travel, goods, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
+    const lastWage = s.months.filter(m => m.wage).at(-1)?.wage || 0;
+    const owed = e.payLater && s.endBalance > 0 ? L.payCents(s.endBalance, lastWage) : 0;
+    return { e, worked: s.totals.worked, paid, open: open + owed, owed, travel, goods, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
   });
   const total = k => rows.reduce((sum, r) => sum + (r[k] || 0), 0);
   let html = header({
@@ -276,12 +286,13 @@ export function viewYearReport(S, year) {
     html += section(r.e.name,
       row('Gearbeitet', `${dh(r.worked)} h`)
       + `<div class="row"><b>Verdient (ausgezahlt)</b><b>${L.euro(r.paid)}</b></div>`
-      + (r.open ? row('Noch nicht abgerechnet', `≈ ${L.euro(r.open)}`) : '')
+      + (r.open - r.owed ? row('Noch nicht abgerechnet', `≈ ${L.euro(r.open - r.owed)}`) : '')
+      + (r.owed ? row('Abgerechnet, noch nicht bezahlt', `≈ ${L.euro(r.owed)}`) : '')
       + (r.travel ? row('Fahrtkosten', L.euro(r.travel)) : '')
       + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
-      + (r.balance !== null ? `<div class="row"><span>Überstundenkonto Ende ${year}</span><b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}</b></div>` : ''));
+      + (r.balance !== null ? `<div class="row"><span>${r.e.payLater ? 'Konto (noch nicht bezahlt)' : 'Überstundenkonto'} Ende ${year}</span><b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}</b></div>` : ''));
   }
-  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn) plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
+  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Lohn kommt später“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
   return html;
 }
 
@@ -402,4 +413,15 @@ export function viewYearTable(S, e, year) {
   html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
   return html;
+}
+
+/** Zahlungseingänge („Geld erhalten“) eines Jahres auf der Arbeitgeberseite. */
+export function paymentsSection(S, e, year) {
+  const list = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment' && t.date.startsWith(`${year}-`)).sort((a, b) => a.date.localeCompare(b.date));
+  if (!e.payLater && !list.length) return '';
+  return section(`Geld erhalten ${year}`,
+    (list.map(t => `<div class="row"><button class="del" data-action="payment-del" data-id="${t.id}" aria-label="Zahlung vom ${fmtDate(t.date)} löschen">−</button>
+      <span class="grow">${fmtDate(t.date)} · ${L.euro(t.amountCents || 0)}${t.note ? `<small class="muted block">${esc(t.note)}</small>` : ''}</span><span class="negative nowrap">-${L.hours(-t.minutes)}</span></div>`).join('')
+      || '<p class="row-text muted">Noch nichts eingetragen.</p>'),
+    'Wird vom Konto abgezogen und steht in der Jahresübersicht im Monat des Zahlungseingangs als „Lohn erhalten am …“.');
 }

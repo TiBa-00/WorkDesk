@@ -200,3 +200,58 @@ export function customPaidSheet(b, apply) {
     form.addEventListener('change', update);
     form.elements.value.focus();
   }
+
+/** „Geld erhalten“ (Lohn kommt später): Betrag in € (oder selten Stunden) → Minuten vom Konto abziehen. */
+export function paymentSheet(ctx, e) {
+  const today = L.dateKey(new Date());
+  const wageFor = date => { const p = L.parseDate(date); return L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0; };
+  const bal = L.overtimeBalance(e, ctx.state.overtime);
+  const form = openSheet({
+    title: 'Geld erhalten', submitLabel: 'Buchen',
+    body: `<p class="card-foot">Konto jetzt: <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></p>
+      <div class="card">
+      <label class="field"><span>Erhalten am</span><input type="date" name="date" value="${today}"></label>
+      <div class="segmented"><button type="button" class="selected" data-pay-mode="euro">Betrag €</button><button type="button" data-pay-mode="hours">Stunden</button></div>
+      <label class="field" data-pay-input="euro"><span>Betrag €</span><input name="amount" inputmode="decimal" placeholder="z. B. 450,00" autocomplete="off"></label>
+      <label class="field" data-pay-input="hours" hidden><span>Stunden</span><input name="hours" inputmode="decimal" placeholder="z. B. 12,5" autocomplete="off"></label>
+      <label class="field"><span>Stundenlohn €</span><input name="wage" inputmode="decimal" value="${L.formatAmount(wageFor(today), 100, 2)}"></label>
+      <div class="row"><span>Vom Konto abziehen</span><b id="pay-result">–</b></div>
+      <label class="field"><span>Notiz</span><input name="note" placeholder="optional, z. B. Überweisung Januar" autocomplete="off"></label></div>`,
+    onSubmit: f => {
+      const r = read();
+      if (typeof r === 'string') return r;
+      ctx.state.overtime.push({ id: L.uuid(), employerId: e.id, date: f.elements.date.value, minutes: -r.minutes, kind: 'payment', amountCents: r.cents, wageCents: r.wage,
+        reportKey: null, note: f.elements.note.value.trim() || 'Lohn erhalten', createdAt: new Date().toISOString() });
+      ctx.commit(`Geld erhalten: ${L.euro(r.cents)}`);
+      ctx.render();
+    },
+  });
+  const el = form.elements;
+  let mode = 'euro';
+  function read() {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(el.date.value)) return 'Bitte ein Datum wählen.';
+    const wage = L.parseAmount(el.wage.value, 100);
+    if (!wage) return 'Bitte den Stundenlohn eintragen.';
+    if (mode === 'euro') {
+      const cents = L.parseAmount(el.amount.value, 100);
+      if (!cents || cents < 0) return 'Bitte den erhaltenen Betrag eintragen.';
+      return { cents, wage, minutes: L.paymentMinutes(cents, wage) };
+    }
+    const minutes = L.parseAmount(el.hours.value, 60);
+    if (!minutes || minutes < 0) return 'Bitte die Stunden eintragen (z. B. 12,5).';
+    return { cents: L.payCents(minutes, wage), wage, minutes };
+  }
+  const update = () => {
+    const r = read();
+    form.querySelector('#pay-result').textContent = typeof r === 'string' ? '–' : `${L.hours(r.minutes)}${mode === 'hours' ? ` · ${L.euro(r.cents)}` : ''}`;
+  };
+  form.querySelectorAll('[data-pay-mode]').forEach(b => b.addEventListener('click', () => {
+    mode = b.dataset.payMode;
+    form.querySelectorAll('[data-pay-mode]').forEach(x => x.classList.toggle('selected', x === b));
+    form.querySelectorAll('[data-pay-input]').forEach(x => { x.hidden = x.dataset.payInput !== mode; });
+    update();
+  }));
+  el.date.addEventListener('change', () => { el.wage.value = L.formatAmount(wageFor(el.date.value), 100, 2); update(); });
+  form.addEventListener('input', update);
+  el.amount.focus();
+}
