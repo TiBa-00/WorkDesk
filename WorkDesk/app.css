@@ -225,3 +225,6 @@ table.grid.summary td { vertical-align: middle; }
 .card > .segmented:first-child { margin-top: 12px; }
 a.pill-btn { text-decoration: none; }
 [data-paid-input][hidden], #alloc-section[hidden], .hint-credit[hidden] { display: none !important; }
+.small { font-size: 14px; }
+#close-capped[hidden] { display: none !important; }
+.viewer-head .action-btn { background: var(--accent); color: #fff; border-radius: 16px; padding: 6px 14px; }

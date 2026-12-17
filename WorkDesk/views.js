@@ -35,7 +35,8 @@ export function closingBase(S, e, m) {
 
 export function viewClosing(S, e, m) {
   const b = closingBase(S, e, m);
-  const paid = b.last ? b.last.paidMinutes : (b.limit !== null ? Math.min(b.worked, b.limit) : b.worked);
+  const cap = m2 => (b.limit !== null ? Math.min(L.floorQuarter(m2), b.limit) : L.floorQuarter(m2));
+  const paid = cap(b.last ? b.last.paidMinutes : b.worked);
   const checks = [];
   if (!b.list.length) checks.push(['Keine Einträge in diesem Monat.', true]);
   if (!b.wage) checks.push([`Für ${monthTitle(m)} ist kein Stundenlohn hinterlegt. <a href="#/a/${e.id}/einstellungen">Eintragen</a>`, true]);
@@ -49,7 +50,7 @@ export function viewClosing(S, e, m) {
   let html = header({
     back: { href: `#/a/${e.id}`, label: e.name },
     title: `Abrechnung ${monthTitle(m)}`,
-    right: `<a class="pill-btn" href="#/a/${e.id}/monat/${monthKey(m)}">Tabelle</a>`,
+    right: `<a class="pill-btn" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss">Tabelle</a>`,
   });
   if (b.last) html += `<div class="banner">Bereits abgeschlossen am ${fmtDateTime(b.last.createdAt)} (Version ${b.last.version}). Ein neuer Abschluss erstellt Version ${b.last.version + 1}, die alte bleibt im Archiv.</div>`;
   html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}" data-mode="hours">`;
@@ -65,21 +66,22 @@ export function viewClosing(S, e, m) {
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
      <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
      <div class="chips small">
-       <button class="chip plain" data-action="set-paid" data-min="${b.worked}">Gearbeitet: ${dh(b.worked)}</button>
+       <button class="chip plain" data-action="set-paid" data-min="${cap(b.worked)}">Gearbeitet: ${dh(cap(b.worked))}</button>
        ${b.limit !== null ? `<button class="chip plain" data-action="set-paid" data-min="${b.limit}">Bis zur Grenze: ${dh(b.limit)}</button>` : ''}
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button></div>
      ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
+     <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
      <div class="row"><span>Diesen Monat</span><b id="close-diff">–</b></div>
      <div class="row"><b>Überstundenkonto danach</b><b id="close-after">–</b></div>
      <p class="row-text hint-credit" id="close-credit" hidden>Nichts wird ausgezahlt. Die gearbeiteten Tage erscheinen im Stundenzettel <b>gelb markiert</b> und werden dem Überstundenkonto gutgeschrieben.</p>`,
-    'Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto, dafür werden Ausgleichstage erzeugt. In Euro wird auf volle Viertelstunden abgerundet.');
+    `Immer auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über der Monatsgrenze' : ''}. Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto.`);
 
   html += `<section id="alloc-section" hidden><h2 class="card-title">Ausgleichstage (vom Konto ausgezahlt)</h2><div class="card">
       <div id="alloc-list"></div>
       <div class="row"><span>Summe</span><b id="alloc-sum">–</b></div>
       <div class="btn-row"><button class="btn slim" data-action="alloc-regen">Neu verteilen</button><button class="btn slim" data-action="alloc-add">+ Tag</button></div></div>
-      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, höchstens ${dh(e.allocationMaxMinutes || 480)} h pro Tag. Im Stundenzettel blau markiert als „Ausgleich Überstunden“.</p></section>`;
+      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, höchstens ${dh(e.allocationMaxMinutes || 480)} h pro Tag, in Viertelstunden. Sie stehen auf dem Überstunden-Blatt für deinen Chef, nicht im Stundenzettel.</p></section>`;
 
   html += section('Sonderleistungen in diesem Monat',
     (specials.map(x => `<div class="row"><span>${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="negative nowrap">-${L.hours(x.minutes)}</span></div>`).join('')
@@ -92,8 +94,8 @@ export function viewClosing(S, e, m) {
   html += section('Unterschrift', sig
     ? `<label class="row"><span>Unterschrift einsetzen</span><input type="checkbox" class="switch" id="close-sign" ${b.last ? (b.last.signed ? 'checked' : '') : 'checked'}></label>`
     : '<p class="row-text muted">Keine Unterschrift hinterlegt. <a href="#/einstellungen">In den Einstellungen hochladen</a>.</p>');
-  html += `</div><div class="btn-row three"><a class="btn" href="#/a/${e.id}/monat/${monthKey(m)}">Tabelle</a><button class="btn" data-action="closing-preview">Vorschau</button><button class="btn primary" data-action="closing-finish">Abschließen</button></div>
-    <p class="card-foot">Abschließen speichert das PDF im Archiv und bucht die Überstunden. Das PDF enthält ein eigenes Blatt zum Überstundenkonto für deinen Chef.</p>`;
+  html += `</div><div class="btn-row"><a class="btn" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss">Tabelle</a><button class="btn primary" data-action="closing-preview">Vorschau</button></div>
+    <p class="card-foot">In der Vorschau tippst du oben rechts auf <b>Abrechnen</b>: Dann wird das PDF archiviert, die Überstunden und die Jahresübersicht werden gebucht und das Teilen-Fenster öffnet sich.</p>`;
   return html;
 }
 
@@ -230,3 +232,48 @@ export function viewSettings(S) {
       'Lädt die neueste Version der App. Deine Daten bleiben dabei erhalten.');
 }
 
+
+/** Gesamtauswertung eines Jahres über alle Arbeitgeber. */
+export function viewYearReport(S, year) {
+  const dh = L.decimalHours;
+  const rows = S.state.employers.filter(e => !e.archived || S.state.entries.some(x => x.employerId === e.id && x.date.startsWith(`${year}-`))).map(e => {
+    const s = L.yearSummary(S.state, e, year);
+    const entries = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
+    const travel = entries.reduce((sum, x) => {
+      const p = L.parseDate(x.date);
+      return sum + L.travelCents(x.route?.kmTenths || 0, L.settingsFor(e, p.year, p.month)?.kilometerRateMillis || 0);
+    }, 0);
+    const yearlyOnly = e.template === 'yearly';
+    let paid = 0, open = 0;
+    for (const m of s.months) {
+      if (yearlyOnly || m.reportPaid === null) {
+        const list = entries.filter(x => L.parseDate(x.date).month === m.month);
+        const cents = list.reduce((sum, x) => sum + L.payCents(L.entryMinutes(x), m.wage), 0);
+        if (yearlyOnly) paid += cents; else open += cents;
+      } else {
+        paid += L.payCents(m.reportPaid, m.wage);
+      }
+    }
+    const goods = s.months.reduce((sum, m) => sum + m.specialCents, 0);
+    return { e, worked: s.totals.worked, paid, open, travel, goods, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
+  });
+  const total = k => rows.reduce((sum, r) => sum + (r[k] || 0), 0);
+  let html = header({
+    back: { href: '#/', label: 'Übersicht' },
+    title: `<a class="arrow" href="#/auswertung/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/auswertung/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
+  });
+  html += `<div class="stats card boxed"><div><b>${L.euro(total('paid') + total('travel'))}</b><small>verdient</small></div>
+    <div><b>${dh(total('worked'))}</b><small>Stunden</small></div>
+    ${total('open') ? `<div><b class="muted">${L.euro(total('open'))}</b><small>noch offen</small></div>` : ''}</div>`;
+  for (const r of rows) {
+    html += section(r.e.name,
+      row('Gearbeitet', `${dh(r.worked)} h`)
+      + `<div class="row"><b>Verdient (ausgezahlt)</b><b>${L.euro(r.paid)}</b></div>`
+      + (r.open ? row('Noch nicht abgerechnet', `≈ ${L.euro(r.open)}`) : '')
+      + (r.travel ? row('Fahrtkosten', L.euro(r.travel)) : '')
+      + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
+      + (r.balance !== null ? `<div class="row"><span>Überstundenkonto Ende ${year}</span><b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}</b></div>` : ''));
+  }
+  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn) plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
+  return html;
+}
