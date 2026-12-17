@@ -436,31 +436,34 @@ export function holidays(year, state = 'NW') {
 /** Wochentage für Ausgleichstage, wichtigster zuerst (Konzept 8.3): Sa, Fr, Mo, Do, Di, Mi, So. */
 export const ALLOCATION_PRIORITY = [6, 5, 1, 4, 2, 3, 0];
 
+/** Ein Tag mit Überstundenverrechnung hat mindestens 2 und höchstens 13 Stunden. */
+export const ALLOC_MIN = 120;
+export const ALLOC_MAX = 780;
+
 /**
- * Verteilt Ausgleichsstunden auf freie Tage des Monats (ohne eigene Einträge) nach Priorität.
- * Gibt [{date, minutes}] zurück oder null, wenn nicht genug Tage frei sind.
+ * Verteilt Stunden aus dem Überstundenkonto auf freie Tage des Monats (ohne eigene Einträge) nach Priorität.
+ * Je Tag 2–13 h (höchstens die Einstellung des Arbeitgebers), gleichmäßig in Viertelstunden.
+ * Ergebnis: { items: [{date, minutes}], error: null | 'small' (unter 2 h) | 'days' (zu wenig freie Tage) }.
  */
 export function allocateCompensation(employer, entries, year, month, minutes) {
-  if (minutes <= 0) return [];
+  if (minutes <= 0) return { items: [], error: null };
+  if (minutes < ALLOC_MIN) return { items: [], error: 'small' };
   const busy = new Set(entries.filter(e => e.employerId === employer.id).map(e => e.date));
   const hol = employer.allocationOnHolidays ? new Map() : holidays(year, employer.stateCode);
-  const max = Math.max(15, employer.allocationMaxMinutes || 480);
+  const max = Math.min(ALLOC_MAX, Math.max(ALLOC_MIN * 2, employer.allocationMaxMinutes || 480));
   const days = [];
   for (let d = 1; d <= daysInMonth(year, month); d++) {
     const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
     if (!busy.has(iso) && !hol.has(iso)) days.push({ iso, rank: ALLOCATION_PRIORITY.indexOf(new Date(year, month - 1, d).getDay()) });
   }
   days.sort((a, b) => a.rank - b.rank || a.iso.localeCompare(b.iso));
-  const out = [];
-  let rest = minutes;
-  for (const day of days) {
-    if (rest <= 0) break;
-    const take = Math.min(rest, max);
-    out.push({ date: day.iso, minutes: take });
-    rest -= take;
-  }
-  if (rest > 0) return null;
-  return out.sort((a, b) => a.date.localeCompare(b.date));
+  const count = Math.ceil(minutes / max);
+  if (days.length < count) return { items: [], error: 'days' };
+  const quarters = Math.floor(minutes / 15);
+  const rest = minutes - quarters * 15;
+  const base = Math.floor(quarters / count), extra = quarters % count;
+  const items = days.slice(0, count).map((day, i) => ({ date: day.iso, minutes: (base + (i < extra ? 1 : 0)) * 15 + (i === count - 1 ? rest : 0) }));
+  return { items: items.sort((a, b) => a.date.localeCompare(b.date)), error: null };
 }
 
 export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', money: 'Geldzahlung / Vorschuss', other: 'Sonstiges' };
