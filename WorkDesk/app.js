@@ -27,7 +27,7 @@ import {
 import { monthSheet, overtimeSheet, specialSheet } from './sheets.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable } from './views.js';
 
-export const APP_VERSION = '0.6';
+export const APP_VERSION = '0.6.1';
 
 let state;
 let loadFailed = false;
@@ -1028,6 +1028,16 @@ const actions = {
     render();
   },
   'backup': () => backup(),
+  'check-update': async () => {
+    toast('Suche nach Update …');
+    await saveNow();
+    try {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      await reg?.update();
+      for (const key of await caches.keys()) await caches.delete(key);
+    } catch { /* ohne Offline-Speicher einfach neu laden */ }
+    location.reload();
+  },
   'sig-remove': () => {
     if (!confirm('Unterschrift entfernen?')) return;
     state.settings.signature = null;

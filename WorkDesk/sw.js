@@ -1,11 +1,12 @@
 // Hält die App offline verfügbar. Bei neuer Version CACHE erhöhen.
-const CACHE = 'workdesk-v6';
+const CACHE = 'workdesk-v7';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'ui.js', 'views.js', 'sheets.js', 'logic.js', 'store.js', 'reports.js', 'xlsx.js', 'vendor/jspdf.umd.min.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'manifest.webmanifest',
   'icons/icon-blue-180.png', 'icons/icon-green-180.png', 'icons/icon-violet-180.png', 'icons/icon-orange-180.png',
   'icons/icon-red-180.png', 'icons/icon-teal-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' holt jede Datei frisch vom Server, nicht aus dem Browser-Zwischenspeicher.
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -20,7 +21,7 @@ self.addEventListener('fetch', event => {
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
   event.respondWith(caches.open(CACHE).then(async cache => {
     const cached = await cache.match(request, { ignoreSearch: true });
-    const network = fetch(request).then(response => {
+    const network = fetch(request.url, { cache: 'no-cache' }).then(response => {
       if (response.ok) cache.put(request, response.clone());
       return response;
     }).catch(() => cached);
