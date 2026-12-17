@@ -185,18 +185,32 @@ export async function renderPdf(blob, body) {
 }
 
 /** Vorschau im Vollbild; „Teilen“ erst von hier aus. */
-export function openViewer({ title, blob, fileName, sheets }) {
+/**
+ * Vorschau im Vollbild. Oben rechts „Teilen“ – oder eine eigene Aktion (z. B. „Abrechnen“),
+ * die danach mit setShare() auf „Teilen“ umgestellt werden kann.
+ */
+export function openViewer({ title, blob, fileName, sheets, action }) {
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
-    <button class="link strong" data-viewer-share>Teilen</button></div><div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
+    <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div><div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
   const body = v.querySelector('.viewer-body');
-  v.querySelector('[data-viewer-close]').onclick = () => v.close();
-  v.querySelector('[data-viewer-share]').onclick = () => {
-    shareFile(blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+  const button = v.querySelector('[data-viewer-share]');
+  const share = (b, name) => () => {
+    shareFile(b, name).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   };
+  v.querySelector('[data-viewer-close]').onclick = () => v.close();
+  button.onclick = action ? () => action.onClick() : share(blob, fileName);
   v.showModal();
   if (sheets) body.innerHTML = sheetsHtml(sheets);
   else renderPdf(blob, body);
+  return {
+    setShare(newBlob, newName, newTitle) {
+      button.textContent = 'Teilen';
+      button.classList.remove('action-btn');
+      button.onclick = share(newBlob, newName);
+      if (newTitle) v.querySelector('.viewer-head strong').textContent = newTitle;
+    },
+  };
 }
 
 export async function processSignature(file) {
