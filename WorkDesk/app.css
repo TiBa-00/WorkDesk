@@ -355,3 +355,6 @@ table.grid.wide th { font-size: 11px; }
 .card > .done-row + .closing-btn { margin-top: 6px; }
 .card > .doc-row + .closing-btn { margin-top: 18px; }
 .stamp-box .money-btn { background: color-mix(in srgb, #2e9d4f 16%, var(--card)); color: #2e9d4f; font-weight: 600; border: 1.5px solid color-mix(in srgb, #2e9d4f 45%, transparent); }
+/* Markierung des angetippten Feldes beim PDF-Bearbeiten */
+.field-mark { position: absolute; pointer-events: none; border: 2.5px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); scroll-margin-top: 140px; animation: field-pulse 1.2s ease-in-out infinite; z-index: 2; }
+@keyframes field-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 12%, transparent); } }
