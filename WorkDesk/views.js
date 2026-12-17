@@ -54,7 +54,6 @@ export function viewClosing(S, e, m) {
     title: `Abrechnung ${monthTitle(m)}`,
     right: `<a class="pill-btn" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss">Tabelle</a>`,
   });
-  if (b.last) html += `<div class="banner">Bereits abgeschlossen am ${fmtDateTime(b.last.createdAt)} (Version ${b.last.version}). Ein neuer Abschluss erstellt Version ${b.last.version + 1}, die alte bleibt im Archiv.</div>`;
   html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}" data-mode="hours">`;
   html += section('Prüfung', checks.length ? checks.map(([t, w]) => `<p class="row-text ${w ? 'warn' : ''}">${t}</p>`).join('') : '<p class="row-text"><span class="ok">✓</span> Alles vollständig.</p>');
   html += section('Monat',
@@ -106,7 +105,7 @@ export function viewClosing(S, e, m) {
     ? `<label class="row"><span>Unterschrift einsetzen</span><input type="checkbox" class="switch" id="close-sign" ${b.last ? (b.last.signed ? 'checked' : '') : 'checked'}></label>`
     : '<p class="row-text muted">Keine Unterschrift hinterlegt. <a href="#/einstellungen">In den Einstellungen hochladen</a>.</p>');
   html += `</div><div class="btn-row"><a class="btn" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss">Tabelle</a><button class="btn primary" data-action="closing-preview">Vorschau</button></div>
-    <p class="card-foot">In der Vorschau tippst du oben rechts auf <b>Abrechnen</b>: Dann wird das PDF archiviert, die Überstunden und die Jahresübersicht werden gebucht und das Teilen-Fenster öffnet sich.</p>`;
+    <p class="card-foot">In der Vorschau tippst du oben rechts auf <b>Buchen &amp; senden</b>: Dann wird das PDF archiviert, die Überstunden und die Jahresübersicht werden gebucht und das Teilen-Fenster öffnet sich.</p>`;
   return html;
 }
 
@@ -382,7 +381,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
-    <a class="btn primary" href="#/a/${e.id}/abschluss/${monthKey(m)}">${closed ? 'Zur Abrechnung (erneut abschließen)' : 'Abrechnung fertig machen'}</a>`;
+    <a class="btn primary" data-action="start-closing" data-closed="${closed ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung fertig machen</a>`;
   return html;
 }
 
