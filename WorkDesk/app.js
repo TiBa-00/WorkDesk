@@ -24,12 +24,14 @@ import {
   timeRow,
   toast,
   hoursMeter,
+  wireTimePickers,
+  setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet } from './sheets.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.5';
+export const APP_VERSION = '0.9.6';
 
 let state;
 let loadFailed = false;
@@ -209,11 +211,11 @@ function viewEmployer(e) {
   // Monat und Jahr
   const monthBox = section('Monat', `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>
     <a class="btn table-btn" href="#/a/${e.id}/monat/${monthKey(viewMonth)}">${TABLE_ICON}Tabelle ${MONTHS[viewMonth.month - 1]}<span class="chev">›</span></a>
-    <div class="mini-row"><button class="mini-btn" data-action="report" data-scope="month" data-kind="pdf">PDF</button><button class="mini-btn" data-action="report" data-scope="month" data-kind="xlsx">Excel</button></div>
+    ${docButtons('month')}
     ${closingInfo(e, viewMonth)}`);
   const yearBox = section('Jahresabrechnung', `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${viewYear}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
     <a class="btn table-btn" href="#/a/${e.id}/jahr/${viewYear}">${TABLE_ICON}Tabelle ${viewYear}<span class="chev">›</span></a>
-    <div class="mini-row"><button class="mini-btn" data-action="report" data-scope="year" data-kind="pdf">PDF</button><button class="mini-btn" data-action="report" data-scope="year" data-kind="xlsx">Excel</button></div>`,
+    ${docButtons('year')}`,
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   html += paymentsSection(S(), e, viewYear);
@@ -227,11 +229,14 @@ function viewEmployer(e) {
   return html;
 }
 
+const docButtons = scope => `<div class="doc-row"><button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="pdf"><span class="doc-ico pdf">PDF</span>PDF</button>
+  <button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="xlsx"><span class="doc-ico xls">XLS</span>Excel / Numbers</button></div>`;
+
 function closingInfo(e, m) {
   const reports = L.reportsFor(state.reports, e.id, m.year, m.month);
   const last = reports.at(-1);
-  return (last ? `<button class="list-row plain" data-action="open-report" data-id="${last.id}"><span class="grow"><span class="ok">✓</span> Abgeschlossen am ${fmtDateTime(last.createdAt)}${last.version > 1 ? ` · Version ${last.version}` : ''}</span><span class="chev">›</span></button>` : '')
-    + `<a class="btn primary tint" href="#/a/${e.id}/abschluss/${monthKey(m)}">${last ? 'Abrechnung erneut abschließen' : 'Abrechnung fertig machen'}</a>`;
+  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Abrechnung fertig</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
+    + `<a class="btn primary tint closing-btn" data-action="start-closing" data-closed="${last ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung fertig machen</a>`;
 }
 
 // ---------- Monatsabschluss ----------
@@ -440,16 +445,19 @@ async function previewClosing() {
   const err = checkAllocations(c, m);
   if (err) return toast(err, true);
   const d = closingData(e, m, c);
-  const build = pdfBuilder(await loadJsPDF(), d);
+  const jsPDF = await loadJsPDF();
+  // Vorschau: Ausgleichstage blau markiert. Beim Buchen wird ohne Markierung neu erzeugt (mit allen Textänderungen).
+  const build = pdfBuilder(jsPDF, { ...d, previewMarks: true });
+  const final = pdfBuilder(jsPDF, d);
   const first = build(null);
   const viewer = openViewer({
     title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
-    action: { label: 'Abrechnen', onClick: cur => finishClosing(e, m, c, d, cur.bytes, cur.blob, viewer) },
+    action: { label: 'Buchen & senden', onClick: (cur, ov) => { const f = final(ov); finishClosing(e, m, c, d, f.bytes, f.blob, viewer); } },
   });
 }
 
 /**
- * Abrechnen: alles ohne Warten buchen, dann sofort das Teilen-Fenster öffnen
+ * Buchen & senden: alles ohne Warten buchen, dann sofort das Teilen-Fenster öffnen
  * (iOS erlaubt Teilen nur direkt nach dem Tippen). Das PDF wird danach im Hintergrund gespeichert.
  */
 function finishClosing(e, m, c, d, bytes, blob, viewer) {
@@ -800,6 +808,8 @@ function entrySheet(existing, stamp, preset = {}) {
     out.textContent = `${L.decimalHours(minutes)} h${L.timeToMinutes(end) <= L.timeToMinutes(start) ? ' (über Mitternacht)' : ''}`;
   };
   updateDuration();
+  wireTimePickers(form);
+  form.addEventListener('tpchange', updateDuration);
   form.addEventListener('input', updateDuration);
   form.addEventListener('change', ev => {
     if (ev.target.name === 'employerId') form.querySelector('[data-travel]').hidden = !employerById(ev.target.value)?.travelEnabled;
@@ -810,8 +820,7 @@ function entrySheet(existing, stamp, preset = {}) {
     if (b.dataset.shift) {
       const input = form.elements[b.dataset.shift];
       const m = L.timeToMinutes(input.value) ?? L.timeToMinutes(L.roundTime(L.timeOfDate(new Date())));
-      input.value = L.minutesToTime(m + Number(b.dataset.by));
-      updateDuration();
+      setTimePicker(form, b.dataset.shift, L.minutesToTime(m + Number(b.dataset.by)));
     } else if (b.dataset.pause !== undefined) {
       form.elements.breakMinutes.value = b.dataset.pause;
       updateDuration();
@@ -910,6 +919,10 @@ const actions = {
     state.settings.presetTexts = state.settings.presetTexts.filter(x => x !== t);
     commit(`Standardtext „${t}“ gelöscht`);
     render();
+  },
+  'start-closing': b => {
+    if (b.dataset.closed && !confirm(`${b.dataset.title} ist schon abgerechnet.\n\nNochmal abrechnen? Es entsteht eine neue Version, die alte bleibt im Archiv, und die Überstunden werden neu gebucht.`)) return;
+    location.hash = b.getAttribute('href');
   },
   'payment-new': b => paymentSheet(CTX, employerById(b.dataset.id)),
   'payment-del': b => {
