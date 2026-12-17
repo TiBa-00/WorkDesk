@@ -10,7 +10,7 @@ export const DEFAULT_EMPLOYER = {
   name: '', street: '', postalCode: '', city: '',
   contactPerson: '', contractReference: '', costCenter: '',
   stateCode: 'NW', color: 'blue',
-  monthlyReportRequired: true, autoPrepareMonthlyReport: false,
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false,
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
@@ -336,6 +336,9 @@ export function exampleData(employer, now = new Date()) {
 export const closingKey = (employerId, year, month) => `${employerId}:${year}-${String(month).padStart(2, '0')}`;
 
 /** Kontostand ohne die Buchungen eines (früheren) Abschlusses desselben Monats. */
+/** Erhaltener Betrag → Minuten (auf die Minute gerundet). */
+export const paymentMinutes = (cents, wageCents) => (wageCents > 0 ? Math.round(cents * 60 / wageCents) : 0);
+
 export function overtimeBalanceExcept(employer, overtime, reportKey) {
   return overtimeBalance(employer, overtime.filter(t => t.reportKey !== reportKey));
 }
@@ -378,12 +381,16 @@ export function yearSummary(state, employer, year) {
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
     const specialMinutes = sumBy(specials, x => x.minutes);
     const notes = [report?.note, ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
-    const closed = !!report || specials.length > 0;
+    // „Geld erhalten“ (Lohn kommt später): zählt im Monat des Zahlungseingangs als ausgezahlt.
+    const payments = inYear.filter(t => t.kind === 'payment' && t.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
+    const paymentMinutes = -sumBy(payments, t => t.minutes);
+    if (payments.length) notes.push('Lohn erhalten ' + payments.map(t => `am ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${formatAmount(t.amountCents || 0, 100, 2)} €`).join(', '));
+    const closed = !!report || specials.length > 0 || payments.length > 0;
     months.push({
-      month, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes,
-      specialCents: sumBy(specials, x => x.amountCents), open: list.length > 0 && !report,
-      paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes : null,
-      overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes : null,
+      month, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes,
+      specialCents: sumBy(specials, x => x.amountCents), paymentCents: sumBy(payments, t => t.amountCents || 0), open: list.length > 0 && !report,
+      paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes + paymentMinutes : null,
+      overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes - paymentMinutes : null,
       reportPaid: report ? report.paidMinutes : null,
     });
   }
@@ -393,10 +400,10 @@ export function yearSummary(state, employer, year) {
     totals: {
       worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
       workedCents: sumBy(months, m => payCents(m.worked, m.wage)),
-      paidCents: sumBy(closed, m => payCents(m.reportPaid || 0, m.wage) + m.specialCents),
+      paidCents: sumBy(closed, m => payCents(m.reportPaid || 0, m.wage) + m.specialCents + m.paymentCents),
       overtimeCents: sumBy(closed, m => payCents(m.overtime, m.wage)),
     },
-    corrections: sumBy(inYear.filter(t => t.kind !== 'closing' && t.kind !== 'special'), t => t.minutes),
+    corrections: sumBy(inYear.filter(t => t.kind !== 'closing' && t.kind !== 'special' && t.kind !== 'payment'), t => t.minutes),
     endBalance: carryIn + sumBy(inYear, t => t.minutes),
     wages: [...new Set(months.filter(m => m.wage).map(m => m.wage))],
   };

@@ -116,7 +116,7 @@ export function buildPDF(jsPDF, d, overrides = null) {
   const doc = d.yearly && d.summary ? yearTablePDF(J, d)
     : d.yearly || d.template === 'yearly' ? overviewPDF(J, d)
     : d.template === 'sauerwald' ? sauerwaldPDF(J, d) : monthlyPDF(J, d);
-  if (d.overtime) addOvertimePage(doc, d);
+  if (d.overtime && !d.payLater) addOvertimePage(doc, d);
   addFreeTexts(doc, overrides?.__added, texts);
   doc.__texts = texts;
   return doc;
@@ -305,7 +305,7 @@ export function addOvertimePage(doc, d) {
     doc.setFont('helvetica', 'normal').setFontSize(10);
     doc.splitTextToSize(`Bemerkung: ${o.remark}`, W - 2 * mx).slice(0, 3).forEach((t, i) => doc.text(t, mx, y + i * 4.8));
   }
-  signatures(doc, mx, W - mx, 272, d);
+  signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false }); // Überstundenblatt: nur Mitarbeiter-Unterschrift
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstundenkonto ${monthName} ${d.year}`, 14, 290);
   doc.setTextColor(0);
 }
