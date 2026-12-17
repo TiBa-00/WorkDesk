@@ -1,0 +1,97 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from '../logic.js';
+
+const at = (h, m, s = 0) => new Date(2027, 0, 4, h, m, s);
+
+test('Rundung wie im Konzept', () => {
+  const cases = [[[8, 6], [8, 0]], [[8, 8], [8, 15]], [[8, 22], [8, 15]], [[8, 24], [8, 30]], [[16, 37], [16, 30]], [[16, 38], [16, 45]]];
+  for (const [[h, m], [eh, em]] of cases) assert.equal(L.roundToQuarterHour(at(h, m)).getTime(), at(eh, em).getTime(), `${h}:${m}`);
+  assert.equal(L.roundToQuarterHour(at(8, 7, 59)).getTime(), at(8, 0).getTime());
+});
+
+test('Beträge lesen', () => {
+  assert.equal(L.parseAmount('13,90', 100), 1390);
+  assert.equal(L.parseAmount('1.000,50', 100), 100050);
+  assert.equal(L.parseAmount('1.000', 100), 100000);
+  assert.equal(L.parseAmount('0.30', 1000), 300);
+  assert.equal(L.parseAmount('0,300', 1000), 300);
+  assert.equal(L.parseAmount('40,5', 60), 2430);
+  assert.equal(L.parseAmount('', 100), 0);
+  assert.equal(L.parseAmount('abc', 100), null);
+  assert.equal(L.parseAmount('-5', 100), null);
+});
+
+test('Anzeige', () => {
+  assert.equal(L.euro(123456), '1.234,56 €');
+  assert.equal(L.hours(-90), '-1:30 Std.');
+  assert.equal(L.minutesWithin(60300, 1390), 2602);
+  assert.equal(L.minutesWithin(60000, 0), null);
+});
+
+test('Späterer Lohn ändert frühere Monate nicht', () => {
+  const e = L.newEmployer('Test');
+  e.monthSettings.push({ ...L.DEFAULT_MONTH, year: 2027, month: 3, hourlyWageCents: 1600 });
+  e.monthSettings.push({ ...L.DEFAULT_MONTH, year: 2027, month: 1, hourlyWageCents: 1500 });
+  assert.equal(L.settingsFor(e, 2026, 12), null);
+  assert.equal(L.settingsFor(e, 2027, 2).hourlyWageCents, 1500);
+  assert.equal(L.settingsFor(e, 2028, 1).hourlyWageCents, 1600);
+});
+
+test('Startmonat frühestens Januar 2027', () => {
+  assert.deepEqual(L.displayMonth(new Date(2026, 11, 17)), { year: 2027, month: 1 });
+  assert.deepEqual(L.displayMonth(new Date(2027, 4, 2)), { year: 2027, month: 5 });
+});
+
+test('Startdaten', () => {
+  const s = L.seedState();
+  assert.deepEqual(s.employers.map(e => [e.name, e.color]), [['Sauerwald-Transporte', 'green'], ['Skiverleih', 'blue'], ['ViBa Grafik', 'orange']]);
+  assert.equal(s.settings.activeEmployerId, s.employers[0].id);
+});
+
+test('Sicherung hin und zurück', () => {
+  const s = L.seedState();
+  s.employers[0].openingOvertimeMinutes = -90;
+  s.employers[0].monthSettings.push({ ...L.DEFAULT_MONTH, hourlyWageCents: 1390 });
+  s.settings.accent = 'green';
+  const back = L.parseBackup(JSON.stringify(L.makeBackup(s)));
+  assert.deepEqual(back.data, L.backupData(s));
+});
+
+test('Fremde oder neuere Dateien werden abgelehnt, alte ergänzt', () => {
+  assert.throws(() => L.parseBackup('{}'), /keine WorkDesk-Sicherung/);
+  assert.throws(() => L.parseBackup('kein json'), /keine WorkDesk-Sicherung/);
+  assert.throws(() => L.parseBackup(JSON.stringify({ app: 'WorkDesk', format: 99, data: { employers: [] } })), /neueren/);
+  const old = L.parseBackup(JSON.stringify({ app: 'WorkDesk', format: 1, data: { employers: [{ id: 'a', name: 'Alt' }] } }));
+  assert.equal(old.data.employers[0].travelEnabled, false);
+  assert.deepEqual(old.data.employers[0].monthSettings, []);
+  assert.equal(old.data.settings.accent, 'blue');
+});
+
+test('Einträge: Dauer mit Pause und über Mitternacht', () => {
+  assert.equal(L.entryMinutes({ start: '03:45', end: '15:30', breakMinutes: 30 }), 675);
+  assert.equal(L.entryMinutes({ start: '22:00', end: '02:00' }), 240);
+  assert.equal(L.decimalHours(675), '11,25');
+  assert.equal(L.roundTime('03:52'), '03:45');
+  assert.equal(L.roundTime('23:53'), '00:00');
+  assert.equal(L.shortTime('03:45'), '3:45');
+});
+
+test('Überstundenkonto mit Korrekturen', () => {
+  const e = { ...L.newEmployer('A'), openingOvertimeMinutes: 120 };
+  const ot = [{ employerId: e.id, minutes: -300 }, { employerId: 'x', minutes: 999 }];
+  assert.equal(L.overtimeBalance(e, ot), -180);
+  assert.equal(L.signedHours(-180), '-3:00 Std.');
+  assert.equal(L.signedHours(90), '+1:30 Std.');
+});
+
+test('Sicherung enthält Einträge, Korrekturen und laufendes Stempeln', () => {
+  const s = L.seedState();
+  s.entries.push({ ...L.DEFAULT_ENTRY, id: 'e1', employerId: s.employers[0].id, date: '2027-01-08', start: '03:45', end: '15:30', note: 'TL' });
+  s.overtime.push({ id: 'o1', employerId: s.employers[0].id, date: '2027-01-10', minutes: -90, note: 'Korr', createdAt: null });
+  s.running = { employerId: s.employers[1].id, rawStart: '2027-01-09T07:52:00.000Z' };
+  const back = L.parseBackup(JSON.stringify(L.makeBackup(s)));
+  assert.deepEqual(back.data, L.backupData(s));
+  assert.equal(s.employers[2].template, 'yearly');
+  assert.equal(s.employers[1].signEmployee, false);
+});

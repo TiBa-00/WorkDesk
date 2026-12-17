@@ -1,0 +1,264 @@
+// Reine Rechen- und Datenlogik. Keine Oberfläche, damit sie sich testen lässt.
+
+export const BACKUP_FORMAT = 1;
+export const FIRST_MONTH = { year: 2027, month: 1 };
+
+export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '' };
+
+export const DEFAULT_EMPLOYER = {
+  id: '', createdAt: null, archived: false,
+  name: '', street: '', postalCode: '', city: '',
+  contactPerson: '', contractReference: '', costCenter: '',
+  stateCode: 'NW', color: 'blue',
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false,
+  monthlyLimitEnabled: false, travelEnabled: false,
+  openingOvertimeMinutes: 0, openingOvertimeNote: '',
+  template: 'monthly', signEmployee: true, signEmployer: true,
+  monthSettings: [], activities: [],
+};
+
+/** Ein Arbeitseintrag. start/end sind die bestätigten Zeiten (HH:MM); beim Stempeln bleiben Roh- und gerundete Zeit erhalten. */
+export const DEFAULT_ENTRY = {
+  id: '', employerId: '', date: '', start: '', end: '', breakMinutes: 0, note: '', route: null,
+  rawStart: null, rawEnd: null, roundedStart: null, roundedEnd: null, createdAt: null, updatedAt: null, history: [],
+};
+
+// Beträge als Ganzzahlen: Cent, Kilometersatz in 1/1000 €, Grenzen in Cent oder Minuten.
+export const DEFAULT_MONTH = {
+  year: 2027, month: 1, hourlyWageCents: 0, limitKind: 'earnings', limitValue: 0, kilometerRateMillis: 0, updatedAt: null,
+};
+
+export function uuid() {
+  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+  return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+
+/** Liest deutsche Eingaben wie "13,90" oder "1.000,50"; gibt Wert × scale zurück, 0 bei leer, null bei ungültig. */
+export function parseAmount(text, scale) {
+  let s = String(text ?? '').trim();
+  if (s === '') return 0;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  if (!/^\d{1,9}(\.\d+)?$/.test(s)) return null;
+  return Math.round(Number(s) * scale);
+}
+
+export function formatAmount(value, scale, digits) {
+  return (value / scale).toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+export const euro = cents => formatAmount(cents, 100, 2) + ' €';
+
+export function hours(minutes) {
+  const sign = minutes < 0 ? '-' : '';
+  const abs = Math.abs(minutes);
+  return `${sign}${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, '0')} Std.`;
+}
+
+/** Wie viele Minuten die Verdienstgrenze beim Stundenlohn hergibt (abgerundet). */
+export function minutesWithin(limitCents, hourlyWageCents) {
+  if (!(hourlyWageCents > 0)) return null;
+  return Math.floor(limitCents * 60 / hourlyWageCents);
+}
+
+/** Viertelstunden-Rundung (Konzept 6.2): Sekunden zählen nicht, Minute 1–7 ab, 8–14 auf. */
+export function roundToQuarterHour(date) {
+  const total = Math.floor(date.getTime() / 60000);
+  const rest = ((total % 15) + 15) % 15;
+  const rounded = rest < 8 ? total - rest : total + (15 - rest);
+  return new Date(rounded * 60000);
+}
+
+export const compareMonth = (a, b) => (a.year - b.year) || (a.month - b.month);
+
+export function currentMonth(date = new Date()) {
+  return { year: date.getFullYear(), month: date.getMonth() + 1 };
+}
+
+/** Der Monat für die Startseite: frühestens Januar 2027. */
+export function displayMonth(date = new Date()) {
+  const now = currentMonth(date);
+  return compareMonth(now, FIRST_MONTH) < 0 ? { ...FIRST_MONTH } : now;
+}
+
+/** Gültige Werte für einen Monat: der jüngste Eintrag, der in diesem Monat oder davor beginnt. */
+export function settingsFor(employer, year, month) {
+  const wanted = { year, month };
+  let best = null;
+  for (const s of employer.monthSettings || []) {
+    if (compareMonth(s, wanted) > 0) continue;
+    if (!best || compareMonth(s, best) > 0 || (compareMonth(s, best) === 0 && (s.updatedAt || '') > (best.updatedAt || ''))) best = s;
+  }
+  return best;
+}
+
+export function newEmployer(name, now = new Date()) {
+  return { ...DEFAULT_EMPLOYER, id: uuid(), name, createdAt: now.toISOString(), monthSettings: [], activities: [] };
+}
+
+function normalizeEmployer(e) {
+  const out = { ...DEFAULT_EMPLOYER, ...e };
+  out.id = typeof e.id === 'string' && e.id ? e.id : uuid();
+  out.monthSettings = (Array.isArray(e.monthSettings) ? e.monthSettings : [])
+    .filter(m => m && Number.isInteger(m.year) && Number.isInteger(m.month) && m.month >= 1 && m.month <= 12)
+    .map(m => ({ ...DEFAULT_MONTH, ...m }));
+  out.activities = (Array.isArray(e.activities) ? e.activities : [])
+    .filter(a => a && typeof a.title === 'string')
+    .map(a => ({ id: a.id || uuid(), title: a.title, createdAt: a.createdAt || null }));
+  return out;
+}
+
+/** Ergänzt fehlende Felder, damit ältere Sicherungen und Speicherstände lesbar bleiben. */
+export function normalizeData(raw = {}) {
+  const list = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object');
+  return {
+    employers: list(raw.employers).map(normalizeEmployer),
+    entries: list(raw.entries)
+      .filter(e => typeof e.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date))
+      .map(e => ({ ...DEFAULT_ENTRY, ...e, id: e.id || uuid(), history: Array.isArray(e.history) ? e.history : [] })),
+    overtime: list(raw.overtime)
+      .filter(t => typeof t.employerId === 'string' && Number.isFinite(t.minutes))
+      .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null })),
+    running: raw.running && typeof raw.running.employerId === 'string' && raw.running.rawStart ? { ...raw.running } : null,
+    settings: { ...DEFAULT_SETTINGS, ...(raw.settings && typeof raw.settings === 'object' ? raw.settings : {}) },
+  };
+}
+
+export function normalizeState(raw) {
+  return {
+    ...normalizeData(raw || {}),
+    meta: { changedAt: raw?.meta?.changedAt ?? null, lastBackupAt: raw?.meta?.lastBackupAt ?? null },
+  };
+}
+
+export function backupData(state) {
+  return JSON.parse(JSON.stringify({
+    employers: state.employers, entries: state.entries, overtime: state.overtime, running: state.running, settings: state.settings,
+  }));
+}
+
+/** Eine Sicherungsdatei mit allen Daten. "files" nimmt später die PDFs auf. */
+export function makeBackup(state, now = new Date()) {
+  return { app: 'WorkDesk', format: BACKUP_FORMAT, createdAt: now.toISOString(), data: backupData(state), files: [] };
+}
+
+export function parseBackup(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch { raw = null; }
+  if (!raw || raw.app !== 'WorkDesk' || !raw.data || !Array.isArray(raw.data.employers)) {
+    throw new Error('Diese Datei ist keine WorkDesk-Sicherung.');
+  }
+  if (Number(raw.format) > BACKUP_FORMAT) {
+    throw new Error('Diese Sicherung stammt aus einer neueren WorkDesk-Version. Bitte die App zuerst neu laden.');
+  }
+  const created = new Date(raw.createdAt);
+  return { createdAt: isNaN(created) ? null : created.toISOString(), data: normalizeData(raw.data), files: raw.files || [] };
+}
+
+/** Immer derselbe Name, damit die neue Sicherung die alte im Ordner ersetzt. Das Datum steht in der Datei. */
+export const BACKUP_FILE_NAME = 'WorkDesk Sicherung.json';
+
+/** Startdaten beim allerersten Öffnen. */
+export function seedState(now = new Date()) {
+  const state = normalizeState(null);
+  state.employers = [
+    { name: 'Sauerwald-Transporte', color: 'green', template: 'sauerwald' },
+    { name: 'Skiverleih', color: 'blue', template: 'monthly', signEmployee: false },
+    { name: 'ViBa Grafik', color: 'orange', template: 'yearly', signEmployee: false, monthlyReportRequired: false, travelEnabled: true },
+  ].map(e => ({ ...newEmployer(e.name, now), ...e }));
+  state.settings.activeEmployerId = state.employers[0].id;
+  return state;
+}
+
+// ---------- Zeiten und Beträge für Einträge und Abrechnungen ----------
+
+export const WEEKDAYS_SHORT = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+export const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+
+export function timeToMinutes(text) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(text || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** Arbeitszeit eines Eintrags in Minuten: Ende − Beginn − Pause; über Mitternacht wird ein Tag addiert. */
+export function entryMinutes(entry) {
+  const start = timeToMinutes(entry.start);
+  const end = timeToMinutes(entry.end);
+  if (start === null || end === null) return 0;
+  let span = end - start;
+  if (span <= 0) span += 1440;
+  return Math.max(0, span - (entry.breakMinutes || 0));
+}
+
+/** 705 Minuten → "11,75" */
+export const decimalHours = minutes => formatAmount(minutes, 60, 2);
+
+/** Zeit wie auf dem Papierzettel: "3:45" */
+export function shortTime(text) {
+  const m = timeToMinutes(text);
+  return m === null ? '' : `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+}
+
+export const payCents = (minutes, hourlyWageCents) => Math.round(minutes * hourlyWageCents / 60);
+
+/** km in Zehnteln (42,6 km = 426), Satz in 1/1000 € → Cent */
+export const travelCents = (kmTenths, rateMillis) => Math.round(kmTenths * rateMillis / 100);
+
+export const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
+
+export function parseDate(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  return { year: y, month: m, day: d, weekday: new Date(y, m - 1, d).getDay() };
+}
+
+export function routeText(route) {
+  if (!route) return '';
+  const stops = [route.from, ...(route.stops || [])].filter(Boolean);
+  if (route.roundTrip && route.from) stops.push(route.from);
+  return stops.join(' › ');
+}
+
+// ---------- Uhrzeiten, Einträge, Überstunden ----------
+
+export function minutesToTime(minutes) {
+  const m = ((minutes % 1440) + 1440) % 1440;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+export const timeOfDate = date => minutesToTime(date.getHours() * 60 + date.getMinutes());
+
+/** Viertelstunden-Rundung für eine Uhrzeit "HH:MM" (Regel wie roundToQuarterHour). */
+export function roundTime(text) {
+  const m = timeToMinutes(text);
+  if (m === null) return '';
+  const rest = m % 15;
+  return minutesToTime(rest < 8 ? m - rest : m + 15 - rest);
+}
+
+export function dateKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+/** "2027-01-08" → "Fr 08.01." */
+export function shortDate(iso) {
+  const p = parseDate(iso);
+  return `${WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`;
+}
+
+export function entriesInMonth(entries, employerId, year, month) {
+  const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+  return entries.filter(e => e.employerId === employerId && e.date.startsWith(prefix))
+    .sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+}
+
+export function overtimeBalance(employer, overtime) {
+  return (employer.openingOvertimeMinutes || 0)
+    + overtime.filter(t => t.employerId === employer.id).reduce((sum, t) => sum + t.minutes, 0);
+}
+
+/** Mit Vorzeichen: "+2:00 Std." / "-1:30 Std." */
+export const signedHours = minutes => (minutes > 0 ? '+' : '') + hours(minutes);
+
+export function safeFileName(name) {
+  return String(name).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() || 'WorkDesk';
+}
