@@ -33,7 +33,7 @@ import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.6';
+export const APP_VERSION = '1.7';
 
 let state;
 let loadFailed = false;
@@ -184,7 +184,7 @@ function viewEmployer(e) {
   if (r && r.employerId === e.id) {
     const raw = new Date(r.rawStart);
     const t = L.timeOfDate(raw);
-    stamp = `<p class="row-text">Eingestempelt seit <b>${t}</b> <span class="muted">(gerundet ${L.roundTime(t)})</span>
+    stamp = `<p class="row-text">Eingestempelt seit <b>${t}</b> <span class="muted">${L.unit(e) === 15 ? `(gerundet ${L.roundTime(t)})` : ''}</span>
       ${L.dateKey(raw) !== L.dateKey(new Date()) ? `<br><span class="warn">seit ${fmtDate(L.dateKey(raw))}</span>` : ''}</p>
       <button class="btn primary big" data-action="stamp-out">Gehen</button>
       <button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`;
@@ -292,7 +292,7 @@ function paidFromInputs(c) {
   if (host.dataset.mode === 'euro') {
     const cents = L.parseAmount(document.getElementById('close-euro').value, 100);
     if (cents === null || !c.wage) return null;
-    return L.floorQuarter(Math.floor(cents * 60 / c.wage + 0.3)); // +0,3 min gleicht Cent-Rundung aus
+    return L.floorUnit(Math.floor(cents * 60 / c.wage + 0.3), c.unit); // +0,3 min gleicht Cent-Rundung aus
   }
   return L.parseAmount(document.getElementById('close-paid').value, 60);
 }
@@ -303,7 +303,7 @@ function readClosing(e, m) {
   // Spätere Auszahlung: nichts ausgezahlt, alles aufs Konto, keine gelbe Markierung, keine Ausgleichstage.
   if (e.payLater) return { ...b, ...extra, paid: 0, diff: b.worked, after: b.before + b.worked, need: 0, held: 0, capped: '', allocations: [], credited: false };
   const raw = paidFromInputs(b);
-  let paid = raw === null ? null : L.floorQuarter(raw);
+  let paid = raw === null ? null : L.floorUnit(raw, b.unit);
   let capped = '';
   const overOk = document.getElementById('closing').dataset.over === '1';
   if (paid !== null && b.limit !== null && paid > b.limit && overOk) capped = `Grenze bewusst überschritten: ${L.decimalHours(paid - b.limit)} h über ${L.decimalHours(b.limit)} h.`;
@@ -314,7 +314,7 @@ function readClosing(e, m) {
     : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
   // Weniger als gearbeitet: nur ganze Tage auf den Stundenzettel, der Rest aufs Konto (Überstundenblatt).
   const target = paid;
-  const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid) : null;
+  const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid, b.unit) : null;
   if (pick) paid = pick.minutes;
   let diff = b.worked - paid;
   let need = Math.max(0, -diff);
@@ -421,7 +421,9 @@ function closingData(e, m, c) {
   } else {
     d.signature = null;
   }
-  d.allocations = c.allocations;
+  // Ausgleichstage mit Uhrzeit: morgens ab Standard-Beginn (sonst 7:00), Ende aus den Stunden
+  const from = L.timeToMinutes(e.defaultStart) ?? 420;
+  d.allocations = c.allocations.map(a => ({ ...a, start: L.minutesToTime(from), end: L.minutesToTime(from + a.minutes) }));
   d.credited = c.credited;
   const { kept, banked } = L.sheetEntries(d.entries, c);
   d.entries = kept;
@@ -733,7 +735,7 @@ function noteSuggestions(emp) {
 function entrySheet(existing, stamp, preset = {}) {
   const emp0 = employerById(existing?.employerId || stamp?.employerId || preset.employerId) || activeEmployers()[0];
   const v = existing ? { ...existing }
-    : stamp ? { employerId: emp0.id, date: L.dateKey(stamp.rawStart), start: L.roundTime(L.timeOfDate(stamp.rawStart)), end: L.roundTime(L.timeOfDate(stamp.rawEnd)), breakMinutes: 0, note: '', route: null }
+    : stamp ? { employerId: emp0.id, date: L.dateKey(stamp.rawStart), start: L.roundTime(L.timeOfDate(stamp.rawStart), emp0), end: L.roundTime(L.timeOfDate(stamp.rawEnd), emp0), breakMinutes: 0, note: '', route: null }
     : { employerId: emp0.id, date: preset.date || L.dateKey(new Date()), start: preset.start ?? (emp0.defaultStart || ''), end: preset.end || '', breakMinutes: 0, note: '', route: null };
   const employers = state.employers.filter(e => !e.archived || e.id === v.employerId);
   const route = v.route || { from: 'Zuhause', stops: [], roundTrip: true, kmTenths: 0 };
@@ -748,7 +750,7 @@ function entrySheet(existing, stamp, preset = {}) {
     body += `<p class="card-foot">Ursprünglich gestempelt ${L.timeOfDate(new Date(existing.rawStart))}–${existing.rawEnd ? L.timeOfDate(new Date(existing.rawEnd)) : '?'}.</p>`;
   }
   body += `<h2 class="card-title">Arbeitszeit</h2><div class="card">
-      ${timeRow('start', 'Beginn', v.start)}${timeRow('end', 'Ende', v.end)}
+      ${timeRow('start', 'Beginn', v.start, L.unit(emp0))}${timeRow('end', 'Ende', v.end, L.unit(emp0))}
       <label class="field"><span>Pause (Minuten)</span><input name="breakMinutes" inputmode="numeric" value="${v.breakMinutes || 0}"></label>
       <div class="chips small">${[0, 15, 30, 45, 60].map(m => `<button type="button" class="chip plain" data-pause="${m}">${m} min</button>`).join('')}</div>
       <div class="row"><span>Arbeitszeit</span><b id="sheet-duration">–</b></div></div>
@@ -984,7 +986,7 @@ const actions = {
     render();
     toast(`Kommen ${L.timeOfDate(new Date())} · ${emp.name}`);
   },
-  'quick-out': b => { const e = employerById(b.dataset.id); entrySheet(null, null, { employerId: e.id, start: e.defaultStart, end: L.roundTime(L.timeOfDate(new Date())) }); },
+  'quick-out': b => { const e = employerById(b.dataset.id); entrySheet(null, null, { employerId: e.id, start: e.defaultStart, end: L.roundTime(L.timeOfDate(new Date()), e) }); },
   'stamp-out': () => entrySheet(null, { employerId: state.running.employerId, rawStart: new Date(state.running.rawStart), rawEnd: new Date() }),
   'stamp-cancel': () => {
     if (!confirm('Das laufende Stempeln verwerfen?')) return;
