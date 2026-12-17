@@ -274,3 +274,17 @@ table.grid td.note { word-break: normal; overflow-wrap: break-word; hyphens: aut
 .stamp-box .btn.big { padding: 24px; font-size: 22px; border-radius: 16px; }
 .stamp-box .btn:not(.big):not(.subtle) { padding: 16px; font-size: 18px; }
 .stamp-box .row-text { padding-top: 4px; }
+table.grid.wide td.note { min-width: 120px; }
+table.grid td.b { font-weight: 700; }
+.viewer-tools { position: sticky; top: calc(env(safe-area-inset-top) + 52px); z-index: 1; display: flex; align-items: center; gap: 10px; padding: 8px 16px; background: var(--bg); border-bottom: .5px solid var(--sep); color: var(--text); }
+.viewer-tools .mini-btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.viewer-tools .hint { font-size: 13px; color: var(--muted); }
+.viewer-tools .hint[hidden] { display: none; }
+.pdf-wrap { position: relative; }
+.text-hit { position: absolute; padding: 0; margin: 0; border: 1px dashed color-mix(in srgb, var(--accent) 80%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); border-radius: 2px; cursor: pointer; }
+.text-hit.changed { border-style: solid; background: color-mix(in srgb, #f5a623 25%, transparent); border-color: #f5a623; }
+.edit-text { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; padding: 12px 0; outline: none; resize: vertical; }
+table.grid.wide { font-size: 13px; }
+table.grid.wide td.note { min-width: 70px; }
+table.grid td.time { line-height: 1.25; font-size: 12.5px; }
+table.grid.wide th { font-size: 11px; }

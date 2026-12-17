@@ -19,6 +19,7 @@ import {
   toggle,
   navLink,
   navButton,
+  shiftMonth,
 } from './ui.js';
 
 export function closingBase(S, e, m) {
@@ -277,5 +278,124 @@ export function viewYearReport(S, year) {
       + (r.balance !== null ? `<div class="row"><span>Überstundenkonto Ende ${year}</span><b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}</b></div>` : ''));
   }
   html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn) plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
+  return html;
+}
+
+// ---------- Tabellen (Monat und Jahr) ----------
+
+function selectBar(S, count) {
+  return S.selectMode
+    ? `<div class="select-bar"><span>${count} ausgewählt</span><button class="btn danger-text slim" data-action="delete-selected" ${count ? '' : 'disabled'}>Löschen</button></div>`
+    : '';
+}
+
+/** Werte einer Zeile; bei Fahrtkosten zusätzlich Fahrt € und Gesamt € (Lohn + Fahrt) für den Tag. */
+function entryValues(emp, x) {
+  const p = L.parseDate(x.date);
+  const s = L.settingsFor(emp, p.year, p.month);
+  const minutes = L.entryMinutes(x);
+  const km = x.route?.kmTenths || 0;
+  const pay = L.payCents(minutes, s?.hourlyWageCents || 0);
+  const travel = L.travelCents(km, s?.kilometerRateMillis || 0);
+  return { minutes, km, pay, travel, total: pay + travel };
+}
+
+const money = cents => L.formatAmount(cents, 100, 2);
+
+function entryCells(emp, x, travel) {
+  const v = entryValues(emp, x);
+  if (travel) {
+    // Kompakt, damit auch Fahrt € und Gesamt € auf den iPhone-Bildschirm passen.
+    return `<td class="note">${esc(x.note)}${x.breakMinutes ? `<small class="muted block">${x.breakMinutes} min Pause</small>` : ''}</td>
+      <td class="time">${L.shortTime(x.start)}<br>${L.shortTime(x.end)}</td><td class="num">${L.decimalHours(v.minutes)}</td>
+      <td class="num">${v.km ? L.formatAmount(v.km, 10, 1) : ''}</td><td class="num">${v.travel ? money(v.travel) : ''}</td><td class="num b">${money(v.total)}</td>`;
+  }
+  return `<td class="note">${esc(x.note)}</td><td>${L.shortTime(x.start)}</td><td>${L.shortTime(x.end)}</td>
+    <td>${x.breakMinutes || ''}</td><td class="num">${L.decimalHours(v.minutes)}</td>`;
+}
+
+function rowAttrs(S, x) {
+  return S.selectMode
+    ? `data-action="toggle-select" data-id="${x.id}" class="${S.selected.has(x.id) ? 'picked' : ''}"`
+    : `data-action="edit-entry" data-id="${x.id}"`;
+}
+
+const checkCell = (S, x) => (S.selectMode ? `<td class="check"><span class="box ${S.selected.has(x.id) ? 'on' : ''}"></span></td>` : '');
+
+function tableHead(S, first, travel) {
+  return travel
+    ? `<thead><tr>${S.selectMode ? '<th></th>' : ''}<th>${first}</th><th>Bemerkung</th><th>Zeit</th><th class="num">Std.</th><th class="num">km</th><th class="num">Fahrt €</th><th class="num">Gesamt €</th></tr></thead>`
+    : `<thead><tr>${S.selectMode ? '<th></th>' : ''}<th>${first}</th><th>Bemerkung</th><th>Von</th><th>Bis</th><th>Pause</th><th class="num">Std.</th></tr></thead>`;
+}
+
+function tableFoot(S, emp, list, label, travel) {
+  const v = list.map(x => entryValues(emp, x));
+  const sum = k => v.reduce((s, x) => s + x[k], 0);
+  return `<tfoot><tr>${S.selectMode ? '<td></td>' : ''}<td colspan="${travel ? 3 : 5}">${label}</td><td class="num">${L.decimalHours(sum('minutes'))}</td>
+    ${travel ? `<td class="num">${L.formatAmount(sum('km'), 10, 1)}</td><td class="num">${money(sum('travel'))}</td><td class="num">${money(sum('total'))}</td>` : ''}</tr></tfoot>`;
+}
+
+export function viewMonthTable(S, e, m, fromClosing = false) {
+  const travel = e.travelEnabled || S.state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
+  const list = L.entriesInMonth(S.state.entries, e.id, m.year, m.month);
+  const prev = shiftMonth(m, -1), next = shiftMonth(m, 1);
+  let html = header({
+    back: fromClosing ? { href: `#/a/${e.id}/abschluss/${monthKey(m)}`, label: 'Abrechnung' } : { href: `#/a/${e.id}`, label: e.name },
+    title: `<a class="arrow" href="#/a/${e.id}/monat/${monthKey(prev)}" aria-label="Vormonat">‹</a>${monthTitle(m)}<a class="arrow" href="#/a/${e.id}/monat/${monthKey(next)}" aria-label="Nächster Monat">›</a>`,
+    right: `<button class="pill-btn" data-action="toggle-select-mode">${S.selectMode ? 'Fertig' : 'Auswählen'}</button>`,
+  });
+  const cols = travel ? 7 : 6;
+  let body = '';
+  for (let day = 1; day <= L.daysInMonth(m.year, m.month); day++) {
+    const iso = `${monthKey(m)}-${String(day).padStart(2, '0')}`;
+    const wd = new Date(m.year, m.month - 1, day).getDay();
+    const label = `${L.WEEKDAYS_SHORT[wd]} ${day}.`;
+    const items = list.filter(x => x.date === iso);
+    const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
+    if (!items.length) {
+      body += `<tr class="empty${weekend}" ${S.selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}"></td></tr>`;
+    } else {
+      items.forEach((x, i) => { body += `<tr ${rowAttrs(S, x)}>${checkCell(S, x)}<td class="day">${i ? '' : label}</td>${entryCells(e, x, travel)}</tr>`; });
+    }
+  }
+  html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Tag', travel)}<tbody>${body}</tbody>${tableFoot(S, e, list, 'Summe', travel)}</table></div>`;
+  html += selectBar(S, list.filter(x => S.selected.has(x.id)).length);
+  const closed = L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1);
+  if (closed) html += `<p class="card-foot warn">Dieser Monat ist abgeschlossen (Version ${closed.version}). Nach Änderungen bitte erneut abschließen, dann entsteht Version ${closed.version + 1}.</p>`;
+  html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
+  html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
+    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
+    <a class="btn primary" href="#/a/${e.id}/abschluss/${monthKey(m)}">${closed ? 'Zur Abrechnung (erneut abschließen)' : 'Abrechnung fertig machen'}</a>`;
+  return html;
+}
+
+export function viewYearTable(S, e, year) {
+  const travel = e.travelEnabled || S.state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
+  const all = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
+  let html = header({
+    back: { href: `#/a/${e.id}`, label: e.name },
+    title: `<a class="arrow" href="#/a/${e.id}/jahr/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/jahr/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
+    right: `<button class="pill-btn" data-action="toggle-select-mode">${S.selectMode ? 'Fertig' : 'Auswählen'}</button>`,
+  });
+  if (e.template !== 'yearly') html += yearSummaryTable(S, e, year);
+  html += `<h2 class="card-title">Einsätze</h2>`;
+  const cols = (travel ? 7 : 6) + (S.selectMode ? 1 : 0);
+  let body = '';
+  for (let month = 1; month <= 12; month++) {
+    const list = L.entriesInMonth(all, e.id, year, month);
+    const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
+    const total = travel ? list.reduce((s, x) => s + entryValues(e, x).total, 0) : 0;
+    body += `<tr class="month-head"><td colspan="${cols}"><a href="#/a/${e.id}/monat/${year}-${String(month).padStart(2, '0')}">${MONTHS[month - 1]}</a>
+      <span class="muted">${list.length ? `${list.length} Einsätze · ${L.decimalHours(minutes)} h${travel ? ` · ${L.euro(total)}` : ''}` : '–'}</span></td></tr>`;
+    for (const x of list) {
+      const p = L.parseDate(x.date);
+      body += `<tr ${rowAttrs(S, x)}>${checkCell(S, x)}<td class="day">${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.</td>${entryCells(e, x, travel)}</tr>`;
+    }
+  }
+  html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Datum', travel)}<tbody>${body}</tbody>${tableFoot(S, e, all, `Jahr ${year} · ${all.length} Einsätze`, travel)}</table></div>`;
+  html += selectBar(S, all.filter(x => S.selected.has(x.id)).length);
+  html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten. Monatsnamen antippen für die Monatstabelle.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
+  html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
+    <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
   return html;
 }
