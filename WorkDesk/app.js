@@ -24,10 +24,11 @@ import {
   timeRow,
   toast,
 } from './ui.js';
-import { monthSheet, overtimeSheet, specialSheet } from './sheets.js';
+import { monthSheet, overtimeSheet, specialSheet, customPaidSheet } from './sheets.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable, viewYearReport } from './views.js';
 
-export const APP_VERSION = '0.8';
+const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
+export const APP_VERSION = '0.8.1';
 
 let state;
 let loadFailed = false;
@@ -209,14 +210,12 @@ function viewEmployer(e) {
 
   // Monat und Jahr
   const monthBox = section('Monat', `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>
-    <div class="btn-row three"><a class="btn" href="#/a/${e.id}/monat/${monthKey(viewMonth)}">Tabelle</a>
-    <button class="btn" data-action="report" data-scope="month" data-kind="pdf">PDF</button>
-    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx">Excel</button></div>
+    <a class="btn table-btn" href="#/a/${e.id}/monat/${monthKey(viewMonth)}">${TABLE_ICON}Tabelle ${MONTHS[viewMonth.month - 1]}<span class="chev">›</span></a>
+    <div class="mini-row"><button class="mini-btn" data-action="report" data-scope="month" data-kind="pdf">PDF</button><button class="mini-btn" data-action="report" data-scope="month" data-kind="xlsx">Excel</button></div>
     ${closingInfo(e, viewMonth)}`);
   const yearBox = section('Jahresabrechnung', `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${viewYear}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
-    <div class="btn-row three"><a class="btn" href="#/a/${e.id}/jahr/${viewYear}">Tabelle</a>
-    <button class="btn" data-action="report" data-scope="year" data-kind="pdf">PDF</button>
-    <button class="btn" data-action="report" data-scope="year" data-kind="xlsx">Excel</button></div>`,
+    <a class="btn table-btn" href="#/a/${e.id}/jahr/${viewYear}">${TABLE_ICON}Tabelle ${viewYear}<span class="chev">›</span></a>
+    <div class="mini-row"><button class="mini-btn" data-action="report" data-scope="year" data-kind="pdf">PDF</button><button class="mini-btn" data-action="report" data-scope="year" data-kind="xlsx">Excel</button></div>`,
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   const specials = state.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${viewYear}-`)).sort((a, b) => a.date.localeCompare(b.date));
@@ -233,7 +232,7 @@ function closingInfo(e, m) {
   const reports = L.reportsFor(state.reports, e.id, m.year, m.month);
   const last = reports.at(-1);
   return (last ? `<button class="list-row plain" data-action="open-report" data-id="${last.id}"><span class="grow"><span class="ok">✓</span> Abgeschlossen am ${fmtDateTime(last.createdAt)}${last.version > 1 ? ` · Version ${last.version}` : ''}</span><span class="chev">›</span></button>` : '')
-    + `<a class="btn primary" href="#/a/${e.id}/abschluss/${monthKey(m)}">${last ? 'Abrechnung erneut abschließen' : 'Abrechnung fertig machen'}</a>`;
+    + `<a class="btn primary tint" href="#/a/${e.id}/abschluss/${monthKey(m)}">${last ? 'Abrechnung erneut abschließen' : 'Abrechnung fertig machen'}</a>`;
 }
 
 // ---------- Monatsabschluss ----------
@@ -351,6 +350,11 @@ function updateClosing(fromAllocInput = false) {
   set('close-diff', c.diff ? `${c.diff > 0 ? '+' : ''}${L.hours(c.diff)} ${c.diff > 0 ? 'aufs Konto' : 'vom Konto'}` : '±0', c.diff < 0 ? 'negative' : '');
   set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : '');
   document.getElementById('close-credit').hidden = !c.credited;
+  // Nur der gerade gültige Vorschlag ist hervorgehoben; passt keiner, dann „Eigener Wert“.
+  const chips = [...document.querySelectorAll('#closing [data-action="set-paid"].chip')];
+  const hit = chips.find(x => Number(x.dataset.min) === c.paid + c.held);
+  chips.forEach(x => x.classList.toggle('selected', x === hit));
+  document.querySelector('#closing [data-action="custom-paid"]').classList.toggle('selected', !hit);
   const cap = document.getElementById('close-capped');
   cap.textContent = c.capped;
   cap.hidden = !c.capped;
@@ -946,41 +950,12 @@ const actions = {
   },
   'custom-paid': () => {
     const { e, m } = closingPage();
-    const b = closingBase(S(), e, m);
-    const form = openSheet({
-      title: 'Eigener Wert', submitLabel: 'Übernehmen',
-      body: `<div class="card">
-          <label class="field"><span>Angabe in</span><select name="mode"><option value="hours">Stunden</option><option value="euro">Euro</option></select></label>
-          <label class="field"><span>Ausgezahlt</span><input name="value" inputmode="decimal" placeholder="z. B. 30 oder 30,5" autocomplete="off"></label>
-          <div class="row"><span>Ergibt</span><b id="custom-result">–</b></div></div>
-        <p class="card-foot">Gearbeitet: ${L.decimalHours(b.worked)} h${b.limit !== null ? ` · Grenze: ${L.decimalHours(b.limit)} h (${L.euro(L.payCents(b.limit, b.wage))})` : ''}. Es wird auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über die Grenze ausgezahlt' : ''}.</p>`,
-      onSubmit: f => {
-        const mode = f.elements.mode.value;
-        const value = L.parseAmount(f.elements.value.value, mode === 'euro' ? 100 : 60);
-        if (value === null || f.elements.value.value.trim() === '') return 'Bitte eine Zahl eintragen.';
-        if (mode === 'euro') {
-          if (!b.wage) return 'Für diesen Monat ist kein Stundenlohn hinterlegt.';
-          document.getElementById('close-euro').value = L.formatAmount(value, 100, 2);
-        } else {
-          document.getElementById('close-paid').value = L.formatAmount(value, 60, 2);
-        }
-        showPaidMode(mode);
-        updateClosing();
-        saveClosingDraft();
-      },
+    customPaidSheet(closingBase(S(), e, m), (mode, value) => {
+      document.getElementById(mode === 'euro' ? 'close-euro' : 'close-paid').value = value;
+      showPaidMode(mode);
+      updateClosing();
+      saveClosingDraft();
     });
-    const update = () => {
-      const mode = form.elements.mode.value;
-      const value = L.parseAmount(form.elements.value.value, mode === 'euro' ? 100 : 60);
-      const out = form.querySelector('#custom-result');
-      if (value === null || form.elements.value.value.trim() === '' || (mode === 'euro' && !b.wage)) { out.textContent = '–'; return; }
-      let min = L.floorQuarter(mode === 'euro' ? Math.floor(value * 60 / b.wage) : value);
-      if (b.limit !== null) min = Math.min(min, b.limit);
-      out.textContent = `${L.decimalHours(min)} h · ${L.euro(L.payCents(min, b.wage))}`;
-    };
-    form.addEventListener('input', update);
-    form.addEventListener('change', update);
-    form.elements.value.focus();
   },
   'alloc-regen': () => { closingAlloc.edited = false; closingAlloc.need = -1; updateClosing(); },
   'alloc-add': () => {
