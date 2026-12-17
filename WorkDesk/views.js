@@ -22,6 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
+import { reminderSection } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -168,6 +169,7 @@ export function viewEmployerSettings(S, e) {
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
+  html += reminderSection(e, toggle, selectField, section);
   html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
     'Für Arbeitgeber, die nicht sofort oder nicht den genauen Betrag zahlen (z. B. bar, später). Beim Abrechnen geht die ganze Arbeitszeit aufs Konto, als wäre noch nichts bezahlt. Unter „Zeiterfassung“ erscheint dann der Knopf „€ Geld erhalten“: Betrag eintragen, er wird in Stunden umgerechnet und vom Konto abgezogen.');
 
@@ -387,7 +389,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
-    <a class="btn primary" data-action="start-closing" data-closed="${closed ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung fertig machen</a>`;
+    <a class="btn primary" data-action="start-closing" data-closed="${closed ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung erstellen</a>`;
   return html;
 }
 
