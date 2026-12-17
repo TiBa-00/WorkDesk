@@ -33,7 +33,7 @@ import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.0';
+export const APP_VERSION = '1.0.1';
 
 let state;
 let loadFailed = false;
@@ -254,7 +254,7 @@ function saveClosingDraft() {
   const host = document.getElementById('closing');
   if (!host) return;
   closingDrafts.set(`${host.dataset.employerId}:${host.dataset.month}`, {
-    mode: host.dataset.mode, paid: document.getElementById('close-paid')?.value, euro: document.getElementById('close-euro')?.value,
+    mode: host.dataset.mode, over: host.dataset.over, paid: document.getElementById('close-paid')?.value, euro: document.getElementById('close-euro')?.value,
     note: document.getElementById('close-note').value, sign: document.getElementById('close-sign')?.checked,
   });
 }
@@ -271,6 +271,7 @@ function restoreClosingDraft() {
   const sign = document.getElementById('close-sign');
   if (sign && draft.sign !== undefined) sign.checked = draft.sign;
   if (draft.mode === 'euro') showPaidMode('euro');
+  host.dataset.over = draft.over || '';
 }
 
 function showPaidMode(mode) {
@@ -299,7 +300,9 @@ function readClosing(e, m) {
   const raw = paidFromInputs(b);
   let paid = raw === null ? null : L.floorQuarter(raw);
   let capped = '';
-  if (paid !== null && b.limit !== null && paid > b.limit) { paid = b.limit; capped = `Auf die Monatsgrenze von ${L.decimalHours(b.limit)} h begrenzt.`; }
+  const overOk = document.getElementById('closing').dataset.over === '1';
+  if (paid !== null && b.limit !== null && paid > b.limit && overOk) capped = `Grenze bewusst überschritten: ${L.decimalHours(paid - b.limit)} h über ${L.decimalHours(b.limit)} h.`;
+  else if (paid !== null && b.limit !== null && paid > b.limit) { paid = b.limit; capped = `Auf die Monatsgrenze von ${L.decimalHours(b.limit)} h begrenzt.`; }
   else if (paid !== null && paid !== raw) capped = `Auf ${L.decimalHours(paid)} h abgerundet (volle Viertelstunden).`;
   if (paid === null) return document.getElementById('closing').dataset.mode === 'euro'
     ? 'Bitte den Betrag in Euro als Zahl eintragen (und einen Stundenlohn hinterlegen).'
@@ -369,10 +372,13 @@ function updateClosing(fromAllocInput = false) {
   const chips = [...document.querySelectorAll('#closing [data-action="set-paid"].chip')];
   const hit = chips.find(x => Number(x.dataset.min) === c.paid + c.held);
   chips.forEach(x => x.classList.toggle('selected', x === hit));
-  document.querySelector('#closing [data-action="custom-paid"]').classList.toggle('selected', !hit);
+  const overSel = host.dataset.over === '1' && c.limit !== null && c.paid > c.limit;
+  document.querySelector('#closing [data-action="custom-paid"]').classList.toggle('selected', !hit && !overSel);
   const cap = document.getElementById('close-capped');
   cap.textContent = c.capped;
   cap.hidden = !c.capped;
+  document.querySelector('#closing .over-hint')?.classList.toggle('selected', overSel);
+  cap.classList.toggle('over-ok', overSel);
   section.hidden = !c.need && !c.held;
   if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: [], edited: false };
   if (c.need && !fromAllocInput && (closingAlloc.need !== c.need) && !closingAlloc.edited) {
@@ -885,6 +891,7 @@ const actions = {
   'undo': () => undo(),
   'set-paid': b => {
     const { e, m } = closingPage();
+    document.getElementById('closing').dataset.over = '';
     const min = Number(b.dataset.min);
     document.getElementById('close-paid').value = L.formatAmount(min, 60, 2);
     document.getElementById('close-euro').value = L.formatAmount(L.payCents(min, closingBase(S(), e, m).wage), 100, 2);
@@ -905,8 +912,20 @@ const actions = {
     updateClosing();
     saveClosingDraft();
   },
+  'pay-over-limit': b => {
+    const { e, m } = closingPage();
+    const base = closingBase(S(), e, m);
+    const min = Number(b.dataset.min);
+    if (!confirm(`Wirklich alle ${L.decimalHours(min)} h (${L.euro(L.payCents(min, base.wage))}) auszahlen?\n\nDas sind ${L.decimalHours(min - base.limit)} h mehr als deine Monatsgrenze von ${L.decimalHours(base.limit)} h.`)) return;
+    document.getElementById('closing').dataset.over = '1';
+    actions['set-paid']({ dataset: { min } });
+    document.getElementById('closing').dataset.over = '1';
+    updateClosing();
+    saveClosingDraft();
+  },
   'custom-paid': () => {
     const { e, m } = closingPage();
+    document.getElementById('closing').dataset.over = '';
     customPaidSheet(closingBase(S(), e, m), (mode, value) => {
       document.getElementById(mode === 'euro' ? 'close-euro' : 'close-paid').value = value;
       showPaidMode(mode);
