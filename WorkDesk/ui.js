@@ -282,6 +282,12 @@ export function fixTime(s) {
 const toTimeInput = s => { const m = fixTime(s || '').match(/^(\d{1,2}):(\d{2})$/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
 const fromTimeInput = s => (s ? `${Number(s.slice(0, 2))}:${s.slice(3, 5)}` : '');
 
+// Zoomen mit zwei Fingern nur in der PDF-Vorschau, sonst nirgends (Safari: gesturestart; sonst Mehrfinger-touchmove).
+const inPdf = t => t?.closest?.('#viewer .viewer-body');
+document.addEventListener('gesturestart', ev => { if (!inPdf(ev.target)) ev.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', ev => { if (ev.touches.length > 1 && !inPdf(ev.target)) ev.preventDefault(); }, { passive: false });
+document.addEventListener('dblclick', ev => ev.preventDefault(), { passive: false });
+
 /** Nach dem Reinzoomen ins PDF wieder auf normale Größe (iOS: kurz maximum-scale=1 setzen). */
 function resetZoom() {
   const meta = document.querySelector('meta[name=viewport]');
@@ -459,7 +465,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     const y = (cell.top + cell.bottom) / 2 + size * 0.3528 * 0.35;
     editAdded({ id: nextId++, page, x: cell.left + 1.6, y, size, text: '', cell });
   });
-  v.querySelector('[data-viewer-close]').onclick = () => v.close();
+  v.querySelector('[data-viewer-close]').onclick = () => { v.close(); resetZoom(); };
   button.onclick = action ? () => action.onClick(current, overrides) : share;
   v.querySelector('[data-viewer-edit]')?.addEventListener('click', ev => {
     editing = !editing;
