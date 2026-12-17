@@ -86,9 +86,10 @@ export function viewClosing(S, e, m) {
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
        <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
      ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
-     ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorQuarter(b.worked)}">Gearbeitet: ${dh(L.floorQuarter(b.worked))} h (${L.euro(L.payCents(L.floorQuarter(b.worked), b.wage))}) – das ist mehr als die Grenze von ${dh(b.limit)} h. Ausgezahlt wird nur bis zur Grenze. <u>Trotzdem alle Stunden auszahlen …</u></button>` : ''}
+     ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorQuarter(b.worked)}">⚠ Über der Grenze (${dh(L.floorQuarter(b.worked))} h) · <u>alle auszahlen</u></button>` : ''}
      <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
+     <p class="row-text small days-info" id="close-days" hidden></p>
      <div class="row"><span>Diesen Monat</span><b id="close-diff">–</b></div>
      <div class="row"><b>Überstundenkonto danach</b><b id="close-after">–</b></div>
      <p class="row-text hint-credit" id="close-credit" hidden>Nichts wird ausgezahlt. Die gearbeiteten Tage erscheinen im Stundenzettel <b>gelb markiert</b> und werden dem Überstundenkonto gutgeschrieben.</p>`,
@@ -371,11 +372,12 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
     right: `<button class="pill-btn" data-action="toggle-select-mode">${S.selectMode ? 'Fertig' : 'Auswählen'}</button>`,
   });
   const cols = travel ? 7 : 6;
+  const banked = L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1)?.banked || [];
   let body = '';
   for (let day = 1; day <= L.daysInMonth(m.year, m.month); day++) {
     const iso = `${monthKey(m)}-${String(day).padStart(2, '0')}`;
     const wd = new Date(m.year, m.month - 1, day).getDay();
-    const label = `${L.WEEKDAYS_SHORT[wd]} ${day}.`;
+    const label = `${L.WEEKDAYS_SHORT[wd]} ${day}.${banked.includes(iso) ? '<small class="tag-ot" title="Aufs Überstundenkonto, nicht auf dem Stundenzettel">Konto</small>' : ''}`;
     const items = list.filter(x => x.date === iso);
     const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
     if (!items.length) {
