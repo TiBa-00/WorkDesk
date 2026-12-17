@@ -381,7 +381,7 @@ export function yearSummary(state, employer, year) {
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
     const specialMinutes = sumBy(specials, x => x.minutes);
     const notes = [report?.note, ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
-    // „Geld erhalten“ (Lohn kommt später): zählt im Monat des Zahlungseingangs als ausgezahlt.
+    // „Geld erhalten“ (Spätere Auszahlung): zählt im Monat des Zahlungseingangs als ausgezahlt.
     const payments = inYear.filter(t => t.kind === 'payment' && t.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
     const paymentMinutes = -sumBy(payments, t => t.minutes);
     if (payments.length) notes.push('Lohn erhalten ' + payments.map(t => `am ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${formatAmount(t.amountCents || 0, 100, 2)} €`).join(', '));
