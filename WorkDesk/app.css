@@ -349,3 +349,9 @@ table.grid.wide th { font-size: 11px; }
 /* „Buchen & senden“ deutlich anders als „Schließen“ */
 .viewer-head .action-btn { background: #2e9d4f; color: #fff; border: 2px solid color-mix(in srgb, #2e9d4f 55%, #fff); border-radius: 18px; padding: 6px 14px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
 .doc-btn { white-space: nowrap; font-size: 15px; padding: 12px 6px; gap: 6px; }
+/* Monatskasten: Abstand unter „Abrechnung fertig machen“ (Rand der Karte, nicht Außenabstand) */
+.card:has(> .closing-btn) { padding-bottom: 18px; }
+.card > .closing-btn { margin: 14px 0 0; }
+.card > .done-row + .closing-btn { margin-top: 6px; }
+.card > .doc-row + .closing-btn { margin-top: 18px; }
+.stamp-box .money-btn { background: color-mix(in srgb, #2e9d4f 16%, var(--card)); color: #2e9d4f; font-weight: 600; border: 1.5px solid color-mix(in srgb, #2e9d4f 45%, transparent); }
