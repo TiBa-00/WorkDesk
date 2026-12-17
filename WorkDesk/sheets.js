@@ -8,6 +8,8 @@ import {
   openSheet,
   hoursFields,
   readHours,
+  loadJsPDF,
+  openViewer,
 } from './ui.js';
 
 export function specialSheet(ctx, e, existing, presetDate) {
@@ -255,3 +257,46 @@ export function paymentSheet(ctx, e) {
   form.addEventListener('input', update);
   el.amount.focus();
 }
+
+/** Vorlagentexte (Überschrift, Hinweis) mit Vorschau. */
+export function templateSheet(ctx, key) {
+  const state = ctx.state;
+  const info = L.TEMPLATE_INFO[key];
+  const t = L.templateTexts(state.settings, key);
+  const form = openSheet({
+    title: info.name, submitLabel: 'Sichern',
+    body: `<div class="card">
+        <label class="field stack"><span>Überschrift</span><input name="title" value="${esc(t.title)}" autocomplete="off"></label>
+        <label class="field stack"><span>Hinweistext${key === 'sauerwald' ? ' (Anm., bis zu zwei Zeilen)' : ''}</span><textarea name="notes" rows="3">${esc(t.notes)}</textarea></label></div>
+      <p class="card-foot">Erscheint bei allen Arbeitgebern mit dieser Vorlage.</p>
+      <button type="button" class="btn" data-preview>Vorschau mit diesen Texten</button>
+      <button type="button" class="btn danger-text" data-reset>Standard wiederherstellen</button>`,
+    onSubmit: f => {
+      state.settings.templateTexts = { ...state.settings.templateTexts, [key]: { title: f.elements.title.value.trim(), notes: f.elements.notes.value } };
+      ctx.commit(`Vorlage „${info.name}“ angepasst`);
+      ctx.render();
+    },
+  });
+  form.querySelector('[data-reset]').onclick = () => {
+    form.elements.title.value = info.title;
+    form.elements.notes.value = info.notes;
+  };
+  form.querySelector('[data-preview]').onclick = async () => {
+    const jsPDF = await loadJsPDF();
+    const R = await import('./reports.js');
+    const settings = { ...state.settings, templateTexts: { ...state.settings.templateTexts, [key]: { title: form.elements.title.value, notes: form.elements.notes.value } } };
+    const data = R.sampleData(key, 'Muster GmbH', state.settings.personName || 'Max Mustermann', settings);
+    document.getElementById('sheet').close();
+    openViewer({ title: `Vorschau ${info.name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${info.name}.pdf` });
+    document.getElementById('viewer').addEventListener('close', () => templateSheetWith(ctx, key, settings.templateTexts[key]), { once: true });
+  };
+}
+
+/** Nach der Vorschau mit den eingegebenen (noch nicht gesicherten) Texten zurück ins Formular. */
+function templateSheetWith(ctx, key, texts) {
+  templateSheet(ctx, key);
+  const form = document.querySelector('#sheet form');
+  form.elements.title.value = texts.title;
+  form.elements.notes.value = texts.notes;
+}
+

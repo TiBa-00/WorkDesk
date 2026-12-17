@@ -10,7 +10,7 @@ export const DEFAULT_EMPLOYER = {
   name: '', street: '', postalCode: '', city: '',
   contactPerson: '', contractReference: '', costCenter: '',
   stateCode: 'NW', color: 'blue',
-  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00',
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '',
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
