@@ -88,4 +88,27 @@ export function bankedInfo(c) {
     `zusammen ${dh(c.worked - c.paid)} h aufs Konto`].filter(Boolean).join(' · ');
 }
 
+/** Startseite eines Arbeitgebers ohne Monatsabrechnung (z. B. ViBa): Jahreszahlen statt Monat. */
+export function yearCard(S, e, year) {
+  const list = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
+  const r = L.earnings(e, list);
+  const box = (label, value) => `<div><span>${label}</span><b>${value}</b></div>`;
+  return `<div class="year-card">
+    <div class="yc-total"><span>Gesamtverdienst ${year}</span><b>${L.euro(r.total)}</b></div>
+    <div class="yc-grid">${box('Stunden', `${L.decimalHours(r.minutes)} h`)}${box('Lohn für Stunden', L.euro(r.pay))}
+      ${e.travelEnabled || r.km ? box('Kilometer', `${L.kmText(r.km)} km`) + box('Fahrtkosten', L.euro(r.travel)) : ''}</div>
+    <p class="yc-sub">${r.count} ${r.count === 1 ? 'Einsatz' : 'Einsätze'} · ${new Set(list.map(x => x.date)).size} Arbeitstage</p></div>`;
+}
+
+/** Aufschlüsselung nach Stundenlohn / Kilometersatz (Jahrestabelle). */
+export function breakdownHtml(e, entries) {
+  const r = L.earnings(e, entries);
+  if (!r.count) return '';
+  const rows = [...r.wages.map(w => `<div class="row"><span>${L.decimalHours(w.minutes)} h × ${L.euro(w.wageCents)}</span><b>${L.euro(w.cents)}</b></div>`),
+    ...r.rates.map(k => `<div class="row"><span>${L.kmText(k.kmTenths)} km × ${L.formatAmount(k.rateMillis, 1000, 2)} €</span><b>${L.euro(k.cents)}</b></div>`),
+    `<div class="row"><b>Gesamtverdienst</b><b>${L.euro(r.total)}</b></div>`];
+  return `<section><h2 class="card-title">Aufschlüsselung</h2><div class="card">${rows.join('')}</div>
+    <p class="card-foot">${r.wages.length > 1 || r.rates.length > 1 ? 'Im Jahr gab es verschiedene Sätze; jeder steht in einer eigenen Zeile.' : 'Stunden und Kilometer mit dem jeweiligen Satz.'}</p></section>`;
+}
+
 export { MONTHS };

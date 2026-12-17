@@ -220,6 +220,33 @@ export const payCents = (minutes, hourlyWageCents) => Math.round(minutes * hourl
 /** km in Zehnteln (42,6 km = 426), Satz in 1/1000 € → Cent */
 export const travelCents = (kmTenths, rateMillis) => Math.round(kmTenths * rateMillis / 100);
 
+/**
+ * Verdienst aus Einträgen: Summen und Aufschlüsselung nach Stundenlohn und Kilometersatz
+ * (Satz je Eintrag aus dem Monat des Eintrags). Ergebnis in Minuten, km-Zehnteln und Cent.
+ */
+export function earnings(employer, entries) {
+  const wages = new Map(), rates = new Map();
+  const out = { count: entries.length, minutes: 0, km: 0, pay: 0, travel: 0 };
+  for (const x of entries) {
+    const p = parseDate(x.date);
+    const s = settingsFor(employer, p.year, p.month) || {};
+    const minutes = entryMinutes(x), wage = s.hourlyWageCents || 0;
+    const km = x.route?.kmTenths || 0, rate = s.kilometerRateMillis || 0;
+    const pay = payCents(minutes, wage), travel = travelCents(km, rate);
+    const g = wages.get(wage) || { wageCents: wage, minutes: 0, cents: 0 };
+    g.minutes += minutes; g.cents += pay; wages.set(wage, g);
+    if (km) { const h = rates.get(rate) || { rateMillis: rate, kmTenths: 0, cents: 0 }; h.kmTenths += km; h.cents += travel; rates.set(rate, h); }
+    out.minutes += minutes; out.km += km; out.pay += pay; out.travel += travel;
+  }
+  out.total = out.pay + out.travel;
+  out.wages = [...wages.values()].sort((a, b) => a.wageCents - b.wageCents);
+  out.rates = [...rates.values()].sort((a, b) => a.rateMillis - b.rateMillis);
+  return out;
+}
+
+/** km-Zehntel als Text: ganze km ohne Komma. */
+export const kmText = t => formatAmount(t, 10, t % 10 ? 1 : 0);
+
 export const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
 
 export function parseDate(iso) {
