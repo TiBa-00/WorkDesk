@@ -50,10 +50,9 @@ export function formatAmount(value, scale, digits) {
 
 export const euro = cents => formatAmount(cents, 100, 2) + ' €';
 
+/** Dauer überall gleich als Dezimalstunden: "15,25 h" (nicht 15:15). */
 export function hours(minutes) {
-  const sign = minutes < 0 ? '-' : '';
-  const abs = Math.abs(minutes);
-  return `${sign}${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, '0')} Std.`;
+  return `${minutes < 0 ? '-' : ''}${formatAmount(Math.abs(minutes), 60, 2)} h`;
 }
 
 /** Wie viele Minuten die Verdienstgrenze beim Stundenlohn hergibt (abgerundet). */
@@ -278,6 +277,15 @@ export const timeOfDate = date => minutesToTime(date.getHours() * 60 + date.getM
 
 /** Abrechnungstakt eines Arbeitgebers in Minuten: 15 (Viertelstunden, Standard) oder 1 (minutengenau). */
 export const unit = employer => (employer?.quarterHours === false ? 1 : 15);
+/** Uhrzeit für einen Überstundenverrechnung-Tag: Beginn zwischen 3:00 und 7:00 (je Tag fest, aber verschieden), Ende aus den Minuten. */
+export function earlyShift(employer, date, minutes) {
+  let h = 2166136261; // FNV-1a über Arbeitgeber und Datum – gleiche Zeit in Vorschau und fertigem PDF
+  for (const ch of `${employer?.id || ''}|${date}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const step = unit(employer);
+  const start = 180 + (h % (240 / step + 1)) * step;
+  return { start: minutesToTime(start), end: minutesToTime(start + minutes) };
+}
+
 /** Auf den Takt abrunden. */
 export const floorUnit = (minutes, step = 15) => Math.floor(minutes / step) * step;
 
@@ -311,7 +319,7 @@ export function overtimeBalance(employer, overtime) {
     + overtime.filter(t => t.employerId === employer.id).reduce((sum, t) => sum + t.minutes, 0);
 }
 
-/** Mit Vorzeichen: "+2:00 Std." / "-1:30 Std." */
+/** Mit Vorzeichen: "+2,00 h" / "-1,50 h" */
 export const signedHours = minutes => (minutes > 0 ? '+' : '') + hours(minutes);
 
 export function safeFileName(name) {
