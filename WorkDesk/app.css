@@ -228,3 +228,5 @@ a.pill-btn { text-decoration: none; }
 .small { font-size: 14px; }
 #close-capped[hidden] { display: none !important; }
 .viewer-head .action-btn { background: var(--accent); color: #fff; border-radius: 16px; padding: 6px 14px; }
+#close-paid, #close-euro { background: var(--field); border-radius: 8px; padding: 7px 10px; max-width: 130px; font-weight: 600; }
+.chip.accent-chip { border-color: var(--accent); color: var(--accent); font-weight: 600; }

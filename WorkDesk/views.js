@@ -68,7 +68,8 @@ export function viewClosing(S, e, m) {
      <div class="chips small">
        <button class="chip plain" data-action="set-paid" data-min="${cap(b.worked)}">Gearbeitet: ${dh(cap(b.worked))}</button>
        ${b.limit !== null ? `<button class="chip plain" data-action="set-paid" data-min="${b.limit}">Bis zur Grenze: ${dh(b.limit)}</button>` : ''}
-       <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button></div>
+       <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
+       <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
      ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
      <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
