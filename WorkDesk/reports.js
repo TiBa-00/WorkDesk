@@ -769,16 +769,18 @@ export function yearTablePDF(jsPDF, d) {
 
   // Kennzahlen zum Überstundenkonto
   y += 8;
+  const carry = L.carryValue(s);
   const boxes = [[`Überstunden aus ${d.year - 1}`, L.hours(s.carryIn)], [`Überstunden ${d.year}`, (t.overtime + s.corrections > 0 ? '+' : '') + L.hours(t.overtime + s.corrections)],
-    [`Kontostand Ende ${d.year}`, L.hours(s.endBalance)]];
+    [`Übertrag ins Jahr ${d.year + 1}`, L.hours(s.endBalance), s.endBalance && carry.wage ? `Wert ca. ${L.euro(carry.cents)} (${L.euro(carry.wage)}/h)` : '']];
   const gap = 5, bw = (W - 2 * mx - 2 * gap) / 3;
-  boxes.forEach(([k, v], i) => {
+  boxes.forEach(([k, v, sub], i) => {
     const bx = mx + i * (bw + gap);
-    doc.setLineWidth(i === 2 ? 0.6 : 0.25).roundedRect(bx, y, bw, 18, 2, 2);
+    doc.setLineWidth(i === 2 ? 0.6 : 0.25).roundedRect(bx, y, bw, 22, 2, 2);
     doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100).text(k, bx + 4, y + 5.8);
     doc.setFont('helvetica', 'bold').setFontSize(14).setTextColor(0).text(v, bx + 4, y + 13.8);
+    if (sub) doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(60).text(sub, bx + 4, y + 19).setTextColor(0);
   });
-  y += 26;
+  y += 30;
   doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
   const notes = [
     'Überstunden = gearbeitete minus ausgezahlte Stunden des abgeschlossenen Monats. Negative Werte sind Ausgleich aus dem Überstundenkonto.',
