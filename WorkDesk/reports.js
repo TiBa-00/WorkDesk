@@ -11,6 +11,7 @@ function fit(doc, text, width) {
 }
 
 function cellText(doc, text, x, w, y, align, pad = 1.6) {
+  doc.__span?.(x, w, y);
   const s = fit(doc, text, w - 2 * pad);
   if (align === 'right') doc.text(s, x + w - pad, y, { align: 'right' });
   else if (align === 'center') doc.text(s, x + w / 2, y, { align: 'center' });
@@ -141,6 +142,20 @@ function trackedPDF(jsPDF, overrides, texts) {
     const doc = new jsPDF(opts);
     const original = doc.text.bind(doc);
     doc.__plainText = original;
+    // Linien und Spaltenbreiten merken, damit die Vorschau Zeilen und Spalten erkennt (Text einfügen).
+    const geom = doc.__geom = { lines: [], spans: [] };
+    const page = () => doc.getCurrentPageInfo().pageNumber;
+    const line = doc.line.bind(doc), rect = doc.rect.bind(doc);
+    doc.line = (x1, y1, x2, y2, style) => { geom.lines.push({ page: page(), x1: Math.min(x1, x2), y1: Math.min(y1, y2), x2: Math.max(x1, x2), y2: Math.max(y1, y2) }); return line(x1, y1, x2, y2, style); };
+    doc.rect = (x, y, w, h, style) => {
+      if (style !== 'F') {
+        const p = page();
+        geom.lines.push({ page: p, x1: x, y1: y, x2: x + w, y2: y }, { page: p, x1: x, y1: y + h, x2: x + w, y2: y + h },
+          { page: p, x1: x, y1: y, x2: x, y2: y + h }, { page: p, x1: x + w, y1: y, x2: x + w, y2: y + h });
+      }
+      return rect(x, y, w, h, style);
+    };
+    doc.__span = (x, w, y) => geom.spans.push({ page: page(), x1: x, x2: x + w, y });
     let n = 0;
     doc.text = (text, x, y, options, transform) => {
       if (typeof text !== 'string' || !text.trim()) return original(text, x, y, options, transform);
@@ -148,7 +163,7 @@ function trackedPDF(jsPDF, overrides, texts) {
       const value = overrides && key in overrides ? overrides[key] : text;
       texts.push({
         key, text: value, original: text, x, y, align: options?.align || 'left',
-        page: doc.getCurrentPageInfo().pageNumber, size: doc.getFontSize(), width: doc.getTextWidth(value || ' '),
+        page: doc.getCurrentPageInfo().pageNumber, size: doc.getFontSize(), width: doc.getTextWidth(value || ' '), bold: doc.getFont().fontStyle === 'bold',
       });
       return original(value, x, y, options, transform);
     };

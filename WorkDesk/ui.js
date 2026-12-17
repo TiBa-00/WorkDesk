@@ -212,24 +212,61 @@ function drawTextHits(body, texts, onPick) {
 }
 
 /**
+ * Zelle (Zeile × Spalte) an einer Stelle des PDFs finden – aus den beim Erzeugen gemerkten Linien und Spaltenbreiten.
+ * Ergebnis in mm: { left, right, top, bottom } oder null, wenn dort keine Tabelle/kein Feld ist.
+ */
+function findCell(geom, page, px, py) {
+  if (!geom) return null;
+  const lines = geom.lines.filter(l => l.page === page);
+  const hz = lines.filter(l => l.y2 - l.y1 < 0.05 && l.x1 - 0.5 <= px && px <= l.x2 + 0.5);
+  const vt = lines.filter(l => l.x2 - l.x1 < 0.05 && l.y1 - 0.3 <= py && py <= l.y2 + 0.3);
+  const above = hz.filter(l => l.y1 <= py).sort((p, q) => q.y1 - p.y1)[0];
+  const below = hz.filter(l => l.y1 > py).sort((p, q) => p.y1 - q.y1)[0];
+  if (!(above && below && below.y1 - above.y1 >= 3 && below.y1 - above.y1 <= 16)) {
+    // Feld mit Unterstrich, z. B. „Mitarbeiter: ____“
+    return below && below.y1 - py <= 7 ? { left: below.x1, right: below.x2, top: below.y1 - 6, bottom: below.y1 } : null;
+  }
+  const top = above.y1, bottom = below.y1;
+  const left = vt.filter(l => l.x1 <= px).sort((p, q) => q.x1 - p.x1)[0];
+  const right = vt.filter(l => l.x1 > px).sort((p, q) => p.x1 - q.x1)[0];
+  if (left && right) return { left: left.x1, right: right.x1, top, bottom };
+  // Spalten ohne senkrechte Linien: Breiten aus derselben Tabelle (zusammenhängende Zeilenlinien)
+  const ys = hz.map(l => l.y1).sort((p, q) => p - q);
+  let lo = top, hi = bottom;
+  for (const y of [...ys].reverse()) if (y < lo && lo - y <= 16) lo = y;
+  for (const y of ys) if (y > hi && y - hi <= 16) hi = y;
+  const span = geom.spans.filter(c => c.page === page && c.x1 <= px && px < c.x2 && c.y > lo && c.y <= hi + 0.5)
+    .sort((p, q) => Math.abs(p.y - py) - Math.abs(q.y - py))[0];
+  if (span) return { left: span.x1, right: span.x2, top, bottom };
+  return { left: below.x1, right: below.x2, top, bottom };
+}
+
+const leftEdge = t => t.align === 'right' ? t.x - t.width : t.align === 'center' ? t.x - t.width / 2 : t.x;
+const inCell = (t, c) => leftEdge(t) >= c.left - 0.5 && leftEdge(t) < c.right && t.y > c.top && t.y <= c.bottom + 0.5;
+
+/**
  * Vorschau im Vollbild. Oben rechts „Teilen“ – oder eine eigene Aktion (z. B. „Abrechnen“),
  * die danach mit setShare() auf „Teilen“ umgestellt werden kann.
- * Mit `build(overrides)` lassen sich Texte im PDF antippen und ändern (reiner Text, keine Neuberechnung).
+ * Mit `build(overrides)` lassen sich Texte im PDF ändern und leere Zellen beschriften (reiner Text, keine Neuberechnung).
  */
-export function openViewer({ title, blob, fileName, sheets, action, build, initial }) {
+export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [] }) {
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
     <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div>
-    ${build ? `<div class="viewer-tools"><button class="mini-btn" data-viewer-edit>✎ Text bearbeiten</button><span class="hint" hidden>Text antippen zum Ändern, leere Stelle antippen zum Einfügen.</span></div>` : ''}
+    ${build ? `<div class="viewer-tools"><button class="mini-btn" data-viewer-edit>✎ Text bearbeiten</button>
+      <button class="mini-btn" data-viewer-reset hidden>↺ Original</button>
+      <span class="hint" hidden>Text oder leeres Feld antippen.</span></div>` : ''}
     <div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
   const body = v.querySelector('.viewer-body');
   const button = v.querySelector('[data-viewer-share]');
-  let current = initial || { blob, bytes: null, texts: [] };
-  const overrides = { __added: [] };
+  const resetBtn = v.querySelector('[data-viewer-reset]');
+  let current = initial || { blob, bytes: null, texts: [], geom: null };
+  let overrides = { __added: [] };
   let editing = false, nextId = 1;
   const share = () => {
     shareFile(current.blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   };
+  const changes = () => Object.keys(overrides).length - 1 + overrides.__added.length;
   const hits = () => { if (editing) drawTextHits(body, current.texts, pick); };
   const rerender = async () => {
     const scroll = v.scrollTop;
@@ -237,49 +274,82 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     v.scrollTop = scroll;
     hits();
   };
+  const rebuild = () => {
+    current = build(overrides);
+    if (resetBtn) resetBtn.hidden = !changes();
+    rerender();
+  };
+
+  // Vorschläge: was in derselben Spalte schon steht (ohne Überschrift) + eigene Standardtexte aus den Einstellungen.
+  function suggestions(page, cell) {
+    let col = [];
+    if (cell) {
+      // Ausdehnung der Tabelle: zusammenhängende Zeilenlinien über und unter der Zelle
+      const ys = current.geom.lines.filter(l => l.page === page && l.y2 - l.y1 < 0.05 && l.x1 - 0.5 <= cell.left + 1 && cell.left + 1 <= l.x2 + 0.5)
+        .map(l => l.y1).sort((p, q) => p - q);
+      let lo = cell.top, hi = cell.bottom;
+      for (const y of [...ys].reverse()) if (y < lo && lo - y <= 16) lo = y;
+      for (const y of ys) if (y > hi && y - hi <= 16) hi = y;
+      col = current.texts.filter(t => t.page === page && !t.added && !t.bold && t.y > lo && t.y <= hi + 0.5
+        && leftEdge(t) >= cell.left - 0.5 && leftEdge(t) < cell.right).map(t => t.text);
+    }
+    const uniq = list => [...new Set(list.map(x => x.trim()).filter(Boolean))];
+    return { col: uniq(col), own: uniq(presets) };
+  }
+  function textSheet({ title: sheetTitle, value, submitLabel, page, cell, extra = '', onSubmit }) {
+    const { col, own } = suggestions(page, cell);
+    const opts = list => list.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    const select = col.length || own.length
+      ? `<div class="card"><label class="field"><span>Auswahl</span><select name="pick"><option value="">Text wählen …</option>
+          ${col.length ? `<optgroup label="Steht schon in dieser Spalte">${opts(col)}</optgroup>` : ''}
+          ${own.length ? `<optgroup label="Meine Standardtexte">${opts(own)}</optgroup>` : ''}</select></label></div>` : '';
+    const form = openSheet({
+      title: sheetTitle, submitLabel,
+      body: `${select}<div class="card"><textarea name="t" rows="2" class="edit-text" placeholder="Freitext">${esc(value)}</textarea></div>
+        ${extra}<p class="card-foot">Nur der Text im PDF ändert sich. In WorkDesk wird nichts neu berechnet.${own.length ? '' : ' Eigene Standardtexte legst du unter Einstellungen → Standardtexte an.'}</p>`,
+      onSubmit,
+    });
+    form.elements.pick?.addEventListener('change', ev => { if (ev.target.value) form.elements.t.value = ev.target.value; });
+    return form;
+  }
+  const clean = s => s.replace(/\s*\n\s*/g, ' ').trim();
+
   function pick(t) {
     if (t.added) return editAdded(overrides.__added.find(a => a.id === t.id));
-    const form = openSheet({
-      title: 'Text ändern', submitLabel: 'Übernehmen',
-      body: `<div class="card"><textarea name="t" rows="3" class="edit-text">${esc(t.text)}</textarea></div>
-        <p class="card-foot">Nur der Text im PDF ändert sich. In WorkDesk wird nichts neu berechnet.</p>
-        ${t.text !== t.original ? '<button type="button" class="btn" data-orig>Ursprünglichen Text wiederherstellen</button>' : ''}`,
+    const cell = findCell(current.geom, t.page, t.x, t.y - t.size * 0.3528 * 0.35);
+    const form = textSheet({
+      title: 'Text ändern', value: t.text, submitLabel: 'Übernehmen', page: t.page, cell,
+      extra: t.text !== t.original ? '<button type="button" class="btn" data-orig>Ursprünglichen Text wiederherstellen</button>' : '',
       onSubmit: f => {
-        overrides[t.key] = f.elements.t.value.replace(/\s*\n\s*/g, ' ');
-        current = build(overrides);
-        rerender();
+        const value = clean(f.elements.t.value);
+        if (value === t.original) delete overrides[t.key]; else overrides[t.key] = value;
+        rebuild();
       },
     });
-    form.querySelector('[data-orig]')?.addEventListener('click', () => { form.elements.t.value = t.original; });
-    form.elements.t.focus();
+    form.querySelector('[data-orig]')?.addEventListener('click', () => {
+      delete overrides[t.key];
+      document.getElementById('sheet').close();
+      rebuild();
+    });
   }
-  // Neuer Text an einer leeren Stelle. Liegt in der Nähe schon eine Zeile, wird er auf deren Höhe und Schriftgröße gesetzt.
+  // Text in eine leere Zelle: linksbündig, senkrecht mittig, Schriftgröße wie die Nachbarn in der Zeile.
   function editAdded(a) {
     const isNew = !overrides.__added.includes(a);
-    const sizes = [7, 8, 9, 10, 11, 12, 14, 16];
-    const form = openSheet({
-      title: isNew ? 'Text einfügen' : 'Eingefügten Text ändern', submitLabel: isNew ? 'Einfügen' : 'Übernehmen',
-      body: `<div class="card"><textarea name="t" rows="3" class="edit-text" placeholder="Text">${esc(a.text)}</textarea></div>
-        <div class="card"><label class="field"><span>Schriftgröße</span><select name="size">${sizes.map(s => `<option value="${s}" ${s === a.size ? 'selected' : ''}>${s} pt</option>`).join('')}</select></label></div>
-        <p class="card-foot">Der Text steht dort, wo du getippt hast, und ist nur im PDF. In WorkDesk wird nichts berechnet.</p>
-        ${isNew ? '' : '<button type="button" class="btn danger-text" data-remove>Text entfernen</button>'}`,
+    const form = textSheet({
+      title: isNew ? 'Text einfügen' : 'Eingefügten Text ändern', value: a.text, submitLabel: isNew ? 'Einfügen' : 'Übernehmen', page: a.page, cell: a.cell,
+      extra: isNew ? '' : '<button type="button" class="btn danger-text" data-remove>Text entfernen</button>',
       onSubmit: f => {
-        a.text = f.elements.t.value.replace(/\s*\n\s*/g, ' ').trim();
-        a.size = Number(f.elements.size.value);
+        a.text = clean(f.elements.t.value);
         const list = overrides.__added;
-        if (!a.text) { if (!isNew) list.splice(list.indexOf(a), 1); else return; }
-        else if (isNew) list.push(a);
-        current = build(overrides);
-        rerender();
+        if (!a.text) { if (isNew) return; list.splice(list.indexOf(a), 1); } else if (isNew) list.push(a);
+        rebuild();
       },
     });
     form.querySelector('[data-remove]')?.addEventListener('click', () => {
       overrides.__added.splice(overrides.__added.indexOf(a), 1);
-      current = build(overrides);
-      rerender();
       document.getElementById('sheet').close();
+      rebuild();
     });
-    form.elements.t.focus();
   }
   body.addEventListener('click', ev => {
     const wrap = editing && !ev.target.closest('.text-hit') && ev.target.closest('.pdf-wrap');
@@ -287,13 +357,16 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     const r = wrap.getBoundingClientRect();
     const scale = r.width / Number(wrap.dataset.mm);
     const page = Number(wrap.dataset.page);
-    const x = (ev.clientX - r.left) / scale, tapY = (ev.clientY - r.top) / scale;
-    // Nächste vorhandene Zeile auf dieser Höhe (±3 mm) → gleiche Grundlinie und Schriftgröße.
-    const near = current.texts.filter(t => t.page === page && Math.abs(t.y - t.size * 0.3528 * 0.35 - tapY) < 3)
-      .sort((p, q) => Math.abs(p.y - tapY) - Math.abs(q.y - tapY))[0];
-    const size = near ? Math.round(near.size) : 9;
-    const y = near ? near.y : tapY + size * 0.3528 * 0.35;
-    editAdded({ id: nextId++, page, x: Math.max(1, x - 0.5), y, size, text: '' });
+    const px = (ev.clientX - r.left) / scale, py = (ev.clientY - r.top) / scale;
+    const cell = findCell(current.geom, page, px, py);
+    if (!cell) { toast('Hier ist kein Feld. Bitte in eine Zeile oder Spalte tippen.'); return; }
+    const filled = current.texts.find(t => t.page === page && inCell(t, cell));
+    if (filled) { pick(filled); return; }
+    const row = current.texts.filter(t => t.page === page && !t.added && t.y > cell.top && t.y <= cell.bottom + 0.5);
+    const h = cell.bottom - cell.top;
+    const size = row.length ? Math.min(...row.map(t => t.size)) : Math.max(7, Math.min(11, Math.round(h / 0.3528 * 0.5)));
+    const y = (cell.top + cell.bottom) / 2 + size * 0.3528 * 0.35;
+    editAdded({ id: nextId++, page, x: cell.left + 1.6, y, size, text: '', cell });
   });
   v.querySelector('[data-viewer-close]').onclick = () => v.close();
   button.onclick = action ? () => action.onClick(current) : share;
@@ -303,6 +376,11 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     ev.currentTarget.textContent = editing ? '✓ Fertig' : '✎ Text bearbeiten';
     v.querySelector('.viewer-tools .hint').hidden = !editing;
     if (editing) hits(); else body.querySelectorAll('.text-hit').forEach(x => x.remove());
+  });
+  resetBtn?.addEventListener('click', () => {
+    if (!confirm(`Alle ${changes()} Änderungen im PDF verwerfen und zum Original zurück?`)) return;
+    overrides = { __added: [] };
+    rebuild();
   });
   v.showModal();
   if (sheets) body.innerHTML = sheetsHtml(sheets);
@@ -315,6 +393,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
       button.classList.remove('action-btn');
       button.onclick = share;
       v.querySelector('.viewer-tools')?.remove();
+      editing = false;
       body.querySelectorAll('.text-hit').forEach(x => x.remove());
       if (newTitle) v.querySelector('.viewer-head strong').textContent = newTitle;
     },
