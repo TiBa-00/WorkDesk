@@ -3,7 +3,7 @@
 export const BACKUP_FORMAT = 1;
 export const FIRST_MONTH = { year: 2027, month: 1 };
 
-export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '', signature: null, templateTexts: {} };
+export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '', signature: null, templateTexts: {}, presetTexts: [] };
 
 export const DEFAULT_EMPLOYER = {
   id: '', createdAt: null, archived: false,
@@ -134,6 +134,7 @@ function normalizeSettings(raw) {
   const s = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === 'object' ? raw : {}) };
   const sig = s.signature;
   if (!s.templateTexts || typeof s.templateTexts !== 'object') s.templateTexts = {};
+  s.presetTexts = Array.isArray(s.presetTexts) ? [...new Set(s.presetTexts.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()))] : [];
   if (!(sig && typeof sig.dataUrl === 'string' && sig.dataUrl.startsWith('data:image/png') && sig.width > 0 && sig.height > 0)) s.signature = null;
   return s;
 }

@@ -214,6 +214,10 @@ export function viewSettings(S) {
       'PNG oder Foto der Unterschrift auf weißem Papier. Ränder und heller Hintergrund werden automatisch entfernt. Pro Arbeitgeber einschalten mit „Unterschrift automatisch einsetzen“.')
     + section('Vorlagen', templates,
       'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Für ein ganz neues Layout ein Foto des gewünschten Zettels schicken, dann wird es als weitere Vorlage eingebaut.')
+    + section('Standardtexte', S.state.settings.presetTexts.map((t, i) =>
+        `<div class="row"><button class="del" data-action="preset-del" data-index="${i}" aria-label="${esc(t)} löschen">−</button><span class="grow">${esc(t)}</span></div>`).join('')
+      + `<button class="list-row plain accent" data-action="preset-add">+ Standardtext</button>`,
+      'Texte, die du beim Bearbeiten eines PDFs in der Vorschau per Auswahl einsetzen kannst, z. B. häufige Touren oder Bemerkungen.')
     + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
       + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
     + section('Beispieldaten', hasExamples
