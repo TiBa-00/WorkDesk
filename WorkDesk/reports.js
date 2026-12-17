@@ -188,7 +188,7 @@ function legend(doc, x, y, items, width = 90) {
   doc.setTextColor(0);
 }
 
-const hm = m => `${m < 0 ? '-' : ''}${Math.floor(Math.abs(m) / 60)}:${String(Math.abs(m) % 60).padStart(2, '0')} Std.`;
+const hm = L.hours; // Dezimalstunden wie überall: "15,25 h"
 const signedHm = m => (m > 0 ? '+' : '') + hm(m);
 
 /**
@@ -209,7 +209,7 @@ export function addOvertimePage(doc, d) {
   doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
 
   // Drei Kästen: vorher → Veränderung → neu
-  const boxes = [[`Stand Ende ${prevName}`, hm(o.before)], [`Veränderung ${monthName}`, change ? signedHm(change) : '±0:00 Std.'], [`Neuer Stand`, hm(o.after)]];
+  const boxes = [[`Stand Ende ${prevName}`, hm(o.before)], [`Veränderung ${monthName}`, change ? signedHm(change) : '±0,00 h'], [`Neuer Stand`, hm(o.after)]];
   const gap = 8, bw = (W - 2 * mx - 2 * gap) / 3;
   boxes.forEach(([k, v], i) => {
     const x = mx + i * (bw + gap);
@@ -237,7 +237,7 @@ export function addOvertimePage(doc, d) {
   for (const x of o.specials || []) line(`Verrechnet: ${x.description} (${L.euro(x.amountCents)})`, signedHm(-x.minutes));
   doc.setLineWidth(0.4).line(mx, y - 4.2, W - mx, y - 4.2);
   y += 1;
-  line(`Veränderung ${monthName}`, change ? signedHm(change) : '±0:00 Std.', { bold: true });
+  line(`Veränderung ${monthName}`, change ? signedHm(change) : '±0,00 h', { bold: true });
 
   if (o.banked?.length) {
     y += 6;

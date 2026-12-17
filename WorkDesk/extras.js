@@ -149,3 +149,12 @@ export function dangerZone(e) {
 }
 
 export { MONTHS };
+
+/** Monat: noch offen → „Abrechnung erstellen“; abgerechnet → „Abrechnung ansehen“ (Stundenzettel + Überstundenblatt)
+ *  und darunter klein, wann sie erstellt wurde – antippen = erneut erstellen. */
+export function closingLinks(e, m, last, cls = 'btn primary tint closing-btn') {
+  const href = `#/a/${e.id}/abschluss/${monthKey(m)}`;
+  if (!last) return `<a class="${cls}" data-action="start-closing" data-title="${monthTitle(m)}" href="${href}">Abrechnung erstellen</a>`;
+  return `<button class="${cls}" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Abrechnung ansehen</button>
+    <a class="redo-link" data-action="start-closing" data-closed="1" data-title="${monthTitle(m)}" href="${href}"><span class="ok">✓</span> Erstellt am ${fmtDate(L.dateKey(new Date(last.createdAt)))}${last.version > 1 ? ` · Version ${last.version}` : ''} · <u>erneut erstellen</u></a>`;
+}
