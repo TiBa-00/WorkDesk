@@ -304,7 +304,7 @@ export function templateTexts(settings, key) {
 export function monthLimitMinutes(employer, year, month) {
   if (!employer.monthlyLimitEnabled) return null;
   const s = settingsFor(employer, year, month);
-  if (!s) return null;
+  if (!s || !(s.limitValue > 0)) return null; // Grenze 0 = keine Grenze eingetragen
   const raw = s.limitKind === 'hours' ? s.limitValue : minutesWithin(s.limitValue, s.hourlyWageCents);
   return raw === null ? null : floorQuarter(raw);
 }

@@ -308,3 +308,20 @@ table.grid.wide th { font-size: 11px; }
 .edit-num { width: 100%; box-sizing: border-box; border: 0; background: var(--field) !important; color: inherit; border-radius: 10px; padding: 12px 14px !important; font: inherit; font-size: 22px !important; font-weight: 600; text-align: center !important; outline: none; }
 .sheet-body .field input[type="time"] { font-size: 18px; font-weight: 600; color: var(--accent); }
 .sheet-body .card + .card { margin-top: 12px; }
+/* Stundenanzeige „25,50 von 35,00 h“ */
+.meter { padding: 14px 0 12px; }
+.meter-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.meter-big { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter-big b { font-size: 30px; font-weight: 700; letter-spacing: -.5px; }
+.meter-big b.meter-max { font-size: 20px; font-weight: 600; color: var(--muted); }
+.meter-of { font-size: 16px; color: var(--muted); }
+.meter-money { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter-bar { height: 8px; border-radius: 4px; background: var(--field); overflow: hidden; margin: 10px 0 8px; }
+.meter-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
+.meter.over .meter-bar > span { background: var(--warn); }
+.meter.over .meter-big b:first-child { color: var(--warn); }
+.meter-sub { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); }
+.meter-sub .warn { color: var(--warn); font-weight: 600; }
+.mini-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 0 12px; border-top: .5px solid var(--sep); font-size: 13px; color: var(--muted); }
+.mini-facts b { font-weight: 600; color: var(--text); }
+.mini-facts b.negative { color: var(--danger); }
