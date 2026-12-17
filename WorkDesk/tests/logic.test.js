@@ -88,10 +88,20 @@ test('Überstundenkonto mit Korrekturen', () => {
 test('Sicherung enthält Einträge, Korrekturen und laufendes Stempeln', () => {
   const s = L.seedState();
   s.entries.push({ ...L.DEFAULT_ENTRY, id: 'e1', employerId: s.employers[0].id, date: '2027-01-08', start: '03:45', end: '15:30', note: 'TL' });
-  s.overtime.push({ id: 'o1', employerId: s.employers[0].id, date: '2027-01-10', minutes: -90, note: 'Korr', createdAt: null });
+  s.overtime.push({ id: 'o1', employerId: s.employers[0].id, date: '2027-01-10', minutes: -90, note: 'Korr', createdAt: null, kind: 'correction', reportKey: null });
   s.running = { employerId: s.employers[1].id, rawStart: '2027-01-09T07:52:00.000Z' };
   const back = L.parseBackup(JSON.stringify(L.makeBackup(s)));
   assert.deepEqual(back.data, L.backupData(s));
   assert.equal(s.employers[2].template, 'yearly');
   assert.equal(s.employers[1].signEmployee, false);
+});
+
+test('Abschluss: Kontostand ohne frühere Buchungen desselben Monats', () => {
+  const e = { ...L.newEmployer('A'), openingOvertimeMinutes: 600 };
+  const key = L.closingKey(e.id, 2027, 1);
+  const ot = [{ employerId: e.id, minutes: -300, reportKey: key }, { employerId: e.id, minutes: 60, reportKey: null }];
+  assert.equal(L.overtimeBalanceExcept(e, ot, key), 660);
+  assert.equal(L.overtimeBalance(e, ot), 360);
+  const bytes = new Uint8Array([0, 1, 2, 250, 255]);
+  assert.deepEqual(L.base64ToBytes(L.bytesToBase64(bytes)), bytes);
 });

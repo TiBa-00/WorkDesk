@@ -54,3 +54,30 @@ test('PDFs für alle Vorlagen, Monat und Jahr, und Vorschau-Beispiele', async ()
     writeFileSync(`/tmp/wd/pdfcheck-sample-${t}.pdf`, new Uint8Array(doc.output('arraybuffer')));
   }
 });
+
+test('Überstundennachweis als eigene Seite', async () => {
+  const { jsPDF } = await import('/tmp/wd/npm/node_modules/jspdf/dist/jspdf.node.js');
+  const { s, sauer } = sample();
+  const d = R.reportData(s, sauer, 2027, 1, false);
+  d.overtime = { before: 600, written: 120, taken: 300, after: 420, wageCents: 1700, date: '2027-01-31', note: 'Stunden über der Monatsgrenze' };
+  const doc = R.buildPDF(jsPDF, d);
+  assert.equal(doc.getNumberOfPages(), 2);
+  writeFileSync('/tmp/wd/pdfcheck-overtime.pdf', new Uint8Array(doc.output('arraybuffer')));
+});
+
+test('Jahresübersicht aus Abschlüssen (wie Numbers-Tabelle)', async () => {
+  const { jsPDF } = await import('/tmp/wd/npm/node_modules/jspdf/dist/jspdf.node.js');
+  const { s, sauer } = sample();
+  sauer.openingOvertimeMinutes = 83 * 60 + 45;
+  s.reports.push({ id: 'r1', employerId: sauer.id, year: 2027, month: 1, version: 1, workedMinutes: 1425, paidMinutes: 2100, wageCents: 1700, note: 'Thermomix gekauft (=80h)' });
+  s.overtime.push({ id: 'o', employerId: sauer.id, date: '2027-01-31', minutes: 1425 - 2100, kind: 'closing', reportKey: 'x', note: '' });
+  const sum = L.yearSummary(s, sauer, 2027);
+  assert.equal(sum.months[0].overtime, -675);
+  assert.equal(sum.carryIn, 5025);
+  assert.equal(sum.endBalance, 5025 - 675);
+  const d = R.reportData(s, sauer, 2027, 12, true);
+  assert.ok(d.summary);
+  writeFileSync('/tmp/wd/pdfcheck-yeartable.pdf', new Uint8Array(R.buildPDF(jsPDF, d).output('arraybuffer')));
+  const sheets = X.reportSheets(d);
+  assert.equal(sheets[0].name, 'Jahresübersicht');
+});

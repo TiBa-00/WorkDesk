@@ -131,6 +131,26 @@ export function reportSheets(d) {
     ],
   };
   if (!yearly) return [main];
+  if (d.summary) {
+    const s = d.summary;
+    const hrs = m => ({ v: m / 60, s: 'num' });
+    const summarySheet = {
+      name: 'Jahresübersicht', widths: [14, 12, 12, 13, 50],
+      rows: [
+        [{ v: `${d.employer.name} – Jahresübersicht ${d.year}`, s: 'bold' }],
+        ['Stundenlohn', s.wages.length === 1 ? { v: s.wages[0] / 100, s: 'eur' } : 'je Monat verschieden'], [],
+        ['Monat', 'Gearbeitet', 'Ausgezahlt', 'Überstunden', 'Bemerkung'].map(v => ({ v, s: 'bold' })),
+        ...s.months.map(m => [{ v: L.MONTH_NAMES[m.month - 1], s: 'bold' }, hrs(m.worked), m.closed ? hrs(m.paid) : 'offen', m.closed ? hrs(m.overtime) : 'offen', m.note]),
+        [{ v: 'Stunden', s: 'bold' }, { v: s.totals.worked / 60, s: 'numBold' }, { v: s.totals.paid / 60, s: 'numBold' }, { v: s.totals.overtime / 60, s: 'numBold' }],
+        [{ v: 'in Euro', s: 'bold' }, { v: s.totals.workedCents / 100, s: 'eurBold' }, { v: s.totals.paidCents / 100, s: 'eurBold' }, { v: s.totals.overtimeCents / 100, s: 'eurBold' }],
+        [],
+        [`Überstunden aus ${d.year - 1}`, '', '', { v: s.carryIn / 60, s: 'num' }],
+        ...(s.corrections ? [['Korrekturen', '', '', { v: s.corrections / 60, s: 'num' }]] : []),
+        [{ v: `Kontostand Ende ${d.year}`, s: 'bold' }, '', '', { v: s.endBalance / 60, s: 'numBold' }],
+      ],
+    };
+    return [summarySheet, main];
+  }
   const months = L.MONTH_NAMES.map((name, i) => {
     const list = sorted.filter(e => L.parseDate(e.date).month === i + 1);
     const m = list.reduce((s, e) => s + L.entryMinutes(e), 0);
