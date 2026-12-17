@@ -20,7 +20,7 @@ export function routeFields(route, settings) {
       <button type="button" class="btn route-calc" data-route-calc>Kilometer berechnen</button>
       <p class="row-text small route-result" hidden></p>
       <label class="field"><span>Kilometer</span><input name="km" inputmode="decimal" placeholder="z. B. 42,6" value="${route.kmTenths ? L.formatAmount(route.kmTenths, 10, 1) : ''}"></label></div>
-    <p class="card-foot">Beim Tippen erscheinen Adressvorschläge. „Kilometer berechnen“ rechnet die Strecke in der Reihenfolge der Ziele${settings.homeAddress ? '' : ' (für „Zuhause“ bitte die Heimatadresse in den Einstellungen eintragen)'}. Dafür werden die Adressen an OpenStreetMap-Dienste geschickt (Photon von komoot, OSRM). Die Kilometer kannst du jederzeit selbst ändern.</p>`;
+    <p class="card-foot">Beim Tippen erscheinen Adressvorschläge. „Kilometer berechnen“ rechnet die Strecke in der Reihenfolge der Ziele und rundet auf volle Kilometer auf${settings.homeAddress ? '' : ' (für „Zuhause“ bitte die Heimatadresse in den Einstellungen eintragen)'}. Dafür werden die Adressen an OpenStreetMap-Dienste geschickt (Photon von komoot, OSRM). Die Kilometer kannst du jederzeit selbst ändern.</p>`;
 }
 
 function addrRow(kind, label, value, point, removable = false) {
@@ -92,8 +92,8 @@ export function wireRoute(form, settings) {
       btn.disabled = true; btn.textContent = 'Wird berechnet …';
       try {
         const r = await calculate(card, form.elements.roundTrip.checked, settings);
-        form.elements.km.value = L.formatAmount(r.kmTenths, 10, 1);
-        out.textContent = `${L.formatAmount(r.kmTenths, 10, 1)} km · ${r.names.join(' → ')}`;
+        form.elements.km.value = String(r.kmTenths / 10);
+        out.textContent = `${r.kmTenths / 10} km · ${r.names.join(' → ')}`;
         out.className = 'row-text small route-result ok-text';
         form.elements.km.dispatchEvent(new Event('input', { bubbles: true }));
       } catch (err) {
@@ -154,5 +154,5 @@ async function calculate(card, roundTrip, settings) {
   if (data.code !== 'Ok' || typeof meters !== 'number') throw new Error('Für diese Ziele wurde keine Strecke gefunden.');
   const short = i => i.value.trim().split(',')[0];
   const names = [short(from), ...stops.map(short), ...(roundTrip ? [short(from)] : [])];
-  return { kmTenths: Math.round(meters / 100), names };
+  return { kmTenths: Math.ceil(meters / 1000 - 1e-9) * 10, names }; // immer auf volle Kilometer aufrunden
 }
