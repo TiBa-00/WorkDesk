@@ -244,6 +244,12 @@ export function earnings(employer, entries) {
   return out;
 }
 
+/** Wert des Übertrags ins neue Jahr (Kontostand Ende Jahr × letzter Stundenlohn des Jahres). */
+export function carryValue(summary) {
+  const wage = summary.months.filter(m => m.wage).at(-1)?.wage || summary.wages.at(-1) || 0;
+  return { wage, cents: payCents(summary.endBalance, wage) };
+}
+
 /** km-Zehntel als Text: ganze km ohne Komma. */
 export const kmText = t => formatAmount(t, 10, t % 10 ? 1 : 0);
 

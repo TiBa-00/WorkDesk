@@ -147,7 +147,8 @@ export function reportSheets(d) {
         [],
         [`Überstunden aus ${d.year - 1}`, '', '', ...(pm ? [''] : []), { v: s.carryIn / 60, s: 'num' }],
         ...(s.corrections ? [['Korrekturen', '', '', ...(pm ? [''] : []), { v: s.corrections / 60, s: 'num' }]] : []),
-        [{ v: `Kontostand Ende ${d.year}`, s: 'bold' }, '', '', ...(pm ? [''] : []), { v: s.endBalance / 60, s: 'numBold' }],
+        [{ v: `Übertrag ins Jahr ${d.year + 1} (Std.)`, s: 'bold' }, '', '', ...(pm ? [''] : []), { v: s.endBalance / 60, s: 'numBold' }],
+        [`Wert (${L.formatAmount(L.carryValue(s).wage, 100, 2)} €/h)`, '', '', ...(pm ? [''] : []), { v: L.carryValue(s).cents / 100, s: 'eur' }],
       ],
     };
     return [summarySheet, main];
