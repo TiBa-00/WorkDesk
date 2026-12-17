@@ -109,12 +109,38 @@ export function reportFileName(d, ext) {
 }
 
 /** Passendes PDF: Jahr → Übersicht; Monat → Vorlage des Arbeitgebers (Jahresvorlage → Monatsübersicht). */
-export function buildPDF(jsPDF, d) {
-  const doc = d.yearly && d.summary ? yearTablePDF(jsPDF, d)
-    : d.yearly || d.template === 'yearly' ? overviewPDF(jsPDF, d)
-    : d.template === 'sauerwald' ? sauerwaldPDF(jsPDF, d) : monthlyPDF(jsPDF, d);
+export function buildPDF(jsPDF, d, overrides = null) {
+  const texts = [];
+  const J = trackedPDF(jsPDF, overrides, texts);
+  const doc = d.yearly && d.summary ? yearTablePDF(J, d)
+    : d.yearly || d.template === 'yearly' ? overviewPDF(J, d)
+    : d.template === 'sauerwald' ? sauerwaldPDF(J, d) : monthlyPDF(J, d);
   if (d.overtime) addOvertimePage(doc, d);
+  doc.__texts = texts;
   return doc;
+}
+
+/**
+ * jsPDF mit Mitschrift: jeder Text bekommt eine fortlaufende Nummer. Mit `overrides` ({Nummer: neuer Text})
+ * lassen sich einzelne Texte ersetzen, ohne dass etwas neu berechnet wird (Bearbeiten in der Vorschau).
+ */
+function trackedPDF(jsPDF, overrides, texts) {
+  return function (opts) {
+    const doc = new jsPDF(opts);
+    const original = doc.text.bind(doc);
+    let n = 0;
+    doc.text = (text, x, y, options, transform) => {
+      if (typeof text !== 'string' || !text.trim()) return original(text, x, y, options, transform);
+      const key = String(n++);
+      const value = overrides && key in overrides ? overrides[key] : text;
+      texts.push({
+        key, text: value, original: text, x, y, align: options?.align || 'left',
+        page: doc.getCurrentPageInfo().pageNumber, size: doc.getFontSize(), width: doc.getTextWidth(value || ' '),
+      });
+      return original(value, x, y, options, transform);
+    };
+    return doc;
+  };
 }
 
 // Farben nur für die Markierungen, die der Nutzer ausdrücklich im PDF haben möchte.

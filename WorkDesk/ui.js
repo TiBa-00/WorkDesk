@@ -164,50 +164,115 @@ export async function renderPdf(blob, body) {
   try {
     const pdfjs = await loadPdfJs();
     const pdf = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-    body.innerHTML = '';
     const width = Math.max(280, Math.min(body.clientWidth - 24, 900));
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const pages = [];
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const base = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: (width / base.width) * dpr });
+      const wrap = document.createElement('div');
+      wrap.className = 'pdf-wrap';
+      wrap.dataset.page = i;
+      wrap.dataset.mm = base.width * 25.4 / 72;
+      wrap.style.width = `${width}px`;
       const canvas = document.createElement('canvas');
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
       canvas.style.width = `${width}px`;
       canvas.className = 'pdf-page';
-      body.append(canvas);
+      wrap.append(canvas);
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      pages.push(wrap);
     }
+    body.replaceChildren(...pages);
   } catch (err) {
     body.innerHTML = `<p class="error">Die Vorschau konnte nicht angezeigt werden (${esc(err.message)}). Mit „Teilen“ lässt sich das PDF trotzdem öffnen.</p>`;
   }
 }
 
-/** Vorschau im Vollbild; „Teilen“ erst von hier aus. */
+/** Antippbare Flächen über jedem Text des PDFs (nur im Bearbeiten-Modus). */
+function drawTextHits(body, texts, onPick) {
+  for (const wrap of body.querySelectorAll('.pdf-wrap')) {
+    wrap.querySelectorAll('.text-hit').forEach(x => x.remove());
+    const scale = parseFloat(wrap.style.width) / Number(wrap.dataset.mm);
+    for (const t of texts.filter(x => x.page === Number(wrap.dataset.page))) {
+      const w = Math.max(t.width, 4) * scale, h = t.size * 0.3528 * 1.25 * scale;
+      const left = (t.align === 'right' ? t.x - t.width : t.align === 'center' ? t.x - t.width / 2 : t.x) * scale;
+      const top = (t.y - t.size * 0.3528 * 0.95) * scale;
+      const hit = document.createElement('button');
+      hit.type = 'button';
+      hit.className = 'text-hit' + (t.text !== t.original ? ' changed' : '');
+      hit.style.cssText = `left:${left - 2}px;top:${top - 1}px;width:${w + 4}px;height:${h + 2}px`;
+      hit.setAttribute('aria-label', `Text bearbeiten: ${t.text}`);
+      hit.onclick = () => onPick(t);
+      wrap.append(hit);
+    }
+  }
+}
+
 /**
  * Vorschau im Vollbild. Oben rechts „Teilen“ – oder eine eigene Aktion (z. B. „Abrechnen“),
  * die danach mit setShare() auf „Teilen“ umgestellt werden kann.
+ * Mit `build(overrides)` lassen sich Texte im PDF antippen und ändern (reiner Text, keine Neuberechnung).
  */
-export function openViewer({ title, blob, fileName, sheets, action }) {
+export function openViewer({ title, blob, fileName, sheets, action, build, initial }) {
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
-    <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div><div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
+    <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div>
+    ${build ? `<div class="viewer-tools"><button class="mini-btn" data-viewer-edit>✎ Text bearbeiten</button><span class="hint" hidden>Text im PDF antippen, um ihn zu ändern.</span></div>` : ''}
+    <div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
   const body = v.querySelector('.viewer-body');
   const button = v.querySelector('[data-viewer-share]');
-  const share = (b, name) => () => {
-    shareFile(b, name).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+  let current = initial || { blob, bytes: null, texts: [] };
+  const overrides = {};
+  let editing = false;
+  const share = () => {
+    shareFile(current.blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   };
+  const hits = () => { if (editing) drawTextHits(body, current.texts, pick); };
+  const rerender = async () => {
+    const scroll = v.scrollTop;
+    await renderPdf(current.blob, body);
+    v.scrollTop = scroll;
+    hits();
+  };
+  function pick(t) {
+    const form = openSheet({
+      title: 'Text ändern', submitLabel: 'Übernehmen',
+      body: `<div class="card"><textarea name="t" rows="3" class="edit-text">${esc(t.text)}</textarea></div>
+        <p class="card-foot">Nur der Text im PDF ändert sich. In WorkDesk wird nichts neu berechnet.</p>
+        ${t.text !== t.original ? '<button type="button" class="btn" data-orig>Ursprünglichen Text wiederherstellen</button>' : ''}`,
+      onSubmit: f => {
+        overrides[t.key] = f.elements.t.value.replace(/\s*\n\s*/g, ' ');
+        current = build(overrides);
+        rerender();
+      },
+    });
+    form.querySelector('[data-orig]')?.addEventListener('click', () => { form.elements.t.value = t.original; });
+    form.elements.t.focus();
+  }
   v.querySelector('[data-viewer-close]').onclick = () => v.close();
-  button.onclick = action ? () => action.onClick() : share(blob, fileName);
+  button.onclick = action ? () => action.onClick(current) : share;
+  v.querySelector('[data-viewer-edit]')?.addEventListener('click', ev => {
+    editing = !editing;
+    ev.currentTarget.classList.toggle('on', editing);
+    ev.currentTarget.textContent = editing ? '✓ Fertig' : '✎ Text bearbeiten';
+    v.querySelector('.viewer-tools .hint').hidden = !editing;
+    if (editing) hits(); else body.querySelectorAll('.text-hit').forEach(x => x.remove());
+  });
   v.showModal();
   if (sheets) body.innerHTML = sheetsHtml(sheets);
-  else renderPdf(blob, body);
+  else renderPdf(current.blob, body);
   return {
     setShare(newBlob, newName, newTitle) {
+      current = { ...current, blob: newBlob };
+      fileName = newName;
       button.textContent = 'Teilen';
       button.classList.remove('action-btn');
-      button.onclick = share(newBlob, newName);
+      button.onclick = share;
+      v.querySelector('.viewer-tools')?.remove();
+      body.querySelectorAll('.text-hit').forEach(x => x.remove());
       if (newTitle) v.querySelector('.viewer-head strong').textContent = newTitle;
     },
   };
