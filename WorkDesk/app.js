@@ -11,7 +11,6 @@ import {
   fmtDateTime,
   gearLink,
   header,
-  hoursFields,
   isStandalone,
   loadJsPDF,
   monthKey,
@@ -19,16 +18,16 @@ import {
   openSheet,
   openViewer,
   processSignature,
-  readHours,
   section,
   shareFile,
   shiftMonth,
   timeRow,
   toast,
 } from './ui.js';
+import { monthSheet, overtimeSheet, specialSheet } from './sheets.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable } from './views.js';
 
-export const APP_VERSION = '0.5';
+export const APP_VERSION = '0.6';
 
 let state;
 let loadFailed = false;
@@ -45,6 +44,8 @@ const selected = new Set();
 const pdfCache = new Map();    // archivierte PDFs (Bericht-ID → Bytes), damit Sicherung und Teilen ohne Warten klappen
 const main = document.getElementById('main');
 /** Lesender Zugriff für die Ansichten in views.js. */
+/** Zugriff für die Eingabefenster in sheets.js. */
+const CTX = { get state() { return state; }, commit: label => commit(label), render: () => render() };
 const S = () => ({ state, undoInfo, persisted, undoStack, version: APP_VERSION });
 
 const employerById = id => state.employers.find(e => e.id === id);
@@ -217,6 +218,12 @@ function viewEmployer(e) {
     <button class="btn" data-action="report" data-scope="year" data-kind="xlsx">Excel</button></div>`,
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
+  const specials = state.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${viewYear}-`)).sort((a, b) => a.date.localeCompare(b.date));
+  html += section(`Sonderleistungen ${viewYear}`,
+    specials.map(x => `<button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${x.offset ? '' : ' · nicht verrechnet'}</small></span>
+      ${x.offset ? `<span class="negative nowrap">-${L.hours(x.minutes)}</span>` : ''}<span class="chev">›</span></button>`).join('')
+    + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sonderausgabe</button>`,
+    'Zum Beispiel ein Gerät, das der Arbeitgeber für dich gekauft hat und das mit dem Überstundenkonto verrechnet wird.');
   return html;
 }
 
@@ -229,25 +236,114 @@ function closingInfo(e, m) {
 
 // ---------- Monatsabschluss ----------
 
-function readClosing(e, m) {
-  const b = closingBase(S(), e, m);
-  const paid = L.parseAmount(document.getElementById('close-paid')?.value, 60);
-  if (paid === null) return 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
-  const diff = b.worked - paid;
-  return { ...b, paid, diff, after: b.before + diff, note: document.getElementById('close-note')?.value.trim() || '', sign: !!document.getElementById('close-sign')?.checked };
+/** Ausgleichstage der gerade offenen Abrechnung (bearbeitbar, bis die Seite verlassen wird). */
+let closingAlloc = { key: '', need: -1, items: [], edited: false };
+/** Entwurf der Eingaben je Monat, damit ein Abstecher in die Tabelle nichts löscht. */
+const closingDrafts = new Map();
+
+function saveClosingDraft() {
+  const host = document.getElementById('closing');
+  if (!host) return;
+  closingDrafts.set(`${host.dataset.employerId}:${host.dataset.month}`, {
+    mode: host.dataset.mode, paid: document.getElementById('close-paid').value, euro: document.getElementById('close-euro').value,
+    note: document.getElementById('close-note').value, sign: document.getElementById('close-sign')?.checked,
+  });
 }
 
-function updateClosing() {
+function restoreClosingDraft() {
+  const host = document.getElementById('closing');
+  const draft = host && closingDrafts.get(`${host.dataset.employerId}:${host.dataset.month}`);
+  if (!draft) return;
+  document.getElementById('close-paid').value = draft.paid;
+  document.getElementById('close-euro').value = draft.euro;
+  document.getElementById('close-note').value = draft.note;
+  const sign = document.getElementById('close-sign');
+  if (sign && draft.sign !== undefined) sign.checked = draft.sign;
+  if (draft.mode === 'euro') showPaidMode('euro');
+}
+
+function showPaidMode(mode) {
+  const host = document.getElementById('closing');
+  host.dataset.mode = mode;
+  host.querySelectorAll('[data-action="paid-mode"]').forEach(x => x.classList.toggle('selected', x.dataset.mode === mode));
+  host.querySelectorAll('[data-paid-input]').forEach(x => { x.hidden = x.dataset.paidInput !== mode; });
+}
+
+function paidFromInputs(c) {
+  const host = document.getElementById('closing');
+  if (host.dataset.mode === 'euro') {
+    const cents = L.parseAmount(document.getElementById('close-euro').value, 100);
+    if (cents === null || !c.wage) return null;
+    return L.floorQuarter(Math.floor(cents * 60 / c.wage));
+  }
+  return L.parseAmount(document.getElementById('close-paid').value, 60);
+}
+
+function readClosing(e, m) {
+  const b = closingBase(S(), e, m);
+  const paid = paidFromInputs(b);
+  if (paid === null) return document.getElementById('closing').dataset.mode === 'euro'
+    ? 'Bitte den Betrag in Euro als Zahl eintragen (und einen Stundenlohn hinterlegen).'
+    : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
+  const diff = b.worked - paid;
+  const need = Math.max(0, -diff);
+  return {
+    ...b, paid, diff, after: b.before + diff, need,
+    allocations: need ? closingAlloc.items.filter(a => a.date && a.minutes > 0).map(a => ({ date: a.date, minutes: a.minutes })) : [],
+    credited: paid === 0 && b.worked > 0,
+    note: document.getElementById('close-note')?.value.trim() || '',
+    sign: !!document.getElementById('close-sign')?.checked,
+  };
+}
+
+function checkAllocations(c, m) {
+  if (!c.need) return null;
+  const sum = c.allocations.reduce((s, a) => s + a.minutes, 0);
+  if (sum !== c.need) return `Die Ausgleichstage ergeben ${L.decimalHours(sum)} h, nötig sind ${L.decimalHours(c.need)} h.`;
+  const busy = new Set(c.list.map(x => x.date));
+  for (const a of c.allocations) {
+    if (!a.date.startsWith(monthKey(m))) return `Der Ausgleichstag ${fmtDate(a.date)} liegt nicht im ${MONTHS[m.month - 1]}.`;
+    if (busy.has(a.date)) return `Am ${fmtDate(a.date)} hast du gearbeitet. Bitte einen freien Tag wählen.`;
+  }
+  if (new Set(c.allocations.map(a => a.date)).size !== c.allocations.length) return 'Ein Ausgleichstag ist doppelt.';
+  return null;
+}
+
+function renderAllocList() {
+  const list = document.getElementById('alloc-list');
+  if (!list) return;
+  list.innerHTML = closingAlloc.items.map((a, i) => `<div class="field alloc-row">
+      <input type="date" data-alloc="${i}" data-alloc-field="date" value="${esc(a.date)}">
+      <input inputmode="decimal" class="alloc-hours" data-alloc="${i}" data-alloc-field="minutes" value="${L.formatAmount(a.minutes, 60, 2)}">
+      <span class="muted">h</span><button class="del" data-action="alloc-remove" data-index="${i}" aria-label="Tag entfernen">−</button></div>`).join('')
+    || '<p class="row-text muted">Keine freien Tage gefunden. Bitte mit „+ Tag“ selbst eintragen.</p>';
+}
+
+function updateClosing(fromAllocInput = false) {
   const host = document.getElementById('closing');
   if (!host) return;
   const e = employerById(host.dataset.employerId);
   const [y, mo] = host.dataset.month.split('-').map(Number);
-  const c = readClosing(e, { year: y, month: mo });
+  const m = { year: y, month: mo };
+  const c = readClosing(e, m);
   const set = (id, text, cls = '') => { const el = document.getElementById(id); el.textContent = text; el.className = cls; };
+  const section = document.getElementById('alloc-section');
   if (typeof c === 'string') { ['close-amount', 'close-diff', 'close-after'].forEach(id => set(id, '–')); return; }
-  set('close-amount', L.euro(L.payCents(c.paid, c.wage)));
+  set('close-amount', `${L.decimalHours(c.paid)} h · ${L.euro(L.payCents(c.paid, c.wage))}`);
   set('close-diff', c.diff ? `${c.diff > 0 ? '+' : ''}${L.hours(c.diff)} ${c.diff > 0 ? 'aufs Konto' : 'vom Konto'}` : '±0', c.diff < 0 ? 'negative' : '');
   set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : '');
+  document.getElementById('close-credit').hidden = !c.credited;
+  section.hidden = !c.need;
+  if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: c.last?.allocations ? c.last.allocations.map(a => ({ ...a })) : [], edited: !!c.last?.allocations?.length };
+  if (c.need && !fromAllocInput && (closingAlloc.need !== c.need) && !closingAlloc.edited) {
+    closingAlloc.items = L.allocateCompensation(e, state.entries, y, mo, c.need) || [];
+    closingAlloc.need = c.need;
+    renderAllocList();
+  } else if (c.need && !fromAllocInput && !document.querySelector('#alloc-list .alloc-row')) {
+    renderAllocList();
+  }
+  const sum = closingAlloc.items.reduce((s, a) => s + (a.minutes || 0), 0);
+  set('alloc-sum', `${L.decimalHours(sum)} von ${L.decimalHours(c.need)} h`, sum === c.need ? '' : 'warn');
 }
 
 function closingData(e, m, c) {
@@ -258,8 +354,26 @@ function closingData(e, m, c) {
   } else {
     d.signature = null;
   }
-  const monthEnd = `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`;
-  d.overtime = { before: c.before, written: Math.max(c.diff, 0), taken: Math.max(-c.diff, 0), after: c.after, wageCents: c.wage, date: monthEnd, remark: c.note };
+  d.allocations = c.allocations;
+  d.credited = c.credited;
+  const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
+  const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
+  // Verlauf des Jahres: Buchungen ohne den bisherigen Abschluss dieses Monats, dazu die neue Veränderung
+  const others = state.overtime.filter(t => t.employerId === e.id && t.reportKey !== c.key);
+  const carryIn = (e.openingOvertimeMinutes || 0) + others.filter(t => t.date && t.date < `${m.year}-01-01`).reduce((s, t) => s + t.minutes, 0);
+  let balance = carryIn;
+  const history = [];
+  for (let month = 1; month <= m.month; month++) {
+    const prefix = `${m.year}-${String(month).padStart(2, '0')}-`;
+    const change = others.filter(t => t.date?.startsWith(prefix)).reduce((s, t) => s + t.minutes, 0) + (month === m.month ? c.diff : 0);
+    balance += change;
+    history.push({ month, change, balance });
+  }
+  d.overtime = {
+    before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
+    allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note,
+    date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
+  };
   return d;
 }
 
@@ -273,6 +387,8 @@ async function previewClosing() {
   const { e, m } = closingPage();
   const c = readClosing(e, m);
   if (typeof c === 'string') return toast(c, true);
+  const err = checkAllocations(c, m);
+  if (err) return toast(err, true);
   const jsPDF = await loadJsPDF();
   const d = closingData(e, m, c);
   openViewer({ title: `Vorschau ${monthTitle(m)}`, blob: R.buildPDF(jsPDF, d).output('blob'), fileName: R.reportFileName(d, 'pdf') });
@@ -282,6 +398,8 @@ async function finishClosing() {
   const { e, m } = closingPage();
   const c = readClosing(e, m);
   if (typeof c === 'string') return toast(c, true);
+  const err = checkAllocations(c, m);
+  if (err) return toast(err, true);
   const jsPDF = await loadJsPDF();
   const d = closingData(e, m, c);
   const bytes = new Uint8Array(R.buildPDF(jsPDF, d).output('arraybuffer'));
@@ -290,12 +408,13 @@ async function finishClosing() {
   const report = {
     id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version, createdAt: now,
     workedMinutes: c.worked, paidMinutes: c.paid, wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
+    allocations: c.allocations, credited: c.credited,
     fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
   };
   try {
     await store.set(`pdf:${report.id}`, bytes);
-  } catch (err) {
-    return toast('Das PDF konnte nicht gespeichert werden: ' + err.message, true);
+  } catch (err2) {
+    return toast('Das PDF konnte nicht gespeichert werden: ' + err2.message, true);
   }
   pdfCache.set(report.id, bytes);
   state.overtime = state.overtime.filter(t => t.reportKey !== c.key);
@@ -306,11 +425,15 @@ async function finishClosing() {
     });
   }
   state.reports.push(report);
+  closingAlloc = { key: '', need: -1, items: [], edited: false };
+  closingDrafts.delete(`${e.id}:${monthKey(m)}`);
   commit(`Abrechnung ${monthTitle(m)} abgeschlossen`);
   viewMonth = m;
   location.hash = `#/a/${e.id}`;
   openViewer({ title: `${monthTitle(m)} · abgeschlossen`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
 }
+
+// ---------- Sonderleistungen ----------
 
 function openArchived(id) {
   const report = state.reports.find(r => r.id === id);
@@ -373,8 +496,9 @@ function viewMonthTable(e, m) {
   const closed = L.reportsFor(state.reports, e.id, m.year, m.month).at(-1);
   if (closed) html += `<p class="card-foot warn">Dieser Monat ist abgeschlossen (Version ${closed.version}). Nach Änderungen bitte erneut abschließen, dann entsteht Version ${closed.version + 1}.</p>`;
   html += `<p class="card-foot">${selectMode ? 'Zeilen antippen, um sie auszuwählen.' : 'Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.'}</p>`;
-  html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
-    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>`;
+  html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
+    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
+    <a class="btn primary" href="#/a/${e.id}/abschluss/${monthKey(m)}">${closed ? 'Zur Abrechnung (erneut abschließen)' : 'Abrechnung fertig machen'}</a>`;
   return html;
 }
 
@@ -443,6 +567,7 @@ function render() {
   else if (page === 'einstellungen') html = viewSettings(S());
   else html = viewHome();
   main.innerHTML = html;
+  restoreClosingDraft();
   updateClosing();
 }
 
@@ -746,110 +871,7 @@ function entrySheet(existing, stamp, preset = {}) {
 
 // ---------- Werte ab Monat ----------
 
-function monthSheet(employer, existing) {
-  const start = existing ? { year: existing.year, month: existing.month } : L.displayMonth(new Date());
-  const src = existing || L.settingsFor(employer, start.year, start.month);
-  const kind = src?.limitKind || 'earnings';
-  const monthOpts = MONTHS.map((n, i) => `<option value="${i + 1}" ${i + 1 === start.month ? 'selected' : ''}>${n}</option>`).join('');
-  let yearOpts = '';
-  for (let y = 2026; y <= 2040; y++) yearOpts += `<option ${y === start.year ? 'selected' : ''}>${y}</option>`;
-  const dis = existing ? 'disabled' : '';
-
-  let body = `<h2 class="card-title">Gültig ab</h2><div class="card">
-      <label class="field"><span>Monat</span><select name="month" ${dis}>${monthOpts}</select></label>
-      <label class="field"><span>Jahr</span><select name="year" ${dis}>${yearOpts}</select></label></div>
-    <h2 class="card-title">Werte</h2><div class="card">
-      <label class="field"><span>Stundenlohn €</span><input name="wage" inputmode="decimal" placeholder="z. B. 13,90" value="${src ? L.formatAmount(src.hourlyWageCents, 100, 2) : ''}"></label>`;
-  if (employer.monthlyLimitEnabled) {
-    body += `<label class="field"><span>Grenze nach</span><select name="limitKind"><option value="earnings" ${kind === 'earnings' ? 'selected' : ''}>Verdienst (€)</option><option value="hours" ${kind === 'hours' ? 'selected' : ''}>Stunden</option></select></label>
-      <label class="field"><span>Grenze</span><input name="limit" inputmode="decimal" placeholder="€ oder Stunden" value="${src ? L.formatAmount(src.limitValue, kind === 'earnings' ? 100 : 60, 2) : ''}"></label>`;
-  }
-  if (employer.travelEnabled) {
-    body += `<label class="field"><span>€ pro km</span><input name="rate" inputmode="decimal" placeholder="z. B. 0,30" value="${src ? L.formatAmount(src.kilometerRateMillis, 1000, 3) : ''}"></label>`;
-  }
-  body += `</div>`;
-  if (existing) body += `<button type="button" class="btn danger-text" data-sheet-delete>Diesen Eintrag löschen</button>`;
-
-  const form = openSheet({
-    title: existing ? 'Werte korrigieren' : 'Neue Werte', submitLabel: 'Sichern',
-    body,
-    onSubmit: f => {
-      const el = f.elements;
-      const limitKind = el.limitKind ? el.limitKind.value : kind;
-      const wage = L.parseAmount(el.wage.value, 100);
-      const limit = el.limit ? L.parseAmount(el.limit.value, limitKind === 'earnings' ? 100 : 60) : (src?.limitValue ?? 0);
-      const rate = el.rate ? L.parseAmount(el.rate.value, 1000) : (src?.kilometerRateMillis ?? 0);
-      if (!(wage > 0) || limit === null || rate === null) return 'Bitte einen Stundenlohn größer 0 eingeben und die Zahlen prüfen.';
-      const year = existing ? existing.year : Number(el.year.value);
-      const month = existing ? existing.month : Number(el.month.value);
-      let target = existing || employer.monthSettings.find(m => m.year === year && m.month === month);
-      if (!target) {
-        target = { ...L.DEFAULT_MONTH, year, month };
-        employer.monthSettings.push(target);
-      }
-      Object.assign(target, { hourlyWageCents: wage, limitKind, limitValue: limit, kilometerRateMillis: rate, updatedAt: new Date().toISOString() });
-      commit(`Werte ab ${monthTitle({ year, month })}`);
-      render();
-    },
-  });
-  form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
-    if (!confirm(`Werte ab ${monthTitle(existing)} löschen?`)) return;
-    employer.monthSettings = employer.monthSettings.filter(m => m !== existing);
-    commit(`Werte ab ${monthTitle(existing)} gelöscht`);
-    document.getElementById('sheet').close();
-    render();
-  });
-}
-
 // ---------- Überstunden ----------
-
-function overtimeSheet(emp, mode) {
-  const bal = L.overtimeBalance(emp, state.overtime);
-  if (mode === 'opening') {
-    openSheet({
-      title: 'Anfangsbestand', submitLabel: 'Sichern',
-      body: `<div class="card">${hoursFields(emp.openingOvertimeMinutes < 0 ? 'minus' : 'plus', emp.openingOvertimeMinutes, ['Guthaben', 'Minusstunden'])}
-        <label class="field"><span>Quelle</span><input name="note" value="${esc(emp.openingOvertimeNote)}" placeholder="z. B. Liste 2026" autocomplete="off"></label></div>
-        <p class="card-foot">Stand zum 01.01.2027, z. B. aus deiner handschriftlichen Liste.</p>`,
-      onSubmit: f => {
-        const value = readHours(f.elements);
-        if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
-        emp.openingOvertimeMinutes = value;
-        emp.openingOvertimeNote = f.elements.note.value.trim();
-        commit('Anfangsbestand geändert');
-        render();
-      },
-    });
-    return;
-  }
-  const setMode = mode === 'set';
-  openSheet({
-    title: setMode ? 'Kontostand festlegen' : 'Korrektur buchen', submitLabel: 'Sichern',
-    body: `${setMode ? `<p class="card-foot">Aktueller Kontostand: <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></p>` : ''}
-      <div class="card">
-      <label class="field"><span>Datum</span><input type="date" name="date" value="${L.dateKey(new Date())}"></label>
-      ${hoursFields('plus', 0, setMode ? ['Guthaben', 'Minusstunden'] : ['Plus (dazu)', 'Minus (abziehen)'])}
-      <label class="field"><span>Notiz</span><input name="note" placeholder="${setMode ? 'optional' : 'z. B. Ausgleich besprochen'}" autocomplete="off"></label></div>`,
-    onSubmit: f => {
-      const el = f.elements;
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(el.date.value)) return 'Bitte ein Datum wählen.';
-      const value = readHours(el);
-      if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
-      let minutes = value;
-      let note = el.note.value.trim();
-      if (setMode) {
-        minutes = value - bal;
-        if (minutes === 0) return 'Der Kontostand ist bereits so.';
-        note = note || `Stand festgelegt auf ${L.hours(value)}`;
-      } else if (minutes === 0) {
-        return 'Bitte Stunden oder Minuten eintragen.';
-      }
-      state.overtime.push({ id: L.uuid(), employerId: emp.id, date: el.date.value, minutes, note, createdAt: new Date().toISOString() });
-      commit(setMode ? 'Kontostand festgelegt' : 'Überstunden korrigiert');
-      render();
-    },
-  });
-}
 
 function addActivity(host) {
   const input = document.getElementById('new-activity');
@@ -867,7 +889,42 @@ const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.emp
 
 const actions = {
   'undo': () => undo(),
-  'set-paid': b => { document.getElementById('close-paid').value = L.formatAmount(Number(b.dataset.min), 60, 2); updateClosing(); },
+  'set-paid': b => {
+    const host = document.getElementById('closing');
+    const { e, m } = closingPage();
+    const min = Number(b.dataset.min);
+    document.getElementById('close-paid').value = L.formatAmount(min, 60, 2);
+    document.getElementById('close-euro').value = L.formatAmount(L.payCents(min, closingBase(S(), e, m).wage), 100, 2);
+    if (host.dataset.mode === 'euro') actions['paid-mode']({ dataset: { mode: 'hours' } });
+    updateClosing();
+    saveClosingDraft();
+  },
+  'paid-mode': b => {
+    const host = document.getElementById('closing');
+    const { e, m } = closingPage();
+    const wage = closingBase(S(), e, m).wage;
+    if (b.dataset.mode === 'euro') {
+      const min = L.parseAmount(document.getElementById('close-paid').value, 60);
+      if (min !== null) document.getElementById('close-euro').value = L.formatAmount(L.payCents(min, wage), 100, 2);
+    } else {
+      const min = paidFromInputs({ wage });
+      if (min !== null) document.getElementById('close-paid').value = L.formatAmount(min, 60, 2);
+    }
+    showPaidMode(b.dataset.mode);
+    updateClosing();
+    saveClosingDraft();
+  },
+  'alloc-regen': () => { closingAlloc.edited = false; closingAlloc.need = -1; updateClosing(); },
+  'alloc-add': () => {
+    const { m } = closingPage();
+    closingAlloc.items.push({ date: `${monthKey(m)}-01`, minutes: 0 });
+    closingAlloc.edited = true;
+    renderAllocList();
+    updateClosing(true);
+  },
+  'alloc-remove': b => { closingAlloc.items.splice(Number(b.dataset.index), 1); closingAlloc.edited = true; renderAllocList(); updateClosing(true); },
+  'new-special': b => specialSheet(CTX, employerById(b.dataset.id), null, b.dataset.date),
+  'edit-special': b => { const x = state.specials.find(s => s.id === b.dataset.id); specialSheet(CTX, employerById(x.employerId), x); },
   'closing-preview': () => previewClosing(),
   'closing-finish': () => finishClosing(),
   'open-report': b => openArchived(b.dataset.id),
@@ -922,11 +979,11 @@ const actions = {
       location.hash = `#/a/${e.id}/einstellungen`;
     },
   }),
-  'new-month': b => monthSheet(hostEmployer(b), null),
+  'new-month': b => monthSheet(CTX, hostEmployer(b), null),
   'edit-month': b => {
     const e = hostEmployer(b);
     const [y, m] = b.dataset.key.split('-').map(Number);
-    monthSheet(e, e.monthSettings.find(s => s.year === y && s.month === m));
+    monthSheet(CTX, e, e.monthSettings.find(s => s.year === y && s.month === m));
   },
   'add-activity': b => addActivity(b.closest('[data-employer]')),
   'del-activity': b => {
@@ -935,9 +992,9 @@ const actions = {
     commit('Tätigkeit entfernt');
     render();
   },
-  'ot-opening': b => overtimeSheet(hostEmployer(b), 'opening'),
-  'ot-correct': b => overtimeSheet(hostEmployer(b), 'correct'),
-  'ot-set': b => overtimeSheet(hostEmployer(b), 'set'),
+  'ot-opening': b => overtimeSheet(CTX, hostEmployer(b), 'opening'),
+  'ot-correct': b => overtimeSheet(CTX, hostEmployer(b), 'correct'),
+  'ot-set': b => overtimeSheet(CTX, hostEmployer(b), 'set'),
   'del-ot': b => {
     if (!confirm('Diese Korrektur entfernen?')) return;
     state.overtime = state.overtime.filter(t => t.id !== b.dataset.id);
@@ -1003,7 +1060,15 @@ document.addEventListener('click', ev => {
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.closest('#sheet')) return;
-  if (t.closest('#closing')) { updateClosing(); return; }
+  if (t.dataset.alloc !== undefined) {
+    const item = closingAlloc.items[Number(t.dataset.alloc)];
+    if (t.dataset.allocField === 'date') item.date = t.value;
+    else item.minutes = L.parseAmount(t.value, 60) ?? 0;
+    closingAlloc.edited = true;
+    updateClosing(true);
+    return;
+  }
+  if (t.closest('#closing')) { updateClosing(); saveClosingDraft(); return; }
   const host = t.closest('[data-employer]');
   if (host && t.dataset.field && t.type !== 'checkbox' && t.tagName !== 'SELECT') {
     startTyping(t.dataset.label || 'Eingabe');
@@ -1022,10 +1087,12 @@ document.addEventListener('change', ev => {
   const host = t.closest('[data-employer]');
   if (t.id === 'restore-input') {
     handleRestoreFile(t);
+  } else if (t.id === 'close-sign') {
+    saveClosingDraft();
   } else if (t.id === 'signature-input') {
     handleSignatureFile(t);
   } else if (host && t.dataset.field && (t.type === 'checkbox' || t.tagName === 'SELECT')) {
-    employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : t.value;
+    employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : t.dataset.field === 'allocationMaxMinutes' ? Number(t.value) : t.value;
     commit(t.dataset.label || 'Einstellung');
     if ('rerender' in t.dataset) render();
   } else {
