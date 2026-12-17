@@ -325,3 +325,27 @@ table.grid.wide th { font-size: 11px; }
 .mini-facts { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 0 12px; border-top: .5px solid var(--sep); font-size: 13px; color: var(--muted); }
 .mini-facts b { font-weight: 600; color: var(--text); }
 .mini-facts b.negative { color: var(--danger); }
+/* Uhrzeit-Auswahl: Stunde : Minute (15er-Schritte), umschaltbar aufs Ziffernfeld */
+.tp { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.tp-sel { display: inline-flex; align-items: center; gap: 2px; background: var(--field); border-radius: 9px; padding: 2px 4px; }
+.tp-sel[hidden], .tp-kbd[hidden] { display: none !important; }
+.tp select { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 19px; font-weight: 600; font-variant-numeric: tabular-nums; padding: 6px 6px; text-align: center; text-align-last: center; direction: ltr; flex: none; cursor: pointer; }
+.tp-sel b { font-size: 19px; }
+.tp-kbd { width: 86px; flex: none !important; border: 0; background: var(--field) !important; border-radius: 9px; padding: 8px 10px !important; font-size: 19px !important; font-weight: 600; text-align: center !important; color: inherit; }
+.tp-toggle { border: 0; background: transparent; color: var(--accent); font-size: 20px; padding: 4px 2px 4px 6px; cursor: pointer; }
+.time-field { gap: 6px; }
+.time-field > span:first-child { margin-right: auto; }
+.time-field .tp { margin-left: 0; }
+/* Arbeitgeberseite: PDF / Excel größer, mehr Luft im Monatskasten */
+.doc-row { display: flex; gap: 10px; padding: 2px 0 14px; }
+.doc-btn { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 16px; padding: 12px 10px; margin: 0 !important; }
+.doc-ico { font-size: 10px; font-weight: 800; color: #fff; border-radius: 4px; padding: 3px 4px; letter-spacing: .3px; }
+.doc-ico.pdf { background: #d93b30; }
+.doc-ico.xls { background: #1f8a4c; }
+.card > .btn.table-btn { margin-top: 4px; margin-bottom: 12px; }
+.card > .closing-btn { margin: 4px 0 16px; }
+.card > .done-row { border-top: .5px solid var(--sep); padding-top: 12px; }
+.done-row .ok { color: #2e9d4f; }
+/* „Buchen & senden“ deutlich anders als „Schließen“ */
+.viewer-head .action-btn { background: #2e9d4f; color: #fff; border: 2px solid color-mix(in srgb, #2e9d4f 55%, #fff); border-radius: 18px; padding: 6px 14px; font-weight: 700; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.doc-btn { white-space: nowrap; font-size: 15px; padding: 12px 6px; gap: 6px; }
