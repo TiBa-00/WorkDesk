@@ -174,6 +174,7 @@ function trackedPDF(jsPDF, overrides, texts) {
 // Farben nur für die Markierungen, die der Nutzer ausdrücklich im PDF haben möchte.
 const CREDIT_FILL = [255, 236, 150];   // gelb: gearbeitet, nicht ausgezahlt → Überstundenkonto
 const ALLOC_NOTE = 'Überstundenverrechnung';
+const ALLOC_FILL = [200, 222, 255]; // blau: Ausgleichstage – nur in der Vorschau, nicht im fertigen PDF
 
 function legend(doc, x, y, items, width = 90) {
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(70);
@@ -338,7 +339,7 @@ export function sauerwaldPDF(jsPDF, d) {
   doc.text('Tag', 21, top - 1.6);
   [['Von', 2], ['Bis', 3], ['Stunden', 4], ['8+?', 5], ['Nachtst.', 6]].forEach(([t, i]) => doc.text(t, xs[i] + 1.5, top - 1.6));
   for (let day = 1; day <= rows; day++) {
-    const fill = d.credited && days.has(day) ? CREDIT_FILL : null;
+    const fill = d.credited && days.has(day) ? CREDIT_FILL : d.previewMarks && alloc.has(day) ? ALLOC_FILL : null;
     if (fill) doc.setFillColor(...fill).rect(xs[1], top + (day - 1) * h, xs[7] - xs[1], h, 'F');
   }
   doc.setLineWidth(0.45);
@@ -439,6 +440,7 @@ export function monthlyPDF(jsPDF, d) {
     const e = days.get(day);
     const a = alloc.get(day);
     if (d.credited && e) doc.setFillColor(...CREDIT_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
+    else if (d.previewMarks && a) doc.setFillColor(...ALLOC_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
     doc.setFont('helvetica', e || a ? 'bold' : 'normal').setFontSize(9).setTextColor(weekend && !e && !a ? 140 : 0);
     x = mx;
     cellText(doc, String(day), x, cols[0][1], y, 'right'); x += cols[0][1];
