@@ -358,3 +358,21 @@ table.grid.wide th { font-size: 11px; }
 /* Markierung des angetippten Feldes beim PDF-Bearbeiten */
 .field-mark { position: absolute; pointer-events: none; border: 2.5px solid var(--accent); border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); scroll-margin-top: 140px; animation: field-pulse 1.2s ease-in-out infinite; z-index: 2; }
 @keyframes field-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 12%, transparent); } }
+/* Fahrt: Adresszeilen mit Vorschlägen */
+.addr-row { position: relative; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.addr-row > .field { flex: 1; min-width: 0; }
+.addr-input { text-align: left !important; }
+.addr-del { border: 0; background: var(--field); color: var(--muted); width: 28px; height: 28px; border-radius: 50%; font-size: 18px; line-height: 1; cursor: pointer; flex: none; }
+.addr-suggest { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; background: var(--card); border: .5px solid var(--sep); border-radius: 10px; box-shadow: 0 6px 20px rgba(0,0,0,.18); overflow: hidden; }
+.addr-suggest[hidden] { display: none; }
+.addr-suggest button { display: block; width: 100%; text-align: left; border: 0; border-bottom: .5px solid var(--sep); background: transparent; color: var(--text); font: inherit; font-size: 15px; padding: 11px 14px; cursor: pointer; }
+.addr-suggest button:last-child { border-bottom: 0; }
+.route-calc { margin: 10px 0 4px; }
+.route-result[hidden] { display: none; }
+.ok-text { color: #2e9d4f; font-weight: 600; }
+/* Startseite: Zu erledigen */
+.card.hints { padding: 0; }
+.hint-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 16px; border: 0; border-bottom: .5px solid var(--sep); background: color-mix(in srgb, #f5a623 10%, var(--card)); color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.hint-row:last-child { border-bottom: 0; }
+.hint-row::before { content: "!"; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #f5a623; color: #fff; font-weight: 800; display: grid; place-items: center; font-size: 14px; }
+.hint-row .chev { color: var(--muted); }
