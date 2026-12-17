@@ -22,7 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
-import { reminderSection, breakdownHtml, dangerZone } from './extras.js';
+import { reminderSection, breakdownHtml, dangerZone, closingLinks } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -135,9 +135,9 @@ export function yearSummaryTable(S, e, year) {
       <tr><td>in Euro</td>${perMonth ? '<td></td>' : ''}<td class="num">${L.euro(s.totals.workedCents)}</td><td class="num">${L.euro(s.totals.paidCents)}</td><td class="num">${L.euro(s.totals.overtimeCents)}</td></tr>
     </tfoot></table></div>
     ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
-    <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' Std.', '')}</b><small>aus ${year - 1}</small></div>
+    <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' h', '')}</b><small>aus ${year - 1}</small></div>
       <div><b>${signed(s.totals.overtime + s.corrections)}</b><small>Überstunden ${year}</small></div>
-      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' Std.', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · ≈ ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>`;
+      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · ≈ ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>`;
 }
 
 
@@ -419,7 +419,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
-    <a class="btn primary" data-action="start-closing" data-closed="${closed ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung erstellen</a>`;
+    ${closingLinks(e, m, closed, 'btn primary')}`;
   return html;
 }
 

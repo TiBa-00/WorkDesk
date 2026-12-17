@@ -24,7 +24,7 @@ test('Beträge lesen', () => {
 
 test('Anzeige', () => {
   assert.equal(L.euro(123456), '1.234,56 €');
-  assert.equal(L.hours(-90), '-1:30 Std.');
+  assert.equal(L.hours(-90), '-1,50 h');
   assert.equal(L.minutesWithin(60300, 1390), 2602);
   assert.equal(L.minutesWithin(60000, 0), null);
 });
@@ -81,8 +81,8 @@ test('Überstundenkonto mit Korrekturen', () => {
   const e = { ...L.newEmployer('A'), openingOvertimeMinutes: 120 };
   const ot = [{ employerId: e.id, minutes: -300 }, { employerId: 'x', minutes: 999 }];
   assert.equal(L.overtimeBalance(e, ot), -180);
-  assert.equal(L.signedHours(-180), '-3:00 Std.');
-  assert.equal(L.signedHours(90), '+1:30 Std.');
+  assert.equal(L.signedHours(-180), '-3,00 h');
+  assert.equal(L.signedHours(90), '+1,50 h');
 });
 
 test('Sicherung enthält Einträge, Korrekturen und laufendes Stempeln', () => {
