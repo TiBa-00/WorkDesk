@@ -414,3 +414,7 @@ html, body { touch-action: manipulation; }
 .sum-box b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
 .sum-box span { font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sum-boxes > .sum-box:nth-child(3):last-child { grid-column: 1 / -1; }
+/* Löschen: rot, kritischer Eingriff */
+.btn.danger { background: #d93025 !important; color: #fff !important; font-weight: 700; }
+.danger-zone .card { border: 1.5px solid color-mix(in srgb, #d93025 60%, transparent); background: color-mix(in srgb, #d93025 8%, var(--card)); padding-top: 12px; padding-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+.danger-zone .card-title { color: #d93025; }
