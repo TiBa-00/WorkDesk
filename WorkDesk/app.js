@@ -2,27 +2,33 @@ import * as L from './logic.js';
 import * as store from './store.js';
 import * as R from './reports.js';
 import * as X from './xlsx.js';
+import {
+  MONTHS,
+  THEMES,
+  colorOf,
+  esc,
+  fmtDate,
+  fmtDateTime,
+  gearLink,
+  header,
+  hoursFields,
+  isStandalone,
+  loadJsPDF,
+  monthKey,
+  monthTitle,
+  openSheet,
+  openViewer,
+  processSignature,
+  readHours,
+  section,
+  shareFile,
+  shiftMonth,
+  timeRow,
+  toast,
+} from './ui.js';
+import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable } from './views.js';
 
-const APP_VERSION = '0.4';
-
-const THEMES = {
-  blue:   { name: 'Blau',    accent: '#2e7be6', light: '#7cc0fa' },
-  green:  { name: 'Grün',    accent: '#1f9d5c', light: '#7fd9a6' },
-  violet: { name: 'Violett', accent: '#7a5cdb', light: '#b9a6f5' },
-  orange: { name: 'Orange',  accent: '#e07b1f', light: '#f6bd7f' },
-  red:    { name: 'Rot',     accent: '#d6454c', light: '#f39a9e' },
-  teal:   { name: 'Türkis',  accent: '#14979c', light: '#79d6d9' },
-};
-
-const STATES = [
-  ['BW', 'Baden-Württemberg'], ['BY', 'Bayern'], ['BE', 'Berlin'], ['BB', 'Brandenburg'], ['HB', 'Bremen'],
-  ['HH', 'Hamburg'], ['HE', 'Hessen'], ['MV', 'Mecklenburg-Vorpommern'], ['NI', 'Niedersachsen'],
-  ['NW', 'Nordrhein-Westfalen'], ['RP', 'Rheinland-Pfalz'], ['SL', 'Saarland'], ['SN', 'Sachsen'],
-  ['ST', 'Sachsen-Anhalt'], ['SH', 'Schleswig-Holstein'], ['TH', 'Thüringen'],
-];
-
-const MONTHS = L.MONTH_NAMES;
-const GEAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>`;
+export const APP_VERSION = '0.5';
 
 let state;
 let loadFailed = false;
@@ -36,31 +42,13 @@ let viewMonth = L.currentMonth(new Date());
 let viewYear = viewMonth.year;
 let selectMode = false;
 const selected = new Set();
+const pdfCache = new Map();    // archivierte PDFs (Bericht-ID → Bytes), damit Sicherung und Teilen ohne Warten klappen
 const main = document.getElementById('main');
+/** Lesender Zugriff für die Ansichten in views.js. */
+const S = () => ({ state, undoInfo, persisted, undoStack, version: APP_VERSION });
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const colorOf = key => (THEMES[key] || THEMES.blue).accent;
 const employerById = id => state.employers.find(e => e.id === id);
 const activeEmployers = () => state.employers.filter(e => !e.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
-const monthTitle = m => `${MONTHS[m.month - 1]} ${m.year}`;
-const monthKey = m => `${m.year}-${String(m.month).padStart(2, '0')}`;
-const otClass = minutes => (minutes < 0 ? 'negative' : 'muted');
-const shiftMonth = (m, by) => { const d = new Date(m.year, m.month - 1 + by, 1); return { year: d.getFullYear(), month: d.getMonth() + 1 }; };
-
-function fmtDateTime(iso) {
-  const d = iso ? new Date(iso) : null;
-  return d && !isNaN(d) ? d.toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'unbekannt';
-}
-
-function fmtDate(iso) {
-  const p = L.parseDate(iso);
-  return `${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.${p.year}`;
-}
-
-function isStandalone() {
-  return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
-}
-
 // ---------- Speichern und Rückgängig ----------
 
 const dataSnap = () => JSON.stringify(L.backupData(state));
@@ -136,36 +124,6 @@ async function saveNow() {
 }
 
 // ---------- Bausteine ----------
-
-function section(title, body, foot = '') {
-  return `<section>${title ? `<h2 class="card-title">${esc(title)}</h2>` : ''}<div class="card">${body}</div>${foot ? `<p class="card-foot">${foot}</p>` : ''}</section>`;
-}
-
-/** Kopfzeile: Zurück-Link, Titel, rechts optional ein Knopf. */
-function header({ back, title, right = '' }) {
-  return `<div class="topbar">${back ? `<a class="back" href="${back.href}">‹ ${esc(back.label)}</a>` : '<span></span>'}${right}</div>
-    <h1 class="large-title">${title}</h1>`;
-}
-
-const gearLink = href => `<a class="icon-btn" href="${href}" aria-label="Einstellungen">${GEAR}</a>`;
-
-const row = (label, value, cls = 'muted', id = '') => `<div class="row"><span>${esc(label)}</span><span class="${cls}" ${id ? `id="${id}"` : ''}>${esc(value)}</span></div>`;
-
-function textField(field, label, value, extra = '') {
-  return `<label class="field"><span>${esc(label)}</span><input data-field="${field}" data-label="${esc(label)}" value="${esc(value)}" autocomplete="off" ${extra}></label>`;
-}
-
-function selectField(field, label, value, options, rerender = false) {
-  const opts = options.map(([v, t]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(t)}</option>`).join('');
-  return `<label class="field"><span>${esc(label)}</span><select data-field="${field}" data-label="${esc(label)}" ${rerender ? 'data-rerender' : ''}>${opts}</select></label>`;
-}
-
-function toggle(field, label, checked) {
-  return `<label class="row"><span>${esc(label)}</span><input type="checkbox" class="switch" data-field="${field}" data-label="${esc(label)}" data-rerender ${checked ? 'checked' : ''}></label>`;
-}
-
-const navLink = (label, href) => `<a class="list-row" href="${href}"><span class="grow">${esc(label)}</span><span class="chev">›</span></a>`;
-const navButton = (label, action, attrs = '') => `<button class="list-row plain" data-action="${action}" ${attrs}><span class="grow">${esc(label)}</span><span class="chev">›</span></button>`;
 
 // ---------- Übersicht (Startseite) ----------
 
@@ -244,14 +202,15 @@ function viewEmployer(e) {
   }
   stats += `</div>`;
   const bal = L.overtimeBalance(e, state.overtime);
-  if (bal !== 0) stats += `<a class="list-row" href="#/a/${e.id}/einstellungen#ueberstunden"><span class="grow">Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b><span class="chev">›</span></a>`;
+  if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
   html += section(monthTitle(now), stats);
 
   // Monat und Jahr
   const monthBox = section('Monat', `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>
     <div class="btn-row three"><a class="btn" href="#/a/${e.id}/monat/${monthKey(viewMonth)}">Tabelle</a>
     <button class="btn" data-action="report" data-scope="month" data-kind="pdf">PDF</button>
-    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx">Excel</button></div>`);
+    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx">Excel</button></div>
+    ${closingInfo(e, viewMonth)}`);
   const yearBox = section('Jahresabrechnung', `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${viewYear}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
     <div class="btn-row three"><a class="btn" href="#/a/${e.id}/jahr/${viewYear}">Tabelle</a>
     <button class="btn" data-action="report" data-scope="year" data-kind="pdf">PDF</button>
@@ -259,6 +218,105 @@ function viewEmployer(e) {
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   return html;
+}
+
+function closingInfo(e, m) {
+  const reports = L.reportsFor(state.reports, e.id, m.year, m.month);
+  const last = reports.at(-1);
+  return (last ? `<button class="list-row plain" data-action="open-report" data-id="${last.id}"><span class="grow"><span class="ok">✓</span> Abgeschlossen am ${fmtDateTime(last.createdAt)}${last.version > 1 ? ` · Version ${last.version}` : ''}</span><span class="chev">›</span></button>` : '')
+    + `<a class="btn primary" href="#/a/${e.id}/abschluss/${monthKey(m)}">${last ? 'Abrechnung erneut abschließen' : 'Abrechnung fertig machen'}</a>`;
+}
+
+// ---------- Monatsabschluss ----------
+
+function readClosing(e, m) {
+  const b = closingBase(S(), e, m);
+  const paid = L.parseAmount(document.getElementById('close-paid')?.value, 60);
+  if (paid === null) return 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
+  const diff = b.worked - paid;
+  return { ...b, paid, diff, after: b.before + diff, note: document.getElementById('close-note')?.value.trim() || '', sign: !!document.getElementById('close-sign')?.checked };
+}
+
+function updateClosing() {
+  const host = document.getElementById('closing');
+  if (!host) return;
+  const e = employerById(host.dataset.employerId);
+  const [y, mo] = host.dataset.month.split('-').map(Number);
+  const c = readClosing(e, { year: y, month: mo });
+  const set = (id, text, cls = '') => { const el = document.getElementById(id); el.textContent = text; el.className = cls; };
+  if (typeof c === 'string') { ['close-amount', 'close-diff', 'close-after'].forEach(id => set(id, '–')); return; }
+  set('close-amount', L.euro(L.payCents(c.paid, c.wage)));
+  set('close-diff', c.diff ? `${c.diff > 0 ? '+' : ''}${L.hours(c.diff)} ${c.diff > 0 ? 'aufs Konto' : 'vom Konto'}` : '±0', c.diff < 0 ? 'negative' : '');
+  set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : '');
+}
+
+function closingData(e, m, c) {
+  const d = R.reportData(state, e, m.year, m.month, false);
+  if (c.sign && state.settings.signature) {
+    d.signature = state.settings.signature;
+    d.signEmployee = true;
+  } else {
+    d.signature = null;
+  }
+  const monthEnd = `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`;
+  d.overtime = { before: c.before, written: Math.max(c.diff, 0), taken: Math.max(-c.diff, 0), after: c.after, wageCents: c.wage, date: monthEnd, remark: c.note };
+  return d;
+}
+
+const closingPage = () => {
+  const host = document.getElementById('closing');
+  const [y, mo] = host.dataset.month.split('-').map(Number);
+  return { e: employerById(host.dataset.employerId), m: { year: y, month: mo } };
+};
+
+async function previewClosing() {
+  const { e, m } = closingPage();
+  const c = readClosing(e, m);
+  if (typeof c === 'string') return toast(c, true);
+  const jsPDF = await loadJsPDF();
+  const d = closingData(e, m, c);
+  openViewer({ title: `Vorschau ${monthTitle(m)}`, blob: R.buildPDF(jsPDF, d).output('blob'), fileName: R.reportFileName(d, 'pdf') });
+}
+
+async function finishClosing() {
+  const { e, m } = closingPage();
+  const c = readClosing(e, m);
+  if (typeof c === 'string') return toast(c, true);
+  const jsPDF = await loadJsPDF();
+  const d = closingData(e, m, c);
+  const bytes = new Uint8Array(R.buildPDF(jsPDF, d).output('arraybuffer'));
+  const version = (c.last?.version || 0) + 1;
+  const now = new Date().toISOString();
+  const report = {
+    id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version, createdAt: now,
+    workedMinutes: c.worked, paidMinutes: c.paid, wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
+    fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
+  };
+  try {
+    await store.set(`pdf:${report.id}`, bytes);
+  } catch (err) {
+    return toast('Das PDF konnte nicht gespeichert werden: ' + err.message, true);
+  }
+  pdfCache.set(report.id, bytes);
+  state.overtime = state.overtime.filter(t => t.reportKey !== c.key);
+  if (c.diff) {
+    state.overtime.push({
+      id: L.uuid(), employerId: e.id, date: d.overtime.date, minutes: c.diff, kind: 'closing', reportKey: c.key, createdAt: now,
+      note: `Abrechnung ${monthTitle(m)}${c.note ? ' – ' + c.note : ''}`,
+    });
+  }
+  state.reports.push(report);
+  commit(`Abrechnung ${monthTitle(m)} abgeschlossen`);
+  viewMonth = m;
+  location.hash = `#/a/${e.id}`;
+  openViewer({ title: `${monthTitle(m)} · abgeschlossen`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
+}
+
+function openArchived(id) {
+  const report = state.reports.find(r => r.id === id);
+  const bytes = pdfCache.get(id);
+  if (!report || !bytes) return toast('Dieses PDF ist auf diesem Gerät nicht vorhanden.', true);
+  openViewer({ title: `${monthTitle(report)} · Version ${report.version}`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
 }
 
 // ---------- Tabellen ----------
@@ -312,6 +370,8 @@ function viewMonthTable(e, m) {
     <tbody>${body}</tbody>
     <tfoot><tr>${selectMode ? '<td></td>' : ''}<td colspan="5">Summe</td><td class="num">${L.decimalHours(minutes)}</td>${travel ? `<td class="num">${L.formatAmount(km, 10, 1)}</td>` : ''}</tr></tfoot></table></div>`;
   html += selectBar(list.filter(x => selected.has(x.id)).length);
+  const closed = L.reportsFor(state.reports, e.id, m.year, m.month).at(-1);
+  if (closed) html += `<p class="card-foot warn">Dieser Monat ist abgeschlossen (Version ${closed.version}). Nach Änderungen bitte erneut abschließen, dann entsteht Version ${closed.version + 1}.</p>`;
   html += `<p class="card-foot">${selectMode ? 'Zeilen antippen, um sie auszuwählen.' : 'Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.'}</p>`;
   html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>`;
@@ -326,6 +386,8 @@ function viewYearTable(e, year) {
     title: `<a class="arrow" href="#/a/${e.id}/jahr/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/jahr/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
     right: `<button class="pill-btn" data-action="toggle-select-mode">${selectMode ? 'Fertig' : 'Auswählen'}</button>`,
   });
+  if (e.template !== 'yearly') html += yearSummaryTable(S(), e, year);
+  html += `<h2 class="card-title">Einsätze</h2>`;
   const cols = 6 + (travel ? 1 : 0) + (selectMode ? 1 : 0);
   let body = '';
   for (let month = 1; month <= 12; month++) {
@@ -352,112 +414,7 @@ function viewYearTable(e, year) {
 
 // ---------- Einstellungen eines Arbeitgebers ----------
 
-function viewEmployerSettings(e) {
-  const colors = Object.entries(THEMES).map(([k, t]) => [k, t.name]);
-  const settings = [...e.monthSettings].sort((a, b) => L.compareMonth(b, a));
-  const bal = L.overtimeBalance(e, state.overtime);
-  const corrections = state.overtime.filter(t => t.employerId === e.id).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
-  const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => [k, t.name]);
-
-  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Einstellungen' }) + `<div data-employer="${e.id}">`;
-
-  html += section('Stammdaten',
-    textField('name', 'Name', e.name)
-    + textField('street', 'Straße', e.street, 'placeholder="Straße und Nr."')
-    + textField('postalCode', 'PLZ', e.postalCode, 'inputmode="numeric"')
-    + textField('city', 'Ort', e.city)
-    + textField('contactPerson', 'Ansprechpartner', e.contactPerson, 'placeholder="optional"')
-    + textField('contractReference', 'Personal-Nr.', e.contractReference, 'placeholder="optional"')
-    + textField('costCenter', 'Kostenstelle', e.costCenter, 'placeholder="optional"')
-    + selectField('stateCode', 'Bundesland', e.stateCode, STATES)
-    + selectField('color', 'Farbe', e.color, colors, true));
-
-  html += section('Abrechnung',
-    selectField('template', 'Vorlage', e.template, templates, true)
-    + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
-    + (e.template !== 'sauerwald'
-      ? toggle('signEmployee', 'Unterschrift Mitarbeiter', e.signEmployee) + toggle('signEmployer', 'Unterschrift Arbeitgeber', e.signEmployer)
-      : '')
-    + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
-    + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
-    + (e.monthlyReportRequired ? toggle('autoPrepareMonthlyReport', 'Monatsabschluss vorbereiten', e.autoPrepareMonthlyReport) : '')
-    + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
-    + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled),
-    [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
-      e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
-      e.autoSign && !state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
-
-  html += section('Stundenlohn, Grenze, Kilometersatz',
-    settings.map(s =>
-      `<button class="list-row plain" data-action="edit-month" data-key="${s.year}-${s.month}"><span class="grow">ab ${monthTitle(s)}</span><span class="muted">${L.euro(s.hourlyWageCents)} / Std.</span><span class="chev">›</span></button>`).join('')
-    + `<button class="list-row plain accent" data-action="new-month">+ Werte ab einem Monat festlegen</button>`,
-    'Ein Eintrag gilt ab seinem Monat, bis ein neuerer folgt.');
-
-  html += section('Standard-Tätigkeiten',
-    e.activities.map(a =>
-      `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
-    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`,
-    'Erscheinen beim Eintragen als Vorschläge für die Bemerkung.');
-
-  html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
-     ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
-     ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
-     ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
-        <span class="nowrap ${t.minutes < 0 ? 'negative' : 'muted'}">${L.signedHours(t.minutes)}</span>
-        <button class="del" data-action="del-ot" data-id="${t.id}" aria-label="Korrektur entfernen">−</button></div>`).join('')}
-     <div class="row"><b>Kontostand</b><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
-     ${navButton('Anfangsbestand ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
-     <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
-
-  html += `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
-    <p class="card-foot">Arbeitgeber werden archiviert statt gelöscht, damit keine Daten verloren gehen.</p></div>`;
-  return html;
-}
-
 // ---------- App-Einstellungen ----------
-
-function viewSettings() {
-  const swatches = Object.entries(THEMES).map(([k, t]) =>
-    `<button class="swatch ${k === state.settings.accent ? 'selected' : ''}" data-action="theme" data-theme="${k}" style="--sw:${t.accent}"><span></span>${t.name}</button>`).join('');
-  const modes = [['system', 'System'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, t]) =>
-    `<button class="${state.settings.appearance === v ? 'selected' : ''}" data-action="appearance" data-value="${v}">${t}</button>`).join('');
-  const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => {
-    const custom = state.settings.templateTexts?.[k];
-    return `<div class="tpl"><div><b>${esc(t.name)}</b>${custom ? ' <small class="accent">angepasst</small>' : ''}<small class="muted">${esc(t.description)}</small></div>
-      <div class="btn-row"><button class="btn slim" data-action="preview-template" data-template="${k}">Vorschau</button><button class="btn slim" data-action="edit-template" data-template="${k}">Anpassen</button></div></div>`;
-  }).join('');
-  const archived = state.employers.filter(e => e.archived);
-  const hasExamples = state.entries.some(e => e.example);
-
-  return header({ back: { href: '#/', label: 'Übersicht' }, title: 'Einstellungen' })
-    + section('Mitarbeiter', `<label class="field"><span>Name</span><input data-setting="personName" data-label="Name" value="${esc(state.settings.personName)}" placeholder="Vor- und Nachname" autocomplete="name"></label>`,
-      'Steht auf allen Stundenzetteln.')
-    + section('Unterschrift', (state.settings.signature
-        ? `<div class="sig-preview"><img src="${state.settings.signature.dataUrl}" alt="Deine Unterschrift"></div>
-           <div class="btn-row"><label class="btn">Ersetzen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>
-           <button class="btn danger-text" data-action="sig-remove">Entfernen</button></div>`
-        : `<label class="btn">Unterschrift hochladen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>`),
-      'PNG oder Foto der Unterschrift auf weißem Papier. Ränder und heller Hintergrund werden automatisch entfernt. Pro Arbeitgeber einschalten mit „Unterschrift automatisch einsetzen“.')
-    + section('Vorlagen', templates,
-      'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Für ein ganz neues Layout ein Foto des gewünschten Zettels schicken, dann wird es als weitere Vorlage eingebaut.')
-    + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
-      + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
-    + section('Beispieldaten', hasExamples
-        ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
-        : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
-      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.')
-    + section('Erscheinungsbild', `<div class="swatches">${swatches}</div><div class="segmented">${modes}</div>`,
-      'Das Symbol auf dem Home-Bildschirm bekommt die Farbe, die beim Hinzufügen eingestellt war.')
-    + section('Daten',
-      `<button class="btn primary" data-action="backup">Alle Daten sichern</button>
-       <label class="btn">Daten wiederherstellen …<input type="file" id="restore-input" accept=".json,application/json" class="visually-hidden"></label>
-       ${undoInfo ? `<button class="btn" data-action="undo-restore">Stand vom ${fmtDateTime(undoInfo.savedAt)} zurückholen</button>` : ''}`,
-      'Neues iPhone: WorkDesk zum Home-Bildschirm hinzufügen, hier „Daten wiederherstellen“ tippen und die Sicherung aus iCloud Drive wählen. Achtung: Wenn du das WorkDesk-Symbol löschst, löscht iOS auch die Daten. Vorher sichern.')
-    + section('Fahrtkosten', `<label class="field"><span>Heimatadresse</span><input data-setting="homeAddress" data-label="Heimatadresse" value="${esc(state.settings.homeAddress)}" autocomplete="street-address"></label>`,
-      'Standard-Startadresse für Fahrten.')
-    + section('Rundungsregel', `<p class="row-text">Beim Stempeln werden Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
-    + section('Info', row('Version', APP_VERSION) + row('Speicher', persisted ? 'dauerhaft' : 'normal'));
-}
 
 // ---------- Navigation ----------
 
@@ -471,57 +428,28 @@ function render() {
   let html;
   const e = page === 'a' ? employerById(id) : null;
   if (page === 'a' && !e) html = header({ back: { href: '#/', label: 'Übersicht' }, title: 'Nicht gefunden' }) + '<p class="muted">Diesen Arbeitgeber gibt es nicht mehr.</p>';
-  else if (e && sub === 'einstellungen') html = viewEmployerSettings(e);
+  else if (e && sub === 'einstellungen') html = viewEmployerSettings(S(), e);
   else if (e && sub === 'monat' && /^\d{4}-\d{2}$/.test(arg || '')) {
     const [y, m] = arg.split('-').map(Number);
     viewMonth = { year: y, month: m };
     html = viewMonthTable(e, viewMonth);
+  } else if (e && sub === 'abschluss' && /^\d{4}-\d{2}$/.test(arg || '')) {
+    const [y, m] = arg.split('-').map(Number);
+    html = viewClosing(S(), e, { year: y, month: m });
   } else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
     viewYear = Number(arg);
     html = viewYearTable(e, viewYear);
   } else if (e) html = viewEmployer(e);
-  else if (page === 'einstellungen') html = viewSettings();
+  else if (page === 'einstellungen') html = viewSettings(S());
   else html = viewHome();
   main.innerHTML = html;
+  updateClosing();
 }
 
 /** Arbeitgeber der aktuellen Seite (für Aktionen ohne eigenes data-id). */
 const pageEmployer = () => { const [page, id] = route(); return page === 'a' ? employerById(id) : null; };
 
 // ---------- Fenster, Meldungen ----------
-
-function openSheet({ title, body, submitLabel, danger = false, onSubmit }) {
-  const dialog = document.getElementById('sheet');
-  dialog.innerHTML = `<form class="sheet-form" novalidate>
-    <div class="sheet-head"><button type="button" class="link" data-close>Abbrechen</button><strong>${esc(title)}</strong>
-    <button type="submit" class="link strong ${danger ? 'danger' : ''}">${esc(submitLabel)}</button></div>
-    <p class="error" hidden></p><div class="sheet-body">${body}</div></form>`;
-  const form = dialog.querySelector('form');
-  dialog.querySelector('[data-close]').onclick = () => dialog.close();
-  form.onsubmit = async ev => {
-    ev.preventDefault();
-    const error = await onSubmit(form);
-    if (error) {
-      const p = form.querySelector('.error');
-      p.textContent = error;
-      p.hidden = false;
-      dialog.scrollTop = 0;
-    } else {
-      dialog.close();
-    }
-  };
-  dialog.showModal();
-  return form;
-}
-
-let toastTimer;
-function toast(message, error = false) {
-  const el = document.getElementById('toast');
-  el.textContent = message;
-  el.className = 'show' + (error ? ' error' : '');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = ''; }, 3000);
-}
 
 function applyTheme() {
   const key = THEMES[state.settings.accent] ? state.settings.accent : 'blue';
@@ -537,100 +465,6 @@ function applyTheme() {
 // ---------- Dateien teilen und Vorschau ----------
 
 /** Teilen-Fenster (iPhone) oder Download. Ohne vorheriges await, damit iOS das Teilen erlaubt. */
-async function shareFile(blob, name) {
-  const types = [blob.type, 'application/octet-stream'];
-  const file = types.map(type => new File([blob], name, { type })).find(f => navigator.canShare?.({ files: [f] }));
-  if (file) {
-    try {
-      await navigator.share({ files: [file] });
-      return;
-    } catch (err) {
-      if (err.name !== 'NotAllowedError') throw err;
-    }
-  }
-  const url = URL.createObjectURL(blob);
-  const a = Object.assign(document.createElement('a'), { href: url, download: name });
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
-let jsPDFPromise = null;
-function loadJsPDF() {
-  if (window.jspdf) return Promise.resolve(window.jspdf.jsPDF);
-  jsPDFPromise ??= new Promise((resolve, reject) => {
-    const s = document.createElement('script');
-    s.src = 'vendor/jspdf.umd.min.js';
-    s.onload = () => resolve(window.jspdf.jsPDF);
-    s.onerror = () => { jsPDFPromise = null; reject(new Error('PDF-Modul konnte nicht geladen werden.')); };
-    document.head.append(s);
-  });
-  return jsPDFPromise;
-}
-
-let pdfjsPromise = null;
-function loadPdfJs() {
-  pdfjsPromise ??= import('./vendor/pdfjs/pdf.min.mjs').then(m => {
-    m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
-    return m;
-  }).catch(err => { pdfjsPromise = null; throw err; });
-  return pdfjsPromise;
-}
-
-function fmtCell(cell) {
-  if (cell === null || cell === undefined || cell === '') return '';
-  const v = typeof cell === 'object' ? cell.v : cell;
-  const s = typeof cell === 'object' ? cell.s : '';
-  if (typeof v === 'number' && /eur/i.test(s)) return L.formatAmount(Math.round(v * 100), 100, 2) + ' €';
-  if (typeof v === 'number' && /num/i.test(s)) return L.formatAmount(Math.round(v * 100), 100, 2);
-  return String(v);
-}
-
-function sheetsHtml(sheets) {
-  return sheets.map(sh => `<h3 class="sheet-name">${esc(sh.name)}</h3><div class="table-wrap"><table class="grid xl">${sh.rows.map(r =>
-    `<tr>${r.map(c => `<td class="${typeof c === 'object' && c && /bold/i.test(c.s || '') || (typeof c === 'object' && c?.s === 'bold') ? 'b' : ''} ${typeof (c?.v ?? c) === 'number' ? 'num' : ''}">${esc(fmtCell(c))}</td>`).join('')}</tr>`).join('')}</table></div>`).join('');
-}
-
-async function renderPdf(blob, body) {
-  try {
-    const pdfjs = await loadPdfJs();
-    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-    body.innerHTML = '';
-    const width = Math.max(280, Math.min(body.clientWidth - 24, 900));
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const page = await pdf.getPage(i);
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: (width / base.width) * dpr });
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.floor(viewport.width);
-      canvas.height = Math.floor(viewport.height);
-      canvas.style.width = `${width}px`;
-      canvas.className = 'pdf-page';
-      body.append(canvas);
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    }
-  } catch (err) {
-    body.innerHTML = `<p class="error">Die Vorschau konnte nicht angezeigt werden (${esc(err.message)}). Mit „Teilen“ lässt sich das PDF trotzdem öffnen.</p>`;
-  }
-}
-
-/** Vorschau im Vollbild; „Teilen“ erst von hier aus. */
-function openViewer({ title, blob, fileName, sheets }) {
-  const v = document.getElementById('viewer');
-  v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
-    <button class="link strong" data-viewer-share>Teilen</button></div><div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
-  const body = v.querySelector('.viewer-body');
-  v.querySelector('[data-viewer-close]').onclick = () => v.close();
-  v.querySelector('[data-viewer-share]').onclick = () => {
-    shareFile(blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
-  };
-  v.showModal();
-  if (sheets) body.innerHTML = sheetsHtml(sheets);
-  else renderPdf(blob, body);
-}
-
 async function openReport(e, scope, kind, period) {
   const yearly = scope === 'year';
   const year = yearly ? (period?.year ?? viewYear) : (period?.year ?? viewMonth.year);
@@ -702,7 +536,9 @@ function templateSheetWith(key, texts) {
 
 async function backup() {
   const now = new Date();
-  const json = JSON.stringify(L.makeBackup(state, now), null, 2);
+  const files = state.reports.filter(r => pdfCache.has(r.id))
+    .map(r => ({ reportId: r.id, name: r.fileName, base64: L.bytesToBase64(pdfCache.get(r.id)) }));
+  const json = JSON.stringify(L.makeBackup(state, now, files), null, 2);
   try {
     await shareFile(new Blob([json], { type: 'application/json' }), L.BACKUP_FILE_NAME);
     state.meta.lastBackupAt = now.toISOString();
@@ -746,6 +582,11 @@ async function handleRestoreFile(input) {
       <p class="row-text">Die Daten auf diesem iPhone werden dadurch ersetzt. Der jetzige Stand wird vorher aufbewahrt und lässt sich in den Einstellungen zurückholen.</p></div>`,
     onSubmit: async () => {
       try {
+        for (const f of backupFile.files) {
+          const bytes = L.base64ToBytes(f.base64);
+          await store.set(`pdf:${f.reportId}`, bytes);
+          pdfCache.set(f.reportId, bytes);
+        }
         await replaceState(backupFile.data, { changedAt: backupFile.createdAt, lastBackupAt: backupFile.createdAt });
       } catch (err) {
         return 'Wiederherstellen fehlgeschlagen, deine Daten sind unverändert: ' + err.message;
@@ -760,49 +601,6 @@ async function handleRestoreFile(input) {
 // ---------- Unterschrift ----------
 
 /** Bild verkleinern, Ränder abschneiden, hellen Hintergrund durchsichtig machen. */
-async function processSignature(file) {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise((resolve, reject) => {
-      const i = new Image();
-      i.onload = () => resolve(i);
-      i.onerror = () => reject(new Error('Die Datei ist kein lesbares Bild.'));
-      i.src = url;
-    });
-    const pre = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.naturalWidth * pre));
-    c.height = Math.max(1, Math.round(img.naturalHeight * pre));
-    const ctx = c.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(img, 0, 0, c.width, c.height);
-    const pixels = ctx.getImageData(0, 0, c.width, c.height);
-    const d = pixels.data;
-    let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
-    for (let y = 0; y < c.height; y++) {
-      for (let x = 0; x < c.width; x++) {
-        const i = (y * c.width + x) * 4;
-        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        if (d[i + 3] < 40 || lum > 170) { d[i + 3] = 0; continue; }
-        d[i + 3] = Math.min(d[i + 3], Math.round(255 * Math.min(1, (190 - lum) / 90)));
-        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
-      }
-    }
-    if (maxX < 0) throw new Error('Auf dem Bild ist keine Unterschrift zu erkennen.');
-    ctx.putImageData(pixels, 0, 0);
-    const pad = 4;
-    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
-    const cw = Math.min(c.width, maxX + pad + 1) - minX, ch = Math.min(c.height, maxY + pad + 1) - minY;
-    const k = Math.min(1, 900 / cw, 300 / ch);
-    const out = document.createElement('canvas');
-    out.width = Math.max(1, Math.round(cw * k));
-    out.height = Math.max(1, Math.round(ch * k));
-    out.getContext('2d').drawImage(c, minX, minY, cw, ch, 0, 0, out.width, out.height);
-    return { dataUrl: out.toDataURL('image/png'), width: out.width, height: out.height };
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 async function handleSignatureFile(input) {
   const file = input.files?.[0];
   input.value = '';
@@ -819,13 +617,6 @@ async function handleSignatureFile(input) {
 }
 
 // ---------- Einträge ----------
-
-function timeRow(name, label, value) {
-  return `<div class="field time-field"><span>${label}</span>
-    <button type="button" class="step" data-shift="${name}" data-by="-15" aria-label="${label} 15 Minuten früher">−15</button>
-    <input type="time" name="${name}" value="${esc(value)}">
-    <button type="button" class="step" data-shift="${name}" data-by="15" aria-label="${label} 15 Minuten später">+15</button></div>`;
-}
 
 function noteSuggestions(emp) {
   const recent = state.entries.filter(e => e.employerId === emp.id && e.note)
@@ -1012,21 +803,6 @@ function monthSheet(employer, existing) {
 
 // ---------- Überstunden ----------
 
-function hoursFields(sign, minutes, signLabels) {
-  const abs = Math.abs(minutes);
-  return `<label class="field"><span>Art</span><select name="sign">
-      <option value="plus" ${sign !== 'minus' ? 'selected' : ''}>${signLabels[0]}</option><option value="minus" ${sign === 'minus' ? 'selected' : ''}>${signLabels[1]}</option></select></label>
-    <label class="field"><span>Stunden</span><input name="h" inputmode="numeric" value="${Math.floor(abs / 60)}"></label>
-    <label class="field"><span>Minuten</span><input name="m" inputmode="numeric" value="${abs % 60}"></label>`;
-}
-
-function readHours(el) {
-  const h = el.h.value.trim() === '' ? 0 : Number(el.h.value);
-  const m = el.m.value.trim() === '' ? 0 : Number(el.m.value);
-  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || m < 0 || m > 59) return null;
-  return (h * 60 + m) * (el.sign.value === 'minus' ? -1 : 1);
-}
-
 function overtimeSheet(emp, mode) {
   const bal = L.overtimeBalance(emp, state.overtime);
   if (mode === 'opening') {
@@ -1091,6 +867,10 @@ const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.emp
 
 const actions = {
   'undo': () => undo(),
+  'set-paid': b => { document.getElementById('close-paid').value = L.formatAmount(Number(b.dataset.min), 60, 2); updateClosing(); },
+  'closing-preview': () => previewClosing(),
+  'closing-finish': () => finishClosing(),
+  'open-report': b => openArchived(b.dataset.id),
   'month-prev': () => { viewMonth = shiftMonth(viewMonth, -1); render(); },
   'month-next': () => { viewMonth = shiftMonth(viewMonth, 1); render(); },
   'year-prev': () => { viewYear -= 1; render(); },
@@ -1223,6 +1003,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.closest('#sheet')) return;
+  if (t.closest('#closing')) { updateClosing(); return; }
   const host = t.closest('[data-employer]');
   if (host && t.dataset.field && t.type !== 'checkbox' && t.tagName !== 'SELECT') {
     startTyping(t.dataset.label || 'Eingabe');
@@ -1284,6 +1065,10 @@ async function init() {
     const saved = await store.get('state');
     state = saved ? L.normalizeState(saved) : L.seedState();
     undoInfo = (await store.get('beforeRestore')) || null;
+    for (const r of state.reports) {
+      const bytes = await store.get(`pdf:${r.id}`);
+      if (bytes) pdfCache.set(r.id, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    }
   } catch (err) {
     // Nichts überschreiben: lieber gar nicht speichern als vorhandene Daten verlieren.
     loadFailed = true;
