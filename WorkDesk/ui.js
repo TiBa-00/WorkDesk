@@ -241,6 +241,36 @@ function findCell(geom, page, px, py) {
   return { left: below.x1, right: below.x2, top, bottom };
 }
 
+const TIME = /^\d{1,2}:\d{2}$/;
+const RANGE = /^\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2}$/;
+const NUMBER = /^[-+±]?\d+([.,]\d+)?\s*(h|min|km|€|Std\.?)?$/;
+/** Art einer Spalte aus ihrem Inhalt, sonst aus der Überschrift: time, range (9:00–13:30), number oder text. */
+function columnKind(values, header) {
+  const v = values.filter(x => x !== '–' && x !== '-');
+  const share = re => v.filter(x => re.test(x)).length / v.length;
+  if (v.length) {
+    if (share(TIME) >= 0.5) return 'time';
+    if (share(RANGE) >= 0.5) return 'range';
+    if (share(NUMBER) >= 0.5) return 'number';
+    return 'text';
+  }
+  const h = header.trim().toLowerCase();
+  if (/^(von|bis|beginn|ende|kommen|gehen)\b/.test(h)) return 'time';
+  if (h === 'zeit') return 'range';
+  if (/(stunden|std|8\+|nacht|pause|km|€|tag$)/.test(h)) return 'number';
+  return 'text';
+}
+/** „9,30“, „9.30“, „930“ → „9:30“ (Ziffernfeld hat keinen Doppelpunkt). */
+function fixTime(s) {
+  const t = s.trim();
+  let m = t.match(/^(\d{1,2})[,.:](\d{2})$/) || t.match(/^(\d{1,2})(\d{2})$/);
+  if (m && Number(m[1]) < 24 && Number(m[2]) < 60) return `${Number(m[1])}:${m[2]}`;
+  m = t.match(/^(\d{1,2})$/);
+  return m && Number(m[1]) < 24 ? `${Number(m[1])}:00` : t;
+}
+const toTimeInput = s => { const m = fixTime(s || '').match(/^(\d{1,2}):(\d{2})$/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
+const fromTimeInput = s => (s ? `${Number(s.slice(0, 2))}:${s.slice(3, 5)}` : '');
+
 const leftEdge = t => t.align === 'right' ? t.x - t.width : t.align === 'center' ? t.x - t.width / 2 : t.x;
 const inCell = (t, c) => leftEdge(t) >= c.left - 0.5 && leftEdge(t) < c.right && t.y > c.top && t.y <= c.bottom + 0.5;
 
@@ -282,7 +312,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
 
   // Vorschläge: was in derselben Spalte schon steht (ohne Überschrift) + eigene Standardtexte aus den Einstellungen.
   function suggestions(page, cell) {
-    let col = [];
+    let col = [], header = '';
     if (cell) {
       // Ausdehnung der Tabelle: zusammenhängende Zeilenlinien über und unter der Zelle
       const ys = current.geom.lines.filter(l => l.page === page && l.y2 - l.y1 < 0.05 && l.x1 - 0.5 <= cell.left + 1 && cell.left + 1 <= l.x2 + 0.5)
@@ -290,26 +320,51 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
       let lo = cell.top, hi = cell.bottom;
       for (const y of [...ys].reverse()) if (y < lo && lo - y <= 16) lo = y;
       for (const y of ys) if (y > hi && y - hi <= 16) hi = y;
-      col = current.texts.filter(t => t.page === page && !t.added && !t.bold && t.y > lo && t.y <= hi + 0.5
-        && leftEdge(t) >= cell.left - 0.5 && leftEdge(t) < cell.right).map(t => t.text);
+      const inCol = current.texts.filter(t => t.page === page && !t.added && leftEdge(t) >= cell.left - 0.5 && leftEdge(t) < cell.right);
+      col = inCol.filter(t => !t.bold && t.y > lo && t.y <= hi + 0.5).map(t => t.text);
+      // Spaltenüberschrift: oberster Text in der Tabelle oder direkt darüber
+      header = inCol.filter(t => t.y >= lo - 3 && t.y <= cell.top + 0.5).sort((p, q) => p.y - q.y)[0]?.text || '';
     }
     const uniq = list => [...new Set(list.map(x => x.trim()).filter(Boolean))];
-    return { col: uniq(col), own: uniq(presets) };
+    col = uniq(col).filter(t => t !== header);
+    return { col, own: uniq(presets), kind: columnKind(col, header) };
   }
   function textSheet({ title: sheetTitle, value, submitLabel, page, cell, extra = '', onSubmit }) {
-    const { col, own } = suggestions(page, cell);
+    const { col, own, kind } = suggestions(page, cell);
     const opts = list => list.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    // Uhrzeit- und Stundenspalten: Ziffernfeld statt Buchstabentastatur, bei Uhrzeiten zusätzlich das Uhrzeit-Rad.
+    const numeric = kind !== 'text';
+    const input = numeric
+      ? `<label class="field stack"><span>${kind === 'number' ? 'Zahl' : 'Ziffern'}</span><input name="t" class="edit-num" inputmode="decimal" autocomplete="off" value="${esc(value)}"
+          placeholder="${kind === 'time' ? 'z. B. 9,30 → 9:30' : kind === 'range' ? 'z. B. 9,00-13,30' : 'z. B. 7,75'}"></label>`
+      : `<textarea name="t" rows="2" class="edit-text" placeholder="Freitext">${esc(value)}</textarea>`;
+    const [v1, v2] = kind === 'range' ? value.split(/\s*[–-]\s*/) : [value, ''];
+    const wheels = kind === 'time'
+      ? `<label class="field"><span>Uhrzeit (Rad)</span><input type="time" name="w1" value="${esc(toTimeInput(v1))}"></label>`
+      : kind === 'range'
+        ? `<label class="field"><span>Von (Rad)</span><input type="time" name="w1" value="${esc(toTimeInput(v1))}"></label>
+           <label class="field"><span>Bis (Rad)</span><input type="time" name="w2" value="${esc(toTimeInput(v2))}"></label>` : '';
     const select = col.length || own.length
       ? `<div class="card"><label class="field"><span>Auswahl</span><select name="pick"><option value="">Text wählen …</option>
           ${col.length ? `<optgroup label="Steht schon in dieser Spalte">${opts(col)}</optgroup>` : ''}
           ${own.length ? `<optgroup label="Meine Standardtexte">${opts(own)}</optgroup>` : ''}</select></label></div>` : '';
     const form = openSheet({
       title: sheetTitle, submitLabel,
-      body: `${select}<div class="card"><textarea name="t" rows="2" class="edit-text" placeholder="Freitext">${esc(value)}</textarea></div>
+      body: `${select}<div class="card">${input}${wheels}</div>
         ${extra}<p class="card-foot">Nur der Text im PDF ändert sich. In WorkDesk wird nichts neu berechnet.${own.length ? '' : ' Eigene Standardtexte legst du unter Einstellungen → Standardtexte an.'}</p>`,
-      onSubmit,
+      onSubmit: f => {
+        if (kind === 'time') f.elements.t.value = fixTime(f.elements.t.value);
+        if (kind === 'range') f.elements.t.value = f.elements.t.value.split(/\s*[–-]\s*/).map(fixTime).join('–');
+        return onSubmit(f);
+      },
     });
-    form.elements.pick?.addEventListener('change', ev => { if (ev.target.value) form.elements.t.value = ev.target.value; });
+    const el = form.elements;
+    el.pick?.addEventListener('change', ev => { if (ev.target.value) el.t.value = ev.target.value; });
+    const fromWheel = () => {
+      el.t.value = kind === 'range' ? [el.w1.value, el.w2.value].map(fromTimeInput).join('–') : fromTimeInput(el.w1.value);
+    };
+    el.w1?.addEventListener('change', fromWheel);
+    el.w2?.addEventListener('change', fromWheel);
     return form;
   }
   const clean = s => s.replace(/\s*\n\s*/g, ' ').trim();
