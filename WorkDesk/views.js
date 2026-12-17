@@ -32,13 +32,13 @@ export function closingBase(S, e, m) {
   const limit = L.monthLimitMinutes(e, m.year, m.month);
   const reports = L.reportsFor(S.state.reports, e.id, m.year, m.month);
   const before = L.overtimeBalanceExcept(e, S.state.overtime, key);
-  return { key, list, worked, wage, limit, reports, last: reports.at(-1), before };
+  return { key, list, worked, wage, limit, reports, last: reports.at(-1), before, unit: L.unit(e) };
 }
 
 
 export function viewClosing(S, e, m) {
   const b = closingBase(S, e, m);
-  const cap = m2 => (b.limit !== null ? Math.min(L.floorQuarter(m2), b.limit) : L.floorQuarter(m2));
+  const cap = m2 => (b.limit !== null ? Math.min(L.floorUnit(m2, b.unit), b.limit) : L.floorUnit(m2, b.unit));
   const paid = cap(b.last ? b.last.paidMinutes : b.worked);
   const checks = [];
   if (!b.list.length) checks.push(['Keine Einträge in diesem Monat.', true]);
@@ -50,7 +50,7 @@ export function viewClosing(S, e, m) {
   const dh = L.decimalHours;
   const specials = S.state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   // Vorschlag mit Stunden- und Euro-Beschriftung (umgeschaltet mit „in Stunden / in Euro“)
-  const over = b.limit !== null && L.floorQuarter(b.worked) > b.limit;
+  const over = b.limit !== null && L.floorUnit(b.worked, b.unit) > b.limit;
   const chip = (min, label) => {
     const h = `${label}: ${dh(min)} h`, eu = `${label}: ${L.euro(L.payCents(min, b.wage))}`;
     return `<button class="chip plain" data-action="set-paid" data-min="${min}" data-label-h="${esc(h)}" data-label-e="${esc(eu)}">${esc(h)}</button>`;
@@ -86,7 +86,7 @@ export function viewClosing(S, e, m) {
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
        <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
      ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
-     ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorQuarter(b.worked)}">⚠ Über der Grenze (${dh(L.floorQuarter(b.worked))} h) · <u>alle auszahlen</u></button>` : ''}
+     ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorUnit(b.worked, b.unit)}">⚠ Über der Grenze (${dh(L.floorUnit(b.worked, b.unit))} h) · <u>alle auszahlen</u></button>` : ''}
      <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
      <p class="row-text small days-info" id="close-days" hidden></p>
@@ -177,6 +177,9 @@ export function viewEmployerSettings(S, e) {
 
   const starts = [['', 'Aus (Kommen/Gehen stempeln)']];
   for (let mins = 300; mins <= 720; mins += 15) starts.push([L.minutesToTime(mins), `${L.minutesToTime(mins)} Uhr`]);
+  html += section('Abrechnungstakt', toggle('quarterHours', 'Viertelstunden-Takt (15 Minuten)', e.quarterHours !== false),
+    e.quarterHours !== false ? 'An: Stempelzeiten werden auf Viertelstunden gerundet, Auswahl der Uhrzeit in 15-Minuten-Schritten, Auszahlung auf Viertelstunden abgerundet.'
+      : 'Aus: minutengenau – keine Rundung beim Stempeln, Uhrzeit-Auswahl in Minuten, Auszahlung auf die Minute.');
   html += section('Arbeitsbeginn', selectField('defaultStart', 'Standard-Beginn', e.defaultStart || '', starts),
     'Mit festem Beginn gibt es statt „Kommen“ nur „Gehen“: gebucht wird vom Standard-Beginn bis jetzt, beides vor dem Sichern änderbar. Auch „Manuell eintragen“ ist damit vorausgefüllt. Gebuchte Einträge bleiben jederzeit bearbeitbar.');
   html += reminderSection(e, toggle, selectField, section);
