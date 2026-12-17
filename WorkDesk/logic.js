@@ -14,6 +14,7 @@ export const DEFAULT_EMPLOYER = {
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
+  allocationMaxMinutes: 480, allocationOnHolidays: false,
   monthSettings: [], activities: [],
 };
 
@@ -119,8 +120,11 @@ export function normalizeData(raw = {}) {
     overtime: list(raw.overtime)
       .filter(t => typeof t.employerId === 'string' && Number.isFinite(t.minutes))
       .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null,
-        kind: t.kind || 'correction', reportKey: t.reportKey || null })),
+        kind: t.kind || 'correction', reportKey: t.reportKey || null, specialId: t.specialId || null })),
     reports: list(raw.reports).filter(r => typeof r.employerId === 'string' && Number.isInteger(r.year)).map(r => ({ ...r })),
+    specials: list(raw.specials).filter(x => typeof x.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date))
+      .map(x => ({ id: x.id || uuid(), employerId: x.employerId, date: x.date, description: x.description || '', amountCents: x.amountCents || 0,
+        kind: x.kind || 'goods', offset: x.offset !== false, minutes: x.minutes || 0, wageCents: x.wageCents || 0, note: x.note || '', createdAt: x.createdAt || null })),
     running: raw.running && typeof raw.running.employerId === 'string' && raw.running.rawStart ? { ...raw.running } : null,
     settings: normalizeSettings(raw.settings),
   };
@@ -143,7 +147,7 @@ export function normalizeState(raw) {
 
 export function backupData(state) {
   return JSON.parse(JSON.stringify({
-    employers: state.employers, entries: state.entries, overtime: state.overtime, reports: state.reports, running: state.running, settings: state.settings,
+    employers: state.employers, entries: state.entries, overtime: state.overtime, reports: state.reports, specials: state.specials, running: state.running, settings: state.settings,
   }));
 }
 
@@ -300,8 +304,12 @@ export function monthLimitMinutes(employer, year, month) {
   if (!employer.monthlyLimitEnabled) return null;
   const s = settingsFor(employer, year, month);
   if (!s) return null;
-  return s.limitKind === 'hours' ? s.limitValue : minutesWithin(s.limitValue, s.hourlyWageCents);
+  const raw = s.limitKind === 'hours' ? s.limitValue : minutesWithin(s.limitValue, s.hourlyWageCents);
+  return raw === null ? null : floorQuarter(raw);
 }
+
+/** Auf volle Viertelstunden abrunden (damit eine Grenze nie überschritten wird). */
+export const floorQuarter = minutes => Math.floor(minutes / 15) * 15;
 
 /** Erfundene Einträge zum Ausprobieren (Oktober bis Dezember 2026). Alle mit example: true markiert. */
 export function exampleData(employer, now = new Date()) {
@@ -365,10 +373,17 @@ export function yearSummary(state, employer, year) {
     const worked = sumBy(list, entryMinutes);
     const report = reportsFor(state.reports || [], employer.id, year, month).at(-1) || null;
     const wage = report?.wageCents ?? settingsFor(employer, year, month)?.hourlyWageCents ?? 0;
+    const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+    const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
+    const specialMinutes = sumBy(specials, x => x.minutes);
+    const notes = [report?.note, ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
+    const closed = !!report || specials.length > 0;
     months.push({
-      month, worked, count: list.length, wage, closed: !!report, note: report?.note || '',
-      paid: report ? report.paidMinutes : null,
-      overtime: report ? report.workedMinutes - report.paidMinutes : null,
+      month, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes,
+      specialCents: sumBy(specials, x => x.amountCents), open: list.length > 0 && !report,
+      paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes : null,
+      overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes : null,
+      reportPaid: report ? report.paidMinutes : null,
     });
   }
   const closed = months.filter(m => m.closed);
@@ -376,11 +391,79 @@ export function yearSummary(state, employer, year) {
     year, months, carryIn,
     totals: {
       worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
-      workedCents: sumBy(months, m => payCents(m.worked, m.wage)), paidCents: sumBy(closed, m => payCents(m.paid, m.wage)),
+      workedCents: sumBy(months, m => payCents(m.worked, m.wage)),
+      paidCents: sumBy(closed, m => payCents(m.reportPaid || 0, m.wage) + m.specialCents),
       overtimeCents: sumBy(closed, m => payCents(m.overtime, m.wage)),
     },
-    corrections: sumBy(inYear.filter(t => t.kind !== 'closing'), t => t.minutes),
+    corrections: sumBy(inYear.filter(t => t.kind !== 'closing' && t.kind !== 'special'), t => t.minutes),
     endBalance: carryIn + sumBy(inYear, t => t.minutes),
     wages: [...new Set(months.filter(m => m.wage).map(m => m.wage))],
   };
 }
+
+// ---------- Feiertage, Ausgleichstage, Sonderleistungen ----------
+
+function easter(year) {
+  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
+  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
+
+/** Gesetzliche Feiertage eines Jahres im Bundesland (landesweite Feiertage; örtliche wie Mariä Himmelfahrt in Bayern fehlen). */
+export function holidays(year, state = 'NW') {
+  const out = new Map();
+  const add = (date, name) => out.set(dateKey(date), name);
+  const fixed = (m, d, name) => add(new Date(year, m - 1, d), name);
+  const e = easter(year);
+  const rel = (days, name) => add(new Date(e.getFullYear(), e.getMonth(), e.getDate() + days), name);
+  fixed(1, 1, 'Neujahr'); rel(-2, 'Karfreitag'); rel(1, 'Ostermontag'); fixed(5, 1, 'Tag der Arbeit');
+  rel(39, 'Christi Himmelfahrt'); rel(50, 'Pfingstmontag'); fixed(10, 3, 'Tag der Deutschen Einheit');
+  fixed(12, 25, '1. Weihnachtstag'); fixed(12, 26, '2. Weihnachtstag');
+  const has = list => list.includes(state);
+  if (has(['BW', 'BY', 'ST'])) fixed(1, 6, 'Heilige Drei Könige');
+  if (has(['BE', 'MV'])) fixed(3, 8, 'Internationaler Frauentag');
+  if (has(['BW', 'BY', 'HE', 'NW', 'RP', 'SL'])) rel(60, 'Fronleichnam');
+  if (has(['SL'])) fixed(8, 15, 'Mariä Himmelfahrt');
+  if (has(['TH'])) fixed(9, 20, 'Weltkindertag');
+  if (has(['BB', 'MV', 'SN', 'ST', 'TH', 'HB', 'HH', 'NI', 'SH'])) fixed(10, 31, 'Reformationstag');
+  if (has(['BW', 'BY', 'NW', 'RP', 'SL'])) fixed(11, 1, 'Allerheiligen');
+  if (has(['SN'])) { const d = new Date(year, 10, 22); while (d.getDay() !== 3) d.setDate(d.getDate() - 1); add(d, 'Buß- und Bettag'); }
+  return out;
+}
+
+/** Wochentage für Ausgleichstage, wichtigster zuerst (Konzept 8.3): Sa, Fr, Mo, Do, Di, Mi, So. */
+export const ALLOCATION_PRIORITY = [6, 5, 1, 4, 2, 3, 0];
+
+/**
+ * Verteilt Ausgleichsstunden auf freie Tage des Monats (ohne eigene Einträge) nach Priorität.
+ * Gibt [{date, minutes}] zurück oder null, wenn nicht genug Tage frei sind.
+ */
+export function allocateCompensation(employer, entries, year, month, minutes) {
+  if (minutes <= 0) return [];
+  const busy = new Set(entries.filter(e => e.employerId === employer.id).map(e => e.date));
+  const hol = employer.allocationOnHolidays ? new Map() : holidays(year, employer.stateCode);
+  const max = Math.max(15, employer.allocationMaxMinutes || 480);
+  const days = [];
+  for (let d = 1; d <= daysInMonth(year, month); d++) {
+    const iso = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (!busy.has(iso) && !hol.has(iso)) days.push({ iso, rank: ALLOCATION_PRIORITY.indexOf(new Date(year, month - 1, d).getDay()) });
+  }
+  days.sort((a, b) => a.rank - b.rank || a.iso.localeCompare(b.iso));
+  const out = [];
+  let rest = minutes;
+  for (const day of days) {
+    if (rest <= 0) break;
+    const take = Math.min(rest, max);
+    out.push({ date: day.iso, minutes: take });
+    rest -= take;
+  }
+  if (rest > 0) return null;
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', money: 'Geldzahlung / Vorschuss', other: 'Sonstiges' };
+
+/** Stundenwert einer Sonderleistung: Betrag ÷ Stundenlohn, auf volle Minuten gerundet. */
+export const specialMinutes = (amountCents, wageCents) => (wageCents > 0 ? Math.round(amountCents * 60 / wageCents) : null);
