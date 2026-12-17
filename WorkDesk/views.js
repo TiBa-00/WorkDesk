@@ -73,7 +73,7 @@ export function viewClosing(S, e, m) {
       row('Gearbeitet', `${dh(b.worked)} h · ${L.euro(L.payCents(b.worked, b.wage))}`)
       + `<div class="row"><span>Aufs Konto (noch nicht bezahlt)</span><b id="close-diff">–</b></div>
          <div class="row"><b>Konto danach</b><b id="close-after">–</b></div>`,
-      'Lohn kommt später: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
+      'Spätere Auszahlung: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
   } else html += section('Auszahlung',
     `<div class="segmented"><button class="selected" data-action="paid-mode" data-mode="hours">in Stunden</button><button data-action="paid-mode" data-mode="euro">in Euro</button></div>
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
@@ -162,13 +162,14 @@ export function viewEmployerSettings(S, e) {
       : '')
     + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
     + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
-    + (e.monthlyReportRequired ? toggle('payLater', 'Lohn kommt später', e.payLater) : '')
     + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
     + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled),
     [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
-      e.payLater ? '„Lohn kommt später“: Beim Abrechnen geht die ganze Arbeitszeit aufs Konto. Eingegangenes Geld trägst du auf der Arbeitgeberseite mit „Geld erhalten“ ein.' : '',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
+
+  html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
+    'Für Arbeitgeber, die nicht sofort oder nicht den genauen Betrag zahlen (z. B. bar, später). Beim Abrechnen geht die ganze Arbeitszeit aufs Konto, als wäre noch nichts bezahlt. Unter „Zeiterfassung“ erscheint dann der Knopf „€ Geld erhalten“: Betrag eintragen, er wird in Stunden umgerechnet und vom Konto abgezogen.');
 
   html += section('Stundenlohn, Grenze, Kilometersatz',
     settings.map(s =>
@@ -298,7 +299,7 @@ export function viewYearReport(S, year) {
       + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
       + (r.balance !== null ? `<div class="row"><span>${r.e.payLater ? 'Konto (noch nicht bezahlt)' : 'Überstundenkonto'} Ende ${year}</span><b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}</b></div>` : ''));
   }
-  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Lohn kommt später“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
+  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
   return html;
 }
 

@@ -201,7 +201,7 @@ export function customPaidSheet(b, apply) {
     form.elements.value.focus();
   }
 
-/** „Geld erhalten“ (Lohn kommt später): Betrag in € (oder selten Stunden) → Minuten vom Konto abziehen. */
+/** „Geld erhalten“ (Spätere Auszahlung): Betrag in € (oder selten Stunden) → Minuten vom Konto abziehen. */
 export function paymentSheet(ctx, e) {
   const today = L.dateKey(new Date());
   const wageFor = date => { const p = L.parseDate(date); return L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0; };
