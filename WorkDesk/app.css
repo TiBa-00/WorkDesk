@@ -418,3 +418,7 @@ html, body { touch-action: manipulation; }
 .btn.danger { background: #d93025 !important; color: #fff !important; font-weight: 700; }
 .danger-zone .card { border: 1.5px solid color-mix(in srgb, #d93025 60%, transparent); background: color-mix(in srgb, #d93025 8%, var(--card)); padding-top: 12px; padding-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
 .danger-zone .card-title { color: #d93025; }
+/* Abgerechneter Monat: unauffälliger Link „Erstellt am … · erneut erstellen“ */
+.redo-link { display: block; text-align: center; font-size: 13px; color: var(--muted); margin: 10px 0 0; text-decoration: none; }
+.redo-link .ok { color: #2e9d4f; font-weight: 700; }
+.redo-link u { text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
