@@ -50,6 +50,7 @@ export function viewClosing(S, e, m) {
   const dh = L.decimalHours;
   const specials = S.state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   // Vorschlag mit Stunden- und Euro-Beschriftung (umgeschaltet mit „in Stunden / in Euro“)
+  const over = b.limit !== null && L.floorQuarter(b.worked) > b.limit;
   const chip = (min, label) => {
     const h = `${label}: ${dh(min)} h`, eu = `${label}: ${L.euro(L.payCents(min, b.wage))}`;
     return `<button class="chip plain" data-action="set-paid" data-min="${min}" data-label-h="${esc(h)}" data-label-e="${esc(eu)}">${esc(h)}</button>`;
@@ -80,17 +81,18 @@ export function viewClosing(S, e, m) {
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
      <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
      <div class="chips small">
-       ${chip(cap(b.worked), 'Gearbeitet')}
+       ${over ? '' : chip(cap(b.worked), 'Gearbeitet')}
        ${b.limit !== null ? chip(b.limit, 'Bis zur Grenze') : ''}
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
        <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
      ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
+     ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorQuarter(b.worked)}">Gearbeitet: ${dh(L.floorQuarter(b.worked))} h (${L.euro(L.payCents(L.floorQuarter(b.worked), b.wage))}) – das ist mehr als die Grenze von ${dh(b.limit)} h. Ausgezahlt wird nur bis zur Grenze. <u>Trotzdem alle Stunden auszahlen …</u></button>` : ''}
      <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
      <div class="row"><span>Diesen Monat</span><b id="close-diff">–</b></div>
      <div class="row"><b>Überstundenkonto danach</b><b id="close-after">–</b></div>
      <p class="row-text hint-credit" id="close-credit" hidden>Nichts wird ausgezahlt. Die gearbeiteten Tage erscheinen im Stundenzettel <b>gelb markiert</b> und werden dem Überstundenkonto gutgeschrieben.</p>`,
-    `Immer auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über der Monatsgrenze' : ''}. Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto.`);
+    `Immer auf volle Viertelstunden abgerundet${b.limit !== null ? ' und nie über der Monatsgrenze (außer du bestätigst es ausdrücklich)' : ''}. Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto.`);
 
   if (!e.payLater) html += `<section id="alloc-section" hidden><h2 class="card-title">Überstundenverrechnung (vom Konto ausgezahlt)</h2><div class="card">
       <p class="row-text warn small" id="alloc-msg" hidden></p>
