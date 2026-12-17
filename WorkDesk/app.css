@@ -294,3 +294,14 @@ table.grid.wide th { font-size: 11px; }
 .viewer-tools { flex-wrap: nowrap; height: 56px; box-sizing: border-box; }
 .viewer-tools .mini-btn { flex: 0 0 auto; white-space: nowrap; }
 .viewer-tools .hint { flex: 1; min-width: 0; font-size: 12px; line-height: 1.25; }
+[data-pay-input][hidden] { display: none !important; }
+/* Auszahlung im Monatsabschluss: mehr Luft, großes Eingabefeld */
+#closing .segmented, .sheet-body .card > .segmented { margin: 14px 0 8px !important; }
+#closing [data-paid-input] { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 0 6px; border-bottom: 0; }
+#closing [data-paid-input] > span { font-size: 14px; color: var(--muted); }
+#closing [data-paid-input] > span b { font-weight: 600; }
+#closing [data-paid-input] input { flex: none; width: 100%; max-width: none; box-sizing: border-box; background: var(--field); border-radius: 10px; padding: 12px 14px; font-size: 26px; font-weight: 600; text-align: center; }
+#closing .chips.small { justify-content: center; padding: 6px 0 14px; gap: 8px; }
+#closing .chips.small .chip.plain { padding: 8px 14px; }
+#closing .card, .sheet-body .card { display: flow-root; }
+.card > [data-action="payment-new"] { display: block; width: 100%; margin: 8px 0 14px; }
