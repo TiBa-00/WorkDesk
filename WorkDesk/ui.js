@@ -349,7 +349,22 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     col = uniq(col).filter(t => t !== header);
     return { col, own: uniq(presets), kind: columnKind(col, header) };
   }
-  function textSheet({ title: sheetTitle, value, submitLabel, page, cell, extra = '', onSubmit }) {
+  // Angetipptes Feld markieren (solange das Eingabefenster offen ist) und oberhalb des Fensters zeigen.
+  function markField(page, rect) {
+    body.querySelectorAll('.field-mark').forEach(x => x.remove());
+    const wrap = rect && body.querySelector(`.pdf-wrap[data-page="${page}"]`);
+    if (!wrap) return;
+    const scale = parseFloat(wrap.style.width) / Number(wrap.dataset.mm);
+    const mark = document.createElement('div');
+    mark.className = 'field-mark';
+    mark.style.cssText = `left:${rect.left * scale - 2}px;top:${rect.top * scale - 2}px;width:${(rect.right - rect.left) * scale + 4}px;height:${(rect.bottom - rect.top) * scale + 4}px`;
+    wrap.append(mark);
+    setTimeout(() => mark.scrollIntoView({ block: 'start', behavior: 'smooth' }), 450); // nach dem Rauszoomen
+    document.getElementById('sheet').addEventListener('close', () => mark.remove(), { once: true });
+  }
+  const textRect = t => ({ left: leftEdge(t) - 0.6, right: leftEdge(t) + Math.max(t.width, 4) + 0.6, top: t.y - t.size * 0.3528 * 1.05, bottom: t.y + t.size * 0.3528 * 0.3 });
+
+  function textSheet({ title: sheetTitle, value, submitLabel, page, cell, mark, extra = '', onSubmit }) {
     const { col, own, kind } = suggestions(page, cell);
     const opts = list => list.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
     // Uhrzeit- und Stundenspalten: Ziffernfeld statt Buchstabentastatur, bei Uhrzeiten zusätzlich das Uhrzeit-Rad.
@@ -366,6 +381,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
       ? `<div class="card"><label class="field"><span>Auswahl</span><select name="pick"><option value="">Text wählen …</option>
           ${col.length ? `<optgroup label="Steht schon in dieser Spalte">${opts(col)}</optgroup>` : ''}
           ${own.length ? `<optgroup label="Meine Standardtexte">${opts(own)}</optgroup>` : ''}</select></label></div>` : '';
+    markField(page, mark || cell);
     const form = openSheet({
       title: sheetTitle, submitLabel,
       body: `${select}<div class="card">${input}${wheels}</div>
@@ -392,7 +408,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     if (t.added) return editAdded(overrides.__added.find(a => a.id === t.id));
     const cell = findCell(current.geom, t.page, t.x, t.y - t.size * 0.3528 * 0.35);
     const form = textSheet({
-      title: 'Text ändern', value: t.text, submitLabel: 'Übernehmen', page: t.page, cell,
+      title: 'Text ändern', value: t.text, submitLabel: 'Übernehmen', page: t.page, cell, mark: cell && inCell(t, cell) ? cell : textRect(t),
       extra: t.text !== t.original ? '<button type="button" class="btn" data-orig>Ursprünglichen Text wiederherstellen</button>' : '',
       onSubmit: f => {
         const value = clean(f.elements.t.value);
