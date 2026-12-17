@@ -48,6 +48,11 @@ export function viewClosing(S, e, m) {
   const sig = S.state.settings.signature;
   const dh = L.decimalHours;
   const specials = S.state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
+  // Vorschlag mit Stunden- und Euro-Beschriftung (umgeschaltet mit „in Stunden / in Euro“)
+  const chip = (min, label) => {
+    const h = `${label}: ${dh(min)} h`, eu = `${label}: ${L.euro(L.payCents(min, b.wage))}`;
+    return `<button class="chip plain" data-action="set-paid" data-min="${min}" data-label-h="${esc(h)}" data-label-e="${esc(eu)}">${esc(h)}</button>`;
+  };
 
   let html = header({
     back: { href: `#/a/${e.id}`, label: e.name },
@@ -74,8 +79,8 @@ export function viewClosing(S, e, m) {
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
      <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
      <div class="chips small">
-       <button class="chip plain" data-action="set-paid" data-min="${cap(b.worked)}">Gearbeitet: ${dh(cap(b.worked))}</button>
-       ${b.limit !== null ? `<button class="chip plain" data-action="set-paid" data-min="${b.limit}">Bis zur Grenze: ${dh(b.limit)}</button>` : ''}
+       ${chip(cap(b.worked), 'Gearbeitet')}
+       ${b.limit !== null ? chip(b.limit, 'Bis zur Grenze') : ''}
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
        <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
      ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
