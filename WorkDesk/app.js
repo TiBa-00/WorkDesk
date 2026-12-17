@@ -27,13 +27,13 @@ import {
   wireTimePickers,
   setTimePicker,
 } from './ui.js';
-import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet } from './sheets.js';
+import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
 import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.2';
+export const APP_VERSION = '1.3';
 
 let state;
 let loadFailed = false;
@@ -191,8 +191,12 @@ function viewEmployer(e) {
     const other = employerById(r.employerId);
     stamp = `<p class="row-text muted">Du bist gerade bei <a href="#/a/${other.id}">${esc(other.name)}</a> eingestempelt.</p>`;
   } else {
-    stamp = `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
+    // Standard-Beginn eingestellt: direkt „Gehen“ (Beginn aus den Einstellungen bis jetzt)
+    stamp = e.defaultStart ? `<button class="btn primary big" data-action="quick-out" data-id="${e.id}">Gehen</button><p class="row-text small muted center">Beginn ${e.defaultStart} Uhr (Einstellung), Ende jetzt – vor dem Sichern änderbar</p>`
+      : `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
   }
+  const todays = state.entries.filter(x => x.employerId === e.id && x.date === L.dateKey(new Date()));
+  if (todays.length) stamp += todays.map(x => `<button class="list-row plain today-row" data-action="edit-entry" data-id="${x.id}"><span class="grow">Heute: <b>${L.shortTime(x.start)}–${L.shortTime(x.end)}</b> ${esc(x.note || '')}</span><span class="chev">›</span></button>`).join('');
   stamp += `<button class="btn" data-action="new-entry" data-id="${e.id}">Manuell eintragen</button>`;
   if (e.payLater) stamp += `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>`;
   html += section('Zeiterfassung', `<div class="stamp-box">${stamp}</div>`);
@@ -420,6 +424,7 @@ function closingData(e, m, c) {
   d.credited = c.credited;
   const { kept, banked } = L.sheetEntries(d.entries, c);
   d.entries = kept;
+  d.bankedDays = banked.filter(x => !x.splitPart).map(x => L.parseDate(x.date).day); // leere Zeilen in der Vorschau orange
   d.payLater = !!e.payLater;
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
@@ -629,45 +634,6 @@ async function previewTemplate(key, name) {
   }
 }
 
-function templateSheet(key) {
-  const info = L.TEMPLATE_INFO[key];
-  const t = L.templateTexts(state.settings, key);
-  const form = openSheet({
-    title: info.name, submitLabel: 'Sichern',
-    body: `<div class="card">
-        <label class="field stack"><span>Überschrift</span><input name="title" value="${esc(t.title)}" autocomplete="off"></label>
-        <label class="field stack"><span>Hinweistext${key === 'sauerwald' ? ' (Anm., bis zu zwei Zeilen)' : ''}</span><textarea name="notes" rows="3">${esc(t.notes)}</textarea></label></div>
-      <p class="card-foot">Erscheint bei allen Arbeitgebern mit dieser Vorlage.</p>
-      <button type="button" class="btn" data-preview>Vorschau mit diesen Texten</button>
-      <button type="button" class="btn danger-text" data-reset>Standard wiederherstellen</button>`,
-    onSubmit: f => {
-      state.settings.templateTexts = { ...state.settings.templateTexts, [key]: { title: f.elements.title.value.trim(), notes: f.elements.notes.value } };
-      commit(`Vorlage „${info.name}“ angepasst`);
-      render();
-    },
-  });
-  form.querySelector('[data-reset]').onclick = () => {
-    form.elements.title.value = info.title;
-    form.elements.notes.value = info.notes;
-  };
-  form.querySelector('[data-preview]').onclick = async () => {
-    const jsPDF = await loadJsPDF();
-    const settings = { ...state.settings, templateTexts: { ...state.settings.templateTexts, [key]: { title: form.elements.title.value, notes: form.elements.notes.value } } };
-    const data = R.sampleData(key, 'Muster GmbH', state.settings.personName || 'Max Mustermann', settings);
-    document.getElementById('sheet').close();
-    openViewer({ title: `Vorschau ${info.name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${info.name}.pdf` });
-    document.getElementById('viewer').addEventListener('close', () => templateSheetWith(key, settings.templateTexts[key]), { once: true });
-  };
-}
-
-/** Nach der Vorschau mit den eingegebenen (noch nicht gesicherten) Texten zurück ins Formular. */
-function templateSheetWith(key, texts) {
-  templateSheet(key);
-  const form = document.querySelector('#sheet form');
-  form.elements.title.value = texts.title;
-  form.elements.notes.value = texts.notes;
-}
-
 // ---------- Sicherung und Wiederherstellung ----------
 
 async function backup() {
@@ -765,7 +731,7 @@ function entrySheet(existing, stamp, preset = {}) {
   const emp0 = employerById(existing?.employerId || stamp?.employerId || preset.employerId) || activeEmployers()[0];
   const v = existing ? { ...existing }
     : stamp ? { employerId: emp0.id, date: L.dateKey(stamp.rawStart), start: L.roundTime(L.timeOfDate(stamp.rawStart)), end: L.roundTime(L.timeOfDate(stamp.rawEnd)), breakMinutes: 0, note: '', route: null }
-    : { employerId: emp0.id, date: preset.date || L.dateKey(new Date()), start: '', end: '', breakMinutes: 0, note: '', route: null };
+    : { employerId: emp0.id, date: preset.date || L.dateKey(new Date()), start: preset.start ?? (emp0.defaultStart || ''), end: preset.end || '', breakMinutes: 0, note: '', route: null };
   const employers = state.employers.filter(e => !e.archived || e.id === v.employerId);
   const route = v.route || { from: 'Zuhause', stops: [], roundTrip: true, kmTenths: 0 };
   const suggestions = noteSuggestions(emp0);
@@ -791,7 +757,7 @@ function entrySheet(existing, stamp, preset = {}) {
     ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Eintrag löschen</button>' : ''}`;
 
   const form = openSheet({
-    title: existing ? 'Eintrag bearbeiten' : stamp ? 'Gehen bestätigen' : 'Neuer Eintrag',
+    title: existing ? 'Eintrag bearbeiten' : stamp || preset.end ? 'Gehen bestätigen' : 'Neuer Eintrag',
     submitLabel: 'Sichern',
     body,
     onSubmit: f => {
@@ -1015,6 +981,7 @@ const actions = {
     render();
     toast(`Kommen ${L.timeOfDate(new Date())} · ${emp.name}`);
   },
+  'quick-out': b => { const e = employerById(b.dataset.id); entrySheet(null, null, { employerId: e.id, start: e.defaultStart, end: L.roundTime(L.timeOfDate(new Date())) }); },
   'stamp-out': () => entrySheet(null, { employerId: state.running.employerId, rawStart: new Date(state.running.rawStart), rawEnd: new Date() }),
   'stamp-cancel': () => {
     if (!confirm('Das laufende Stempeln verwerfen?')) return;
@@ -1042,7 +1009,7 @@ const actions = {
     openReport(e, b.dataset.scope, b.dataset.kind, period);
   },
   'preview-template': b => previewTemplate(b.dataset.template, b.dataset.name),
-  'edit-template': b => templateSheet(b.dataset.template),
+  'edit-template': b => templateSheet(CTX, b.dataset.template),
   'new-employer': () => openSheet({
     title: 'Neuer Arbeitgeber', submitLabel: 'Anlegen',
     body: `<div class="card"><label class="field"><span>Name</span><input name="name" autocomplete="off" placeholder="z. B. Muster GmbH"></label></div>`,
