@@ -23,17 +23,34 @@ test('Abrechnungsdaten und Dateinamen', () => {
   const d = R.reportData(s, sauer, 2027, 1, false);
   assert.equal(d.entries.length, 2);
   assert.equal(d.wageCents, 1700);
-  assert.equal(R.reportFileName(d, false, 'pdf'), 'Sauerwald-Transporte Stundenzettel Januar 2027.pdf');
+  assert.equal(R.reportFileName(d, 'pdf'), 'Sauerwald-Transporte Stundenzettel Januar 2027.pdf');
   const y = R.reportData(s, viba, 2027, 1, true);
   assert.equal(y.entries[0].route.rateMillis, 300);
-  assert.equal(R.reportFileName(y, true, 'xlsx'), 'ViBa Grafik Jahresübersicht 2027.xlsx');
+  assert.equal(R.reportFileName(y, 'xlsx'), 'ViBa Grafik Jahresübersicht 2027.xlsx');
 });
 
 test('Excel-Dateien entstehen', () => {
   const { s, sauer, viba } = sample();
-  const a = X.reportXlsx(R.reportData(s, sauer, 2027, 1, false), 'sauerwald');
-  const b = X.reportXlsx(R.reportData(s, viba, 2027, 1, true), 'yearly');
+  const a = X.reportXlsx(R.reportData(s, sauer, 2027, 1, false));
+  const b = X.reportXlsx(R.reportData(s, viba, 2027, 1, true));
   assert.equal(String.fromCharCode(a[0], a[1]), 'PK');
   writeFileSync('/tmp/wd/test-sauerwald.xlsx', a);
   writeFileSync('/tmp/wd/test-viba.xlsx', b);
+});
+
+test('PDFs für alle Vorlagen, Monat und Jahr, und Vorschau-Beispiele', async () => {
+  const { jsPDF } = await import('/tmp/wd/npm/node_modules/jspdf/dist/jspdf.node.js');
+  const { s, sauer, viba } = sample();
+  const ski = s.employers[1];
+  s.settings.templateTexts = { monthly: { title: 'Arbeitszeitnachweis', notes: 'Bitte bis zum 5. abgeben.' } };
+  for (const [emp, yearly] of [[sauer, false], [sauer, true], [ski, false], [ski, true], [viba, false], [viba, true]]) {
+    const doc = R.buildPDF(jsPDF, R.reportData(s, emp, 2027, 1, yearly));
+    const out = new Uint8Array(doc.output('arraybuffer'));
+    assert.equal(String.fromCharCode(...out.slice(0, 4)), '%PDF');
+    writeFileSync(`/tmp/wd/pdfcheck-${emp.template}-${yearly ? 'jahr' : 'monat'}.pdf`, out);
+  }
+  for (const t of ['sauerwald', 'monthly', 'yearly']) {
+    const doc = R.buildPDF(jsPDF, R.sampleData(t, 'Muster GmbH', 'Max Mustermann', s.settings));
+    writeFileSync(`/tmp/wd/pdfcheck-sample-${t}.pdf`, new Uint8Array(doc.output('arraybuffer')));
+  }
 });

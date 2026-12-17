@@ -3,7 +3,7 @@
 export const BACKUP_FORMAT = 1;
 export const FIRST_MONTH = { year: 2027, month: 1 };
 
-export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '' };
+export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '', signature: null, templateTexts: {} };
 
 export const DEFAULT_EMPLOYER = {
   id: '', createdAt: null, archived: false,
@@ -13,7 +13,7 @@ export const DEFAULT_EMPLOYER = {
   monthlyReportRequired: true, autoPrepareMonthlyReport: false,
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
-  template: 'monthly', signEmployee: true, signEmployer: true,
+  template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
   monthSettings: [], activities: [],
 };
 
@@ -120,8 +120,16 @@ export function normalizeData(raw = {}) {
       .filter(t => typeof t.employerId === 'string' && Number.isFinite(t.minutes))
       .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null })),
     running: raw.running && typeof raw.running.employerId === 'string' && raw.running.rawStart ? { ...raw.running } : null,
-    settings: { ...DEFAULT_SETTINGS, ...(raw.settings && typeof raw.settings === 'object' ? raw.settings : {}) },
+    settings: normalizeSettings(raw.settings),
   };
+}
+
+function normalizeSettings(raw) {
+  const s = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === 'object' ? raw : {}) };
+  const sig = s.signature;
+  if (!s.templateTexts || typeof s.templateTexts !== 'object') s.templateTexts = {};
+  if (!(sig && typeof sig.dataUrl === 'string' && sig.dataUrl.startsWith('data:image/png') && sig.width > 0 && sig.height > 0)) s.signature = null;
+  return s;
 }
 
 export function normalizeState(raw) {
@@ -261,4 +269,52 @@ export const signedHours = minutes => (minutes > 0 ? '+' : '') + hours(minutes);
 
 export function safeFileName(name) {
   return String(name).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() || 'WorkDesk';
+}
+
+// ---------- Vorlagen, Monatsgrenze, Beispieldaten ----------
+
+export const TEMPLATE_INFO = {
+  sauerwald: {
+    name: 'Sauerwald-Zettel', description: 'Nachbau des Papierzettels, Tag 1–31, Spalten 8+? und Nachtst.',
+    title: 'Sauerwald Transporte - Stundenzettel',
+    notes: 'Bei der Zeile "8+" eine 1 einfügen, für jeden Tag mit über 8h\nBei der Zeile "Nachst" alle Stunden zwischen 0-6 Uhr eintragen',
+  },
+  monthly: { name: 'Monatsnachweis', description: 'Alle Tage des Monats, Bemerkung, Pause, Summe und Betrag.', title: 'Stundennachweis', notes: '' },
+  yearly: { name: 'Jahresübersicht', description: 'Kennzahlen, alle Einsätze mit Fahrtstrecke, Monatsübersicht.', title: 'Jahresübersicht', notes: '' },
+};
+
+export function templateTexts(settings, key) {
+  const own = settings?.templateTexts?.[key] || {};
+  const def = TEMPLATE_INFO[key] || TEMPLATE_INFO.monthly;
+  return {
+    title: typeof own.title === 'string' && own.title.trim() ? own.title.trim() : def.title,
+    notes: typeof own.notes === 'string' ? own.notes : def.notes,
+  };
+}
+
+/** Monatsgrenze in Minuten (bei Verdienstgrenze über den Stundenlohn umgerechnet) oder null. */
+export function monthLimitMinutes(employer, year, month) {
+  if (!employer.monthlyLimitEnabled) return null;
+  const s = settingsFor(employer, year, month);
+  if (!s) return null;
+  return s.limitKind === 'hours' ? s.limitValue : minutesWithin(s.limitValue, s.hourlyWageCents);
+}
+
+/** Erfundene Einträge zum Ausprobieren (Oktober bis Dezember 2026). Alle mit example: true markiert. */
+export function exampleData(employer, now = new Date()) {
+  const rows = [
+    ['2026-10-02', '04:00', '14:30', 30, 'TL Oberweißbach'], ['2026-10-09', '03:45', '15:30', 30, 'TL Oberweißbach'],
+    ['2026-10-16', '05:00', '13:00', 0, 'Tour Meschede – Arnsberg'], ['2026-10-23', '04:15', '16:00', 45, 'TL Oberweißbach'],
+    ['2026-10-30', '06:00', '12:00', 0, 'Lager Winterberg aufräumen'], ['2026-11-06', '04:00', '15:00', 30, 'TL Olsberg'],
+    ['2026-11-13', '03:45', '15:45', 30, 'TL Oberweißbach'], ['2026-11-20', '05:30', '14:00', 30, 'Tour Brilon'],
+    ['2026-11-27', '04:00', '16:15', 45, 'TL Oberweißbach'], ['2026-12-04', '04:00', '15:30', 30, 'TL Oberweißbach'],
+    ['2026-12-11', '05:00', '13:30', 30, 'Tour Meschede – Arnsberg'], ['2026-12-15', '04:15', '12:00', 0, 'Lager Winterberg'],
+  ];
+  const at = now.toISOString();
+  return {
+    entries: rows.map(([date, start, end, breakMinutes, note]) => ({
+      ...DEFAULT_ENTRY, id: uuid(), employerId: employer.id, date, start, end, breakMinutes, note, createdAt: at, updatedAt: at, history: [], example: true,
+    })),
+    monthSetting: { ...DEFAULT_MONTH, year: 2026, month: 10, hourlyWageCents: 1700, updatedAt: at, example: true },
+  };
 }

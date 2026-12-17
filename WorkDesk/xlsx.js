@@ -88,8 +88,11 @@ export function buildXlsx(sheets) {
 }
 
 /** Tabelle zur Abrechnung: Monatsvorlagen mit allen Tagen, Jahresübersicht mit allen Einsätzen und Monatsblatt. */
-export function reportXlsx(d, template) {
-  const yearly = template === 'yearly';
+export const reportXlsx = d => buildXlsx(reportSheets(d));
+
+/** Tabellenblätter einer Abrechnung (auch für die Vorschau in der App). */
+export function reportSheets(d) {
+  const yearly = d.yearly;
   const travel = d.travel || d.entries.some(e => e.route);
   const head = ['Datum', 'Tätigkeit / Bemerkung', 'Beginn', 'Ende', 'Pause (min)', 'Stunden', ...(travel ? ['Strecke', 'km', 'Fahrtkosten'] : [])].map(v => ({ v, s: 'bold' }));
   const sorted = [...d.entries].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
@@ -127,7 +130,7 @@ export function reportXlsx(d, template) {
       ...(travel ? [[{ v: 'Gesamt mit Fahrtkosten', s: 'bold' }, { v: (pay + travelC) / 100, s: 'eurBold' }]] : []),
     ],
   };
-  if (!yearly) return buildXlsx([main]);
+  if (!yearly) return [main];
   const months = L.MONTH_NAMES.map((name, i) => {
     const list = sorted.filter(e => L.parseDate(e.date).month === i + 1);
     const m = list.reduce((s, e) => s + L.entryMinutes(e), 0);
@@ -143,5 +146,5 @@ export function reportXlsx(d, template) {
       [{ v: `Jahr ${d.year}`, s: 'bold' }, { v: sorted.length, s: 'bold' }, { v: minutes / 60, s: 'numBold' }, { v: pay / 100, s: 'eurBold' },
         { v: kmT / 10, s: 'numBold' }, { v: travelC / 100, s: 'eurBold' }, { v: (pay + travelC) / 100, s: 'eurBold' }]],
   };
-  return buildXlsx([main, monthSheet]);
+  return [main, monthSheet];
 }

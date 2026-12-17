@@ -29,6 +29,8 @@ function footer(doc, label) {
   }
 }
 
+const noteLines = notes => String(notes || '').split('\n').map(s => s.trim()).filter(Boolean);
+
 /** Mehrere Einträge eines Tages zu einer Zeile zusammenfassen. */
 function byDay(entries) {
   const days = new Map();
@@ -47,15 +49,82 @@ function byDay(entries) {
   return days;
 }
 
+/** Hochgeladene Unterschrift auf eine Linie setzen, Seitenverhältnis bleibt erhalten. */
+function drawSignature(doc, sig, x, yLine, maxW, maxH) {
+  const k = Math.min(maxW / sig.width, maxH / sig.height);
+  const w = sig.width * k, h = sig.height * k;
+  doc.addImage(sig.dataUrl, 'PNG', x, yLine - h + 1.2, w, h);
+}
+
+const today = () => {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+};
+
+/** Unterschriftsfelder je nach Einstellung des Arbeitgebers; ein einzelnes Feld steht rechts. */
+function signatures(doc, x1, x2, y, d) {
+  const w = (x2 - x1 - 16) / 2;
+  doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(110).setLineWidth(0.3);
+  if (d.signEmployee !== false) {
+    const x = d.signEmployer === false ? x2 - w : x1;
+    doc.line(x, y, x + w, y);
+    doc.text('Datum, Unterschrift Mitarbeiter', x, y + 4);
+    if (d.signature) {
+      doc.setFontSize(10).setTextColor(0).text(today(), x + 1, y - 1.6);
+      drawSignature(doc, d.signature, x + 24, y, w - 26, 15);
+      doc.setFontSize(8.5).setTextColor(110);
+    }
+  }
+  if (d.signEmployer !== false) {
+    doc.line(x2 - w, y, x2, y);
+    doc.text('Datum, Unterschrift Arbeitgeber', x2 - w, y + 4);
+  }
+  doc.setTextColor(0);
+}
+
+/** Daten für eine Abrechnung: Einträge des Monats bzw. Jahres mit dem jeweils gültigen Lohn und Kilometersatz. */
+export function reportData(state, employer, year, month, yearly, template = employer.template) {
+  const prefix = yearly ? `${year}-` : `${year}-${String(month).padStart(2, '0')}-`;
+  const entries = state.entries
+    .filter(e => e.employerId === employer.id && e.date.startsWith(prefix))
+    .map(e => {
+      const p = L.parseDate(e.date);
+      const s = L.settingsFor(employer, p.year, p.month);
+      return { ...e, wageCents: s?.hourlyWageCents || 0, route: e.route ? { ...e.route, rateMillis: s?.kilometerRateMillis || 0 } : null };
+    });
+  return {
+    person: state.settings.personName || '', year, month, yearly, employer, entries, template,
+    travel: employer.travelEnabled || entries.some(e => e.route?.kmTenths),
+    wageCents: L.settingsFor(employer, year, yearly ? 12 : month)?.hourlyWageCents || 0,
+    signEmployee: employer.signEmployee, signEmployer: employer.signEmployer,
+    signature: employer.autoSign && (employer.signEmployee || template === 'sauerwald') ? state.settings.signature : null,
+    texts: L.templateTexts(state.settings, yearly ? 'yearly' : template),
+  };
+}
+
+export function reportFileName(d, ext) {
+  const what = d.yearly ? `Jahresübersicht ${d.year}` : `Stundenzettel ${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
+  return L.safeFileName(`${d.employer.name} ${what}`) + '.' + ext;
+}
+
+/** Passendes PDF: Jahr → Übersicht; Monat → Vorlage des Arbeitgebers (Jahresvorlage → Monatsübersicht). */
+export function buildPDF(jsPDF, d) {
+  if (d.yearly) return overviewPDF(jsPDF, d);
+  if (d.template === 'sauerwald') return sauerwaldPDF(jsPDF, d);
+  if (d.template === 'yearly') return overviewPDF(jsPDF, d);
+  return monthlyPDF(jsPDF, d);
+}
+
 // ---------------------------------------------------------------------------
 // Sauerwald Transporte: Nachbau des Papierzettels. Spalten 8+? und Nachtst. bleiben leer.
 export function sauerwaldPDF(jsPDF, d) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const texts = d.texts || L.templateTexts({}, 'sauerwald');
   const days = byDay(d.entries);
   const total = [...days.values()].reduce((s, x) => s + x.minutes, 0);
 
   doc.setFont('helvetica', 'bold').setFontSize(11);
-  doc.text('Sauerwald Transporte - Stundenzettel', 20, 18);
+  doc.text(texts.title, 20, 18);
   doc.setFont('helvetica', 'normal').setFontSize(11);
   doc.text('Mitarbeiter:', 20, 31);
   doc.text('Monat:', 20, 41);
@@ -109,25 +178,29 @@ export function sauerwaldPDF(jsPDF, d) {
   doc.setFont('helvetica', 'normal').setFontSize(11);
   doc.text('Unters.:', 20, bottom + 29);
   doc.setLineWidth(0.6).line(36, bottom + 30, 112, bottom + 30);
+  if (d.signature) drawSignature(doc, d.signature, 38, bottom + 30, 70, 13);
 
-  doc.setFontSize(10.5);
-  doc.text('Anm:', 20, bottom + 39);
-  doc.text('Bei der Zeile "8+" eine 1 einfügen, für jeden Tag mit über 8h', 46, bottom + 39);
-  doc.text('Bei der Zeile "Nachst" alle Stunden zwischen 0-6 Uhr eintragen', 46, bottom + 45);
+  const notes = noteLines(texts.notes);
+  if (notes.length) {
+    doc.setFontSize(10.5);
+    doc.text('Anm:', 20, bottom + 39);
+    notes.slice(0, 2).forEach((line, i) => doc.text(fit(doc, line, 140), 46, bottom + 39 + i * 6));
+  }
   return doc;
 }
 
 // ---------------------------------------------------------------------------
-// Monatszettel (Skiverleih): jeder Tag des Monats als Zeile, gefüllt nur an Arbeitstagen.
+// Monatsnachweis: jeder Tag des Monats als Zeile, gefüllt nur an Arbeitstagen.
 export function monthlyPDF(jsPDF, d) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const texts = d.texts || L.templateTexts({}, 'monthly');
   const W = 210, mx = 18;
   const days = byDay(d.entries);
   const n = L.daysInMonth(d.year, d.month);
   const total = [...days.values()].reduce((s, x) => s + x.minutes, 0);
 
   doc.setFont('helvetica', 'bold').setFontSize(20);
-  doc.text('Stundennachweis', mx, 22);
+  doc.text(fit(doc, texts.title, 105), mx, 22);
   doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
   doc.text(d.employer.name, mx, 28.5);
   doc.setTextColor(0);
@@ -168,7 +241,13 @@ export function monthlyPDF(jsPDF, d) {
   let y = top + headH + n * h;
   doc.setLineWidth(0.5).line(mx, y, W - mx, y);
 
-  // Zusammenfassung rechts
+  const notes = noteLines(texts.notes);
+  if (notes.length) {
+    doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(90);
+    doc.splitTextToSize(notes.join(' '), 95).slice(0, 5).forEach((line, i) => doc.text(line, mx, y + 8 + i * 4.2));
+    doc.setTextColor(0);
+  }
+
   const rows = [['Arbeitstage', String(days.size)], ['Stunden gesamt', `${L.decimalHours(total)} h`], ['× Stundenlohn', L.euro(d.wageCents)]];
   y += 8;
   doc.setFont('helvetica', 'normal').setFontSize(10);
@@ -179,53 +258,18 @@ export function monthlyPDF(jsPDF, d) {
   doc.text(L.euro(L.payCents(total, d.wageCents)), W - mx, y + 1.5, { align: 'right' });
 
   signatures(doc, mx, W - mx, 268, d);
-  footer(doc, `${d.employer.name} · Stundennachweis ${L.MONTH_NAMES[d.month - 1]} ${d.year}`);
+  footer(doc, `${d.employer.name} · ${texts.title} ${L.MONTH_NAMES[d.month - 1]} ${d.year}`);
   return doc;
 }
 
-/** Unterschriftsfelder je nach Einstellung des Arbeitgebers; ein einzelnes Feld steht rechts. */
-function signatures(doc, x1, x2, y, d) {
-  const w = (x2 - x1 - 16) / 2;
-  doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(110).setLineWidth(0.3);
-  if (d.signEmployee !== false) {
-    const x = d.signEmployer === false ? x2 - w : x1;
-    doc.line(x, y, x + w, y);
-    doc.text('Datum, Unterschrift Mitarbeiter', x, y + 4);
-  }
-  if (d.signEmployer !== false) {
-    doc.line(x2 - w, y, x2, y);
-    doc.text('Datum, Unterschrift Arbeitgeber', x2 - w, y + 4);
-  }
-  doc.setTextColor(0);
-}
-
-/** Daten für eine Abrechnung: Einträge des Monats bzw. Jahres mit dem jeweils gültigen Lohn und Kilometersatz. */
-export function reportData(state, employer, year, month, yearly) {
-  const prefix = yearly ? `${year}-` : `${year}-${String(month).padStart(2, '0')}-`;
-  const entries = state.entries
-    .filter(e => e.employerId === employer.id && e.date.startsWith(prefix))
-    .map(e => {
-      const p = L.parseDate(e.date);
-      const s = L.settingsFor(employer, p.year, p.month);
-      return { ...e, wageCents: s?.hourlyWageCents || 0, route: e.route ? { ...e.route, rateMillis: s?.kilometerRateMillis || 0 } : null };
-    });
-  return {
-    person: state.settings.personName || '', year, month, employer, entries, travel: employer.travelEnabled,
-    wageCents: L.settingsFor(employer, year, yearly ? 12 : month)?.hourlyWageCents || 0,
-    signEmployee: employer.signEmployee, signEmployer: employer.signEmployer,
-  };
-}
-
-export function reportFileName(d, yearly, ext) {
-  const what = yearly ? `Jahresübersicht ${d.year}` : `Stundenzettel ${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
-  return L.safeFileName(`${d.employer.name} ${what}`) + '.' + ext;
-}
-
 // ---------------------------------------------------------------------------
-// Jahresübersicht (ViBa Grafik): Kennzahlen, alle Einsätze mit Fahrtstrecke, Monatsübersicht.
-export function yearlyPDF(jsPDF, d) {
+// Übersicht (Jahr oder Monat, Querformat): Kennzahlen, alle Einsätze, beim Jahr eine Monatsübersicht.
+// Fahrtspalten erscheinen nur, wenn der Arbeitgeber Fahrtkosten hat.
+export function overviewPDF(jsPDF, d) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+  const texts = d.texts || L.templateTexts({}, 'yearly');
   const W = 297, H = 210, mx = 14;
+  const travel = d.travel;
   const entries = [...d.entries].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)).map(e => {
     const minutes = L.entryMinutes(e);
     const kmTenths = e.route?.kmTenths || 0;
@@ -234,33 +278,36 @@ export function yearlyPDF(jsPDF, d) {
   const sum = k => entries.reduce((s, e) => s + e[k], 0);
   const totals = { minutes: sum('minutes'), pay: sum('pay'), km: sum('kmTenths'), travel: sum('travel') };
   const km = t => L.formatAmount(t, 10, 1);
+  const title = d.yearly ? `${texts.title} ${d.year}` : `Übersicht ${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
+  const period = d.yearly ? `01.01.–31.12.${d.year}` : `${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
 
   function header() {
-    doc.setFont('helvetica', 'bold').setFontSize(20).text(`Jahresübersicht ${d.year}`, mx, 20);
+    doc.setFont('helvetica', 'bold').setFontSize(20).text(fit(doc, title, 190), mx, 20);
     doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
-    doc.text(`${d.employer.name} · ${d.person || ''}`, mx, 27);
+    doc.text(`${d.employer.name}${d.person ? ' · ' + d.person : ''}`, mx, 27);
     const addr = [d.employer.name, d.employer.street, [d.employer.postalCode, d.employer.city].filter(Boolean).join(' ')].filter(Boolean);
     doc.setFontSize(9);
     addr.forEach((line, i) => doc.text(line, W - mx, 15 + i * 4.6, { align: 'right' }));
-    doc.text(`Zeitraum 01.01.–31.12.${d.year}`, W - mx, 15 + addr.length * 4.6 + 1.5, { align: 'right' });
+    doc.text(`Zeitraum ${period}`, W - mx, 15 + addr.length * 4.6 + 1.5, { align: 'right' });
     doc.setTextColor(0).setLineWidth(0.5).line(mx, 33, W - mx, 33);
   }
   header();
 
-  // Kennzahlen
-  const kpis = [['Einsätze', String(entries.length)], ['Arbeitsstunden', `${L.decimalHours(totals.minutes)} h`], ['Vergütung', L.euro(totals.pay)],
-    ['Gefahrene Kilometer', `${km(totals.km)} km`], ['Fahrtkosten', L.euro(totals.travel)], ['Gesamt', L.euro(totals.pay + totals.travel)]];
-  const gap = 4, bw = (W - 2 * mx - gap * 5) / 6;
+  const kpis = [['Einsätze', String(entries.length)], ['Arbeitsstunden', `${L.decimalHours(totals.minutes)} h`], ['Vergütung', L.euro(totals.pay)]];
+  if (travel) kpis.push(['Gefahrene Kilometer', `${km(totals.km)} km`], ['Fahrtkosten', L.euro(totals.travel)], ['Gesamt', L.euro(totals.pay + totals.travel)]);
+  const gap = 4, bw = Math.min(42, (W - 2 * mx - gap * (kpis.length - 1)) / kpis.length);
   kpis.forEach(([k, v], i) => {
     const x = mx + i * (bw + gap);
-    doc.setLineWidth(i === 5 ? 0.6 : 0.25).roundedRect(x, 39, bw, 17, 2, 2);
+    doc.setLineWidth(i === kpis.length - 1 ? 0.6 : 0.25).roundedRect(x, 39, bw, 17, 2, 2);
     doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100).text(k, x + 3.5, 44.5);
     doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(0).text(v, x + 3.5, 52.5);
   });
 
-  // Einsätze
-  const cols = [['Datum', 22, 'left'], ['Tätigkeit / Bemerkung', 70, 'left'], ['Zeit', 24, 'center'], ['Std.', 15, 'right'],
-    ['Fahrtstrecke', 82, 'left'], ['km', 16, 'right'], ['€/km', 15, 'right'], ['Fahrtkosten', 25, 'right']];
+  const cols = travel
+    ? [['Datum', 22, 'left', 'date'], ['Tätigkeit / Bemerkung', 70, 'left', 'note'], ['Zeit', 24, 'center', 'time'], ['Std.', 15, 'right', 'hours'],
+      ['Fahrtstrecke', 82, 'left', 'route'], ['km', 16, 'right', 'km'], ['€/km', 15, 'right', 'rate'], ['Fahrtkosten', 25, 'right', 'travel']]
+    : [['Datum', 24, 'left', 'date'], ['Tätigkeit / Bemerkung', 135, 'left', 'note'], ['Zeit', 28, 'center', 'time'], ['Pause', 20, 'right', 'pause'],
+      ['Stunden', 26, 'right', 'hours'], ['Vergütung', 36, 'right', 'pay']];
   let y = 64;
   doc.setFont('helvetica', 'bold').setFontSize(11).text('Einsätze', mx, y);
   y += 3;
@@ -272,74 +319,110 @@ export function yearlyPDF(jsPDF, d) {
     y += 6.8;
   };
   headRow();
-  doc.setFontSize(9);
+  if (!entries.length) {
+    doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(130).text('Keine Einsätze in diesem Zeitraum.', mx + 1.6, y + 6);
+    doc.setTextColor(0);
+    y += 9;
+  }
   for (const e of entries) {
     doc.setFont('helvetica', 'normal').setFontSize(9);
-    const routeLines = doc.splitTextToSize(L.routeText(e.route) || '–', cols[4][1] - 3.2).slice(0, 2);
-    const noteLines = doc.splitTextToSize(e.note || '', cols[1][1] - 3.2).slice(0, 2);
-    const lines = Math.max(1, routeLines.length, noteLines.length);
+    const noteCol = cols.find(c => c[3] === 'note');
+    const routeCol = cols.find(c => c[3] === 'route');
+    const notesL = doc.splitTextToSize(e.note || '', noteCol[1] - 3.2).slice(0, 2);
+    const routeL = routeCol ? doc.splitTextToSize(L.routeText(e.route) || '–', routeCol[1] - 3.2).slice(0, 2) : [];
+    const lines = Math.max(1, notesL.length, routeL.length);
     const rh = 3 + lines * 4.1;
     if (y + rh > H - 16) { doc.addPage(); header(); y = 40; headRow(); doc.setFont('helvetica', 'normal').setFontSize(9); }
     const p = L.parseDate(e.date);
     const base = y + 4.6;
+    const vals = {
+      date: `${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`,
+      time: `${L.shortTime(e.start)}–${L.shortTime(e.end)}`, hours: L.decimalHours(e.minutes),
+      pause: e.breakMinutes ? `${e.breakMinutes} min` : '–', pay: L.euro(e.pay),
+      km: e.kmTenths ? km(e.kmTenths) : '–', rate: e.kmTenths ? L.formatAmount(e.route.rateMillis, 1000, 2) : '–', travel: e.kmTenths ? L.euro(e.travel) : '–',
+    };
     let x = mx;
-    const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, null,
-      `${L.shortTime(e.start)}–${L.shortTime(e.end)}`, L.decimalHours(e.minutes), null,
-      e.kmTenths ? km(e.kmTenths) : '–', e.kmTenths ? L.formatAmount(e.route.rateMillis, 1000, 2) : '–', e.kmTenths ? L.euro(e.travel) : '–'];
-    cols.forEach(([, w, a], i) => {
-      if (i === 1) noteLines.forEach((t, k) => doc.text(t, x + 1.6, base + k * 4.1));
-      else if (i === 4) {
-        routeLines.forEach((t, k) => doc.text(t, x + 1.6, base + k * 4.1));
-        if (e.route?.kmTenths && e.route.manual) { doc.setFontSize(7).setTextColor(110).text('km manuell', x + w - 1.6, base, { align: 'right' }).setFontSize(9).setTextColor(0); }
-      } else cellText(doc, vals[i], x, w, base, a);
+    for (const [, w, a, key] of cols) {
+      if (key === 'note') notesL.forEach((t, k) => doc.text(t, x + 1.6, base + k * 4.1));
+      else if (key === 'route') routeL.forEach((t, k) => doc.text(t, x + 1.6, base + k * 4.1));
+      else cellText(doc, vals[key], x, w, base, a);
       x += w;
-    });
+    }
     y += rh;
     doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, W - mx, y).setDrawColor(0);
   }
   doc.setFont('helvetica', 'bold').setFontSize(9);
   y += 5;
+  const tot = { date: 'Summe', hours: L.decimalHours(totals.minutes), km: km(totals.km), travel: L.euro(totals.travel), pay: L.euro(totals.pay) };
   let x = mx;
-  const totalVals = ['Summe', '', '', L.decimalHours(totals.minutes), '', km(totals.km), '', L.euro(totals.travel)];
-  cols.forEach(([, w, a], i) => { cellText(doc, totalVals[i], x, w, y, a); x += w; });
+  cols.forEach(([, w, a, key]) => { if (tot[key]) cellText(doc, tot[key], x, w, y, a); x += w; });
   doc.setLineWidth(0.4).line(mx, y - 4.4, W - mx, y - 4.4);
 
-  // Monatsübersicht auf neuer Seite
-  doc.addPage(); header();
-  y = 44;
-  doc.setFont('helvetica', 'bold').setFontSize(11).text('Monatsübersicht', mx, y);
-  y += 3;
-  const mcols = [['Monat', 40, 'left'], ['Einsätze', 22, 'right'], ['Stunden', 26, 'right'], ['Vergütung', 32, 'right'], ['km', 26, 'right'], ['Fahrtkosten', 32, 'right'], ['Gesamt', 34, 'right']];
-  const mw = mcols.reduce((s, c) => s + c[1], 0);
-  x = mx;
-  doc.setFontSize(8.5).setTextColor(90);
-  mcols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y + 4.6, a); x += w; });
-  doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.8, mx + mw, y + 6.8);
-  y += 6.8;
-  doc.setFont('helvetica', 'normal').setFontSize(9.5);
-  for (let m = 1; m <= 12; m++) {
-    const list = entries.filter(e => L.parseDate(e.date).month === m);
-    const s = k => list.reduce((a, e) => a + e[k], 0);
-    const vals = list.length
-      ? [L.MONTH_NAMES[m - 1], String(list.length), L.decimalHours(s('minutes')), L.euro(s('pay')),
-        s('kmTenths') ? km(s('kmTenths')) : '–', s('travel') ? L.euro(s('travel')) : '–', L.euro(s('pay') + s('travel'))]
-      : [L.MONTH_NAMES[m - 1], '–', '–', '–', '–', '–', '–'];
-    doc.setTextColor(list.length ? 0 : 150);
+  const notes = noteLines(texts.notes);
+  if (d.yearly) {
+    doc.addPage(); header();
+    y = 44;
+    doc.setFont('helvetica', 'bold').setFontSize(11).text('Monatsübersicht', mx, y);
+    y += 3;
+    const mcols = travel
+      ? [['Monat', 40, 'left'], ['Einsätze', 22, 'right'], ['Stunden', 26, 'right'], ['Vergütung', 32, 'right'], ['km', 26, 'right'], ['Fahrtkosten', 32, 'right'], ['Gesamt', 34, 'right']]
+      : [['Monat', 50, 'left'], ['Einsätze', 26, 'right'], ['Stunden', 30, 'right'], ['Vergütung', 40, 'right']];
+    const mw = mcols.reduce((s, c) => s + c[1], 0);
     x = mx;
-    mcols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + 4.9, a); x += w; });
-    y += 7;
-    doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, mx + mw, y).setDrawColor(0);
+    doc.setFontSize(8.5).setTextColor(90);
+    mcols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y + 4.6, a); x += w; });
+    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.8, mx + mw, y + 6.8);
+    y += 6.8;
+    doc.setFont('helvetica', 'normal').setFontSize(9.5);
+    for (let m = 1; m <= 12; m++) {
+      const list = entries.filter(e => L.parseDate(e.date).month === m);
+      const s = k => list.reduce((a, e) => a + e[k], 0);
+      const vals = list.length
+        ? [L.MONTH_NAMES[m - 1], String(list.length), L.decimalHours(s('minutes')), L.euro(s('pay')),
+          s('kmTenths') ? km(s('kmTenths')) : '–', s('travel') ? L.euro(s('travel')) : '–', L.euro(s('pay') + s('travel'))]
+        : [L.MONTH_NAMES[m - 1], '–', '–', '–', '–', '–', '–'];
+      doc.setTextColor(list.length ? 0 : 150);
+      x = mx;
+      mcols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + 4.9, a); x += w; });
+      y += 7;
+      doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, mx + mw, y).setDrawColor(0);
+    }
+    doc.setTextColor(0).setFont('helvetica', 'bold');
+    const tv = ['Jahr ' + d.year, String(entries.length), L.decimalHours(totals.minutes), L.euro(totals.pay), km(totals.km), L.euro(totals.travel), L.euro(totals.pay + totals.travel)];
+    x = mx;
+    doc.setLineWidth(0.4).line(mx, y, mx + mw, y);
+    mcols.forEach(([, w, a], i) => { cellText(doc, tv[i], x, w, y + 5.2, a); x += w; });
+    doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
+    const explain = [travel ? 'Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats.' : '', ...notes].filter(Boolean);
+    explain.forEach((line, i) => doc.text(fit(doc, line, mw), mx, y + 14 + i * 4.4));
+    doc.setTextColor(0);
+    signatures(doc, mx, mx + mw, H - 26, d);
+  } else {
+    if (notes.length) {
+      doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
+      notes.forEach((line, i) => doc.text(fit(doc, line, W - 2 * mx), mx, y + 9 + i * 4.4));
+      doc.setTextColor(0);
+    }
+    if (y + 40 > H - 12) { doc.addPage(); header(); }
+    signatures(doc, mx, W - mx - 100, H - 26, d);
   }
-  doc.setTextColor(0).setFont('helvetica', 'bold');
-  const tv = ['Jahr ' + d.year, String(entries.length), L.decimalHours(totals.minutes), L.euro(totals.pay), km(totals.km), L.euro(totals.travel), L.euro(totals.pay + totals.travel)];
-  x = mx;
-  doc.setLineWidth(0.4).line(mx, y, mx + mw, y);
-  mcols.forEach(([, w, a], i) => { cellText(doc, tv[i], x, w, y + 5.2, a); x += w; });
-
-  doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
-  doc.text('Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats. Strecken in der angegebenen Reihenfolge der Stopps.', mx, y + 14);
-  doc.setTextColor(0);
-  signatures(doc, mx, mx + mw, H - 26, d);
-  footer(doc, `${d.employer.name} · Jahresübersicht ${d.year}`);
+  footer(doc, `${d.employer.name} · ${title}`);
   return doc;
+}
+
+/** Beispieldaten für die Vorschau einer Vorlage. */
+export function sampleData(template, employerName = 'Muster GmbH', person = 'Max Mustermann', settings = {}) {
+  const yearly = template === 'yearly';
+  const rows = yearly
+    ? [['2027-02-11', '09:00', '13:30', 0, 'Druckabnahme Flyer', 426], ['2027-05-20', '08:30', '15:00', 30, 'Fotoshooting Produktbilder', 586], ['2027-09-09', '09:00', '16:30', 30, 'Messestand aufbauen', 1712]]
+    : [['2027-01-08', '03:45', '15:30', 30, 'TL Oberweißbach', 0], ['2027-01-15', '08:00', '16:30', 30, 'Lager und Tour', 0], ['2027-01-22', '04:00', '16:00', 30, 'TL Oberweißbach', 0]];
+  const entries = rows.map(([date, start, end, breakMinutes, note, kmTenths]) => ({
+    ...L.DEFAULT_ENTRY, id: date, employerId: 'x', date, start, end, breakMinutes, note, wageCents: 1500,
+    route: kmTenths ? { from: 'Zuhause', stops: ['Kunde'], roundTrip: true, kmTenths, rateMillis: 300 } : null,
+  }));
+  return {
+    person, year: 2027, month: 1, yearly, template, entries, travel: yearly, wageCents: 1500,
+    employer: { name: employerName, street: 'Musterstraße 1', postalCode: '12345', city: 'Musterstadt' },
+    signEmployee: false, signEmployer: true, signature: null, texts: L.templateTexts(settings, template),
+  };
 }

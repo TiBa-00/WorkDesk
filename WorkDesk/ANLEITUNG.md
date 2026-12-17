@@ -16,5 +16,12 @@ Auf dem iPhone:
 3. WorkDesk ab jetzt nur über das Symbol öffnen.
 4. Einstellungen → Namen eintragen. In iCloud Drive einen Ordner „WorkDesk“ anlegen und dort sichern.
 
-Updates: neue Dateien genauso hochladen (gleiche Namen ersetzen). Die App holt sich die neue Version beim übernächsten Öffnen.
+## Update einspielen (deine Adresse: https://tiba-00.github.io/WorkDesk/WorkDesk/)
+1. Vorher in der App „Alle Daten sichern“ (nur zur Sicherheit).
+2. Auf GitHub im Repository den Ordner **WorkDesk** öffnen.
+3. „Add file“ → „Upload files“ → den **Inhalt** des neuen WorkDesk-Ordners aus dem ZIP hineinziehen
+   (alle Dateien und die Ordner icons, vendor, tests). Gleichnamige Dateien werden ersetzt.
+4. „Commit changes“. Nach 1–2 Minuten ist das Update online.
+5. WorkDesk auf dem iPhone öffnen, ganz schließen (nach oben wischen) und nochmal öffnen.
+   Unter Einstellungen → Info muss die neue Version stehen.
 Deine Daten bleiben dabei erhalten.

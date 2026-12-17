@@ -3,7 +3,7 @@ import * as store from './store.js';
 import * as R from './reports.js';
 import * as X from './xlsx.js';
 
-const APP_VERSION = '0.2';
+const APP_VERSION = '0.4';
 
 const THEMES = {
   blue:   { name: 'Blau',    accent: '#2e7be6', light: '#7cc0fa' },
@@ -21,8 +21,8 @@ const STATES = [
   ['ST', 'Sachsen-Anhalt'], ['SH', 'Schleswig-Holstein'], ['TH', 'Thüringen'],
 ];
 
-const TEMPLATES = [['sauerwald', 'Sauerwald-Zettel'], ['monthly', 'Monatsnachweis'], ['yearly', 'Jahresübersicht']];
 const MONTHS = L.MONTH_NAMES;
+const GEAR = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>`;
 
 let state;
 let loadFailed = false;
@@ -32,7 +32,10 @@ let saveTimer = null;
 let undoStack = [];           // Rückgängig für Änderungen von Hand (bis die App geschlossen wird)
 let stableSnap = '';
 let typing = false;
-let viewMonth = L.displayMonth(new Date());
+let viewMonth = L.currentMonth(new Date());
+let viewYear = viewMonth.year;
+let selectMode = false;
+const selected = new Set();
 const main = document.getElementById('main');
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -40,7 +43,9 @@ const colorOf = key => (THEMES[key] || THEMES.blue).accent;
 const employerById = id => state.employers.find(e => e.id === id);
 const activeEmployers = () => state.employers.filter(e => !e.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 const monthTitle = m => `${MONTHS[m.month - 1]} ${m.year}`;
+const monthKey = m => `${m.year}-${String(m.month).padStart(2, '0')}`;
 const otClass = minutes => (minutes < 0 ? 'negative' : 'muted');
+const shiftMonth = (m, by) => { const d = new Date(m.year, m.month - 1 + by, 1); return { year: d.getFullYear(), month: d.getMonth() + 1 }; };
 
 function fmtDateTime(iso) {
   const d = iso ? new Date(iso) : null;
@@ -56,11 +61,6 @@ function isStandalone() {
   return navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 }
 
-function currentEmployer() {
-  const list = activeEmployers();
-  return list.find(e => e.id === state.settings.activeEmployerId) || list[0] || null;
-}
-
 // ---------- Speichern und Rückgängig ----------
 
 const dataSnap = () => JSON.stringify(L.backupData(state));
@@ -71,14 +71,14 @@ function changed() {
   if (!persisted && navigator.storage?.persist) navigator.storage.persist().then(p => { persisted = p; });
 }
 
-/** Nach einer abgeschlossenen Änderung: alten Stand merken, speichern. */
+/** Nach einer abgeschlossenen Änderung: alten Stand merken, speichern, kurz „Rückgängig“ anbieten. */
 function commit(label) {
   endTyping();
   undoStack.push({ label, snap: stableSnap });
   if (undoStack.length > 50) undoStack.shift();
   stableSnap = dataSnap();
   changed();
-  updateUndo();
+  showUndo();
 }
 
 /** Beim Tippen: der Stand vor dem ersten Buchstaben wird einmal gemerkt. */
@@ -86,7 +86,7 @@ function startTyping(label) {
   if (typing) return;
   typing = true;
   undoStack.push({ label, snap: stableSnap });
-  updateUndo();
+  showUndo();
 }
 
 function endTyping() {
@@ -105,14 +105,22 @@ function undo() {
   changed();
   applyTheme();
   render();
-  toast(`Rückgängig: ${last.label}`);
+  toast(`Rückgängig gemacht: ${last.label}`);
+  if (undoStack.length) showUndo(); else hideUndo();
 }
 
-function updateUndo() {
-  document.querySelectorAll('.undo-btn').forEach(b => {
-    b.hidden = undoStack.length === 0;
-    b.setAttribute('aria-label', undoStack.length ? `Rückgängig: ${undoStack.at(-1).label}` : 'Rückgängig');
-  });
+let undoTimer;
+function showUndo() {
+  const pill = document.getElementById('undo-pill');
+  if (!undoStack.length) return hideUndo();
+  pill.querySelector('span').textContent = undoStack.at(-1).label;
+  pill.hidden = false;
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(hideUndo, 8000);
+}
+
+function hideUndo() {
+  document.getElementById('undo-pill').hidden = true;
 }
 
 function scheduleSave() {
@@ -133,10 +141,13 @@ function section(title, body, foot = '') {
   return `<section>${title ? `<h2 class="card-title">${esc(title)}</h2>` : ''}<div class="card">${body}</div>${foot ? `<p class="card-foot">${foot}</p>` : ''}</section>`;
 }
 
-function titleBar(html) {
-  return `<div class="titlebar"><h1 class="large-title">${html}</h1>
-    <button class="undo-btn" data-action="undo" ${undoStack.length ? '' : 'hidden'}>↶ Rückgängig</button></div>`;
+/** Kopfzeile: Zurück-Link, Titel, rechts optional ein Knopf. */
+function header({ back, title, right = '' }) {
+  return `<div class="topbar">${back ? `<a class="back" href="${back.href}">‹ ${esc(back.label)}</a>` : '<span></span>'}${right}</div>
+    <h1 class="large-title">${title}</h1>`;
 }
+
+const gearLink = href => `<a class="icon-btn" href="${href}" aria-label="Einstellungen">${GEAR}</a>`;
 
 const row = (label, value, cls = 'muted', id = '') => `<div class="row"><span>${esc(label)}</span><span class="${cls}" ${id ? `id="${id}"` : ''}>${esc(value)}</span></div>`;
 
@@ -153,100 +164,30 @@ function toggle(field, label, checked) {
   return `<label class="row"><span>${esc(label)}</span><input type="checkbox" class="switch" data-field="${field}" data-label="${esc(label)}" data-rerender ${checked ? 'checked' : ''}></label>`;
 }
 
-// ---------- Startseite ----------
+const navLink = (label, href) => `<a class="list-row" href="${href}"><span class="grow">${esc(label)}</span><span class="chev">›</span></a>`;
+const navButton = (label, action, attrs = '') => `<button class="list-row plain" data-action="${action}" ${attrs}><span class="grow">${esc(label)}</span><span class="chev">›</span></button>`;
 
-function viewStart() {
-  let html = titleBar('Work<span class="accent">Desk</span>');
+// ---------- Übersicht (Startseite) ----------
+
+function viewHome() {
+  let html = `<div class="topbar"><span></span>${gearLink('#/einstellungen')}</div><h1 class="large-title">Work<span class="accent">Desk</span></h1>`;
   if (!isStandalone()) {
     html += `<div class="banner"><b>Tipp:</b> In Safari auf <b>Teilen → Zum Home-Bildschirm</b> tippen und WorkDesk nur noch von dort öffnen. Safari und das Home-Bildschirm-Symbol haben getrennte Daten.</div>`;
   }
-  const emp = currentEmployer();
-  if (!emp) {
-    return html + section('', `<p class="row-text">Lege zuerst einen Arbeitgeber an.</p><button class="btn primary" data-action="new-employer">Arbeitgeber anlegen</button>`) + backupSection();
-  }
-  const chips = activeEmployers().map(e =>
-    `<button class="chip ${e.id === emp.id ? 'selected' : ''}" data-action="select-employer" data-id="${e.id}" style="--chip:${colorOf(e.color)}">${esc(e.name || 'Ohne Namen')}</button>`).join('');
-  html += section('Aktiver Arbeitgeber', `<div class="chips">${chips}</div>`);
-  html += stampSection(emp);
-  html += entriesSection(emp);
-  html += exportSection(emp);
-  html += section(`Werte für ${monthTitle(viewMonth)}`, monthRows(emp, viewMonth));
-  html += backupSection();
-  return html;
-}
-
-function stampSection(emp) {
   const r = state.running;
-  let body;
-  if (r) {
+  if (r && employerById(r.employerId)) {
     const re = employerById(r.employerId);
-    const raw = new Date(r.rawStart);
-    const t = L.timeOfDate(raw);
-    body = `<p class="row-text">Eingestempelt bei <b>${esc(re?.name || '?')}</b> seit <b>${t}</b> <span class="muted">(gerundet ${L.roundTime(t)})</span>
-      ${L.dateKey(raw) !== L.dateKey(new Date()) ? `<br><span class="warn">seit ${fmtDate(L.dateKey(raw))}</span>` : ''}</p>
-      <button class="btn primary big" data-action="stamp-out">Gehen</button>
-      <button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`;
-  } else {
-    body = `<button class="btn primary big" data-action="stamp-in">Kommen</button>`;
+    html += `<a class="running" href="#/a/${re.id}"><span class="pulse"></span><span class="grow">Eingestempelt bei <b>${esc(re.name)}</b> seit ${L.timeOfDate(new Date(r.rawStart))}</span><span class="chev">›</span></a>`;
   }
-  body += `<button class="btn" data-action="new-entry">Manuell eintragen</button>`;
-  return section('Zeiterfassung', body, r ? '' : `Stempelt bei ${esc(emp.name)}.`);
-}
-
-function entriesSection(emp) {
-  const list = L.entriesInMonth(state.entries, emp.id, viewMonth.year, viewMonth.month);
-  const nav = `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>`;
-  const rows = list.map(e => {
-    const km = e.route?.kmTenths ? ` · ${L.formatAmount(e.route.kmTenths, 10, 1)} km` : '';
-    return `<button class="list-row plain entry" data-action="edit-entry" data-id="${e.id}">
-      <span class="date">${L.shortDate(e.date)}</span>
-      <span class="grow ellipsis">${esc(e.note)}<small class="muted">${L.shortTime(e.start)}–${L.shortTime(e.end)}${e.breakMinutes ? ` · ${e.breakMinutes} min Pause` : ''}${km}</small></span>
-      <span class="nowrap">${L.decimalHours(L.entryMinutes(e))} h</span></button>`;
+  const now = L.currentMonth(new Date());
+  const list = activeEmployers().map(e => {
+    const minutes = L.entriesInMonth(state.entries, e.id, now.year, now.month).reduce((s, x) => s + L.entryMinutes(x), 0);
+    return `<a class="list-row emp" href="#/a/${e.id}"><span class="dot big" style="background:${colorOf(e.color)}"></span>
+      <span class="grow"><b>${esc(e.name || 'Ohne Namen')}</b><small class="muted">${MONTHS[now.month - 1]}: ${L.decimalHours(minutes)} h</small></span><span class="chev">›</span></a>`;
   }).join('');
-  let sum = '';
-  if (list.length) {
-    const minutes = list.reduce((s, e) => s + L.entryMinutes(e), 0);
-    const wage = L.settingsFor(emp, viewMonth.year, viewMonth.month)?.hourlyWageCents || 0;
-    sum = `<div class="row"><b>Summe</b><b>${L.decimalHours(minutes)} h${wage ? ` · ${L.euro(L.payCents(minutes, wage))}` : ''}</b></div>`;
-    if (emp.travelEnabled) {
-      const km = list.reduce((s, e) => s + (e.route?.kmTenths || 0), 0);
-      const rate = L.settingsFor(emp, viewMonth.year, viewMonth.month)?.kilometerRateMillis || 0;
-      sum += row('Fahrten', `${L.formatAmount(km, 10, 1)} km · ${L.euro(L.travelCents(km, rate))}`);
-    }
-  }
-  return section('Einträge', nav + (rows || '<p class="row-text muted">Keine Einträge in diesem Monat.</p>') + sum);
-}
-
-function exportSection(emp) {
-  const yearly = emp.template === 'yearly';
-  const label = yearly ? `Jahresübersicht ${viewMonth.year}` : `Stundenzettel ${monthTitle(viewMonth)}`;
-  const hint = state.settings.personName ? '' : ' <a href="#/einstellungen">Deinen Namen für die Zettel eintragen</a>.';
-  return section('Abrechnung', `<p class="row-text">${esc(label)}</p>
-    <div class="btn-row"><button class="btn primary" data-action="export" data-kind="pdf">PDF</button>
-    <button class="btn" data-action="export" data-kind="xlsx">Excel / Numbers</button></div>`,
-    'Öffnet das Teilen-Fenster: senden, drucken oder „In Dateien sichern“.' + hint);
-}
-
-function monthRows(emp, m) {
-  const s = L.settingsFor(emp, m.year, m.month);
-  let html = '';
-  if (!s) {
-    html += `<p class="row-text muted">Noch kein Stundenlohn hinterlegt. <a href="#/arbeitgeber/${emp.id}">Jetzt eintragen</a></p>`;
-  } else {
-    html += row('Stundenlohn', L.euro(s.hourlyWageCents));
-    if (emp.monthlyLimitEnabled) {
-      if (s.limitKind === 'hours') {
-        html += row('Monatsgrenze', L.hours(s.limitValue));
-      } else {
-        html += row('Monatsgrenze', L.euro(s.limitValue));
-        const max = L.minutesWithin(s.limitValue, s.hourlyWageCents);
-        if (max !== null) html += row('entspricht höchstens', L.hours(max));
-      }
-    }
-    if (emp.travelEnabled) html += row('Kilometersatz', L.formatAmount(s.kilometerRateMillis, 1000, 2) + ' €/km');
-  }
-  const bal = L.overtimeBalance(emp, state.overtime);
-  html += `<a class="list-row" href="#/arbeitgeber/${emp.id}"><span class="grow">Überstundenkonto</span><span class="${otClass(bal)}">${L.hours(bal)}</span><span class="chev">›</span></a>`;
+  html += section('Arbeitgeber', (list || '<p class="row-text muted">Noch keiner angelegt.</p>')
+    + `<button class="list-row plain accent" data-action="new-employer">+ Arbeitgeber hinzufügen</button>`);
+  html += backupSection();
   return html;
 }
 
@@ -262,28 +203,163 @@ function backupSection() {
 
 // ---------- Arbeitgeber ----------
 
-function viewEmployers() {
-  const list = arr => arr.map(e =>
-    `<a class="list-row" href="#/arbeitgeber/${e.id}"><span class="dot" style="background:${colorOf(e.color)}"></span><span class="grow">${esc(e.name || 'Ohne Namen')}</span><span class="chev">›</span></a>`).join('');
-  const active = activeEmployers();
-  const archived = state.employers.filter(e => e.archived);
-  return titleBar('Arbeitgeber')
-    + section('Aktiv', list(active) || '<p class="row-text muted">Noch keiner angelegt.</p>')
-    + (archived.length ? section('Archiviert', list(archived)) : '')
-    + `<button class="btn primary" data-action="new-employer">Neuer Arbeitgeber</button>`;
+function viewEmployer(e) {
+  let html = header({
+    back: { href: '#/', label: 'Übersicht' },
+    title: `<span class="dot title-dot" style="background:${colorOf(e.color)}"></span>${esc(e.name || 'Ohne Namen')}`,
+    right: gearLink(`#/a/${e.id}/einstellungen`),
+  });
+
+  // Zeiterfassung
+  const r = state.running;
+  let stamp;
+  if (r && r.employerId === e.id) {
+    const raw = new Date(r.rawStart);
+    const t = L.timeOfDate(raw);
+    stamp = `<p class="row-text">Eingestempelt seit <b>${t}</b> <span class="muted">(gerundet ${L.roundTime(t)})</span>
+      ${L.dateKey(raw) !== L.dateKey(new Date()) ? `<br><span class="warn">seit ${fmtDate(L.dateKey(raw))}</span>` : ''}</p>
+      <button class="btn primary big" data-action="stamp-out">Gehen</button>
+      <button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`;
+  } else if (r && employerById(r.employerId)) {
+    const other = employerById(r.employerId);
+    stamp = `<p class="row-text muted">Du bist gerade bei <a href="#/a/${other.id}">${esc(other.name)}</a> eingestempelt.</p>`;
+  } else {
+    stamp = `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
+  }
+  stamp += `<button class="btn" data-action="new-entry" data-id="${e.id}">Manuell eintragen</button>`;
+  html += section('Zeiterfassung', stamp);
+
+  // Dieser Monat
+  const now = L.currentMonth(new Date());
+  const list = L.entriesInMonth(state.entries, e.id, now.year, now.month);
+  const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
+  const days = new Set(list.map(x => x.date)).size;
+  let stats = `<div class="stats"><div><b>${L.decimalHours(minutes)}</b><small>Stunden</small></div><div><b>${days}</b><small>Arbeitstage</small></div>`;
+  const limit = L.monthLimitMinutes(e, now.year, now.month);
+  if (limit !== null) {
+    const over = minutes - limit;
+    stats += over > 0
+      ? `<div><b class="warn">+${L.decimalHours(over)}</b><small>über der Grenze</small></div>`
+      : `<div><b>${L.decimalHours(-over)}</b><small>bis zur Grenze</small></div>`;
+  }
+  stats += `</div>`;
+  const bal = L.overtimeBalance(e, state.overtime);
+  if (bal !== 0) stats += `<a class="list-row" href="#/a/${e.id}/einstellungen#ueberstunden"><span class="grow">Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b><span class="chev">›</span></a>`;
+  html += section(monthTitle(now), stats);
+
+  // Monat und Jahr
+  const monthBox = section('Monat', `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>
+    <div class="btn-row three"><a class="btn" href="#/a/${e.id}/monat/${monthKey(viewMonth)}">Tabelle</a>
+    <button class="btn" data-action="report" data-scope="month" data-kind="pdf">PDF</button>
+    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx">Excel</button></div>`);
+  const yearBox = section('Jahresabrechnung', `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${viewYear}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
+    <div class="btn-row three"><a class="btn" href="#/a/${e.id}/jahr/${viewYear}">Tabelle</a>
+    <button class="btn" data-action="report" data-scope="year" data-kind="pdf">PDF</button>
+    <button class="btn" data-action="report" data-scope="year" data-kind="xlsx">Excel</button></div>`,
+    'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
+  html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
+  return html;
 }
 
-function viewEmployer(id) {
-  const e = employerById(id);
-  if (!e) return `<a class="back" href="#/arbeitgeber">‹ Arbeitgeber</a><p class="muted">Diesen Arbeitgeber gibt es nicht mehr.</p>`;
+// ---------- Tabellen ----------
+
+function selectBar(count) {
+  return selectMode
+    ? `<div class="select-bar"><span>${count} ausgewählt</span><button class="btn danger-text slim" data-action="delete-selected" ${count ? '' : 'disabled'}>Löschen</button></div>`
+    : '';
+}
+
+function entryCells(e, travel) {
+  return `<td class="note">${esc(e.note)}</td><td>${L.shortTime(e.start)}</td><td>${L.shortTime(e.end)}</td>
+    <td>${e.breakMinutes || ''}</td><td class="num">${L.decimalHours(L.entryMinutes(e))}</td>
+    ${travel ? `<td class="num">${e.route?.kmTenths ? L.formatAmount(e.route.kmTenths, 10, 1) : ''}</td>` : ''}`;
+}
+
+function rowAttrs(e) {
+  return selectMode
+    ? `data-action="toggle-select" data-id="${e.id}" class="${selected.has(e.id) ? 'picked' : ''}"`
+    : `data-action="edit-entry" data-id="${e.id}"`;
+}
+
+const checkCell = e => (selectMode ? `<td class="check"><span class="box ${selected.has(e.id) ? 'on' : ''}"></span></td>` : '');
+
+function viewMonthTable(e, m) {
+  const travel = e.travelEnabled || state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
+  const list = L.entriesInMonth(state.entries, e.id, m.year, m.month);
+  const prev = shiftMonth(m, -1), next = shiftMonth(m, 1);
+  let html = header({
+    back: { href: `#/a/${e.id}`, label: e.name },
+    title: `<a class="arrow" href="#/a/${e.id}/monat/${monthKey(prev)}" aria-label="Vormonat">‹</a>${monthTitle(m)}<a class="arrow" href="#/a/${e.id}/monat/${monthKey(next)}" aria-label="Nächster Monat">›</a>`,
+    right: `<button class="pill-btn" data-action="toggle-select-mode">${selectMode ? 'Fertig' : 'Auswählen'}</button>`,
+  });
+  const cols = 6 + (travel ? 1 : 0) + (selectMode ? 1 : 0);
+  let body = '';
+  for (let day = 1; day <= L.daysInMonth(m.year, m.month); day++) {
+    const iso = `${monthKey(m)}-${String(day).padStart(2, '0')}`;
+    const wd = new Date(m.year, m.month - 1, day).getDay();
+    const label = `${L.WEEKDAYS_SHORT[wd]} ${day}.`;
+    const items = list.filter(x => x.date === iso);
+    const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
+    if (!items.length) {
+      body += `<tr class="empty${weekend}" ${selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1 - (selectMode ? 1 : 0)}"></td></tr>`;
+    } else {
+      items.forEach((x, i) => { body += `<tr ${rowAttrs(x)}>${checkCell(x)}<td class="day">${i ? '' : label}</td>${entryCells(x, travel)}</tr>`; });
+    }
+  }
+  const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
+  const km = list.reduce((s, x) => s + (x.route?.kmTenths || 0), 0);
+  html += `<div class="table-wrap"><table class="grid"><thead><tr>${selectMode ? '<th></th>' : ''}<th>Tag</th><th>Bemerkung</th><th>Von</th><th>Bis</th><th>Pause</th><th class="num">Std.</th>${travel ? '<th class="num">km</th>' : ''}</tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr>${selectMode ? '<td></td>' : ''}<td colspan="5">Summe</td><td class="num">${L.decimalHours(minutes)}</td>${travel ? `<td class="num">${L.formatAmount(km, 10, 1)}</td>` : ''}</tr></tfoot></table></div>`;
+  html += selectBar(list.filter(x => selected.has(x.id)).length);
+  html += `<p class="card-foot">${selectMode ? 'Zeilen antippen, um sie auszuwählen.' : 'Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.'}</p>`;
+  html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
+    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>`;
+  return html;
+}
+
+function viewYearTable(e, year) {
+  const travel = e.travelEnabled || state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
+  const all = state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
+  let html = header({
+    back: { href: `#/a/${e.id}`, label: e.name },
+    title: `<a class="arrow" href="#/a/${e.id}/jahr/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/jahr/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
+    right: `<button class="pill-btn" data-action="toggle-select-mode">${selectMode ? 'Fertig' : 'Auswählen'}</button>`,
+  });
+  const cols = 6 + (travel ? 1 : 0) + (selectMode ? 1 : 0);
+  let body = '';
+  for (let month = 1; month <= 12; month++) {
+    const list = L.entriesInMonth(all, e.id, year, month);
+    const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
+    body += `<tr class="month-head"><td colspan="${cols}"><a href="#/a/${e.id}/monat/${year}-${String(month).padStart(2, '0')}">${MONTHS[month - 1]}</a>
+      <span class="muted">${list.length ? `${list.length} Einsätze · ${L.decimalHours(minutes)} h` : '–'}</span></td></tr>`;
+    for (const x of list) {
+      const p = L.parseDate(x.date);
+      body += `<tr ${rowAttrs(x)}>${checkCell(x)}<td class="day">${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.</td>${entryCells(x, travel)}</tr>`;
+    }
+  }
+  const minutes = all.reduce((s, x) => s + L.entryMinutes(x), 0);
+  const km = all.reduce((s, x) => s + (x.route?.kmTenths || 0), 0);
+  html += `<div class="table-wrap"><table class="grid"><thead><tr>${selectMode ? '<th></th>' : ''}<th>Datum</th><th>Bemerkung</th><th>Von</th><th>Bis</th><th>Pause</th><th class="num">Std.</th>${travel ? '<th class="num">km</th>' : ''}</tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr>${selectMode ? '<td></td>' : ''}<td colspan="5">Jahr ${year} · ${all.length} Einsätze</td><td class="num">${L.decimalHours(minutes)}</td>${travel ? `<td class="num">${L.formatAmount(km, 10, 1)}</td>` : ''}</tr></tfoot></table></div>`;
+  html += selectBar(all.filter(x => selected.has(x.id)).length);
+  html += `<p class="card-foot">${selectMode ? 'Zeilen antippen, um sie auszuwählen.' : 'Zeile antippen zum Bearbeiten. Monatsnamen antippen für die Monatstabelle.'}</p>`;
+  html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
+    <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
+  return html;
+}
+
+// ---------- Einstellungen eines Arbeitgebers ----------
+
+function viewEmployerSettings(e) {
   const colors = Object.entries(THEMES).map(([k, t]) => [k, t.name]);
   const settings = [...e.monthSettings].sort((a, b) => L.compareMonth(b, a));
-  const ot = Math.abs(e.openingOvertimeMinutes);
   const bal = L.overtimeBalance(e, state.overtime);
   const corrections = state.overtime.filter(t => t.employerId === e.id).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => [k, t.name]);
 
-  let html = `<div class="titlebar"><a class="back" href="#/arbeitgeber">‹ Arbeitgeber</a><button class="undo-btn" data-action="undo" ${undoStack.length ? '' : 'hidden'}>↶ Rückgängig</button></div>
-    <h1 class="large-title" id="emp-title">${esc(e.name || 'Ohne Namen')}</h1><div data-employer="${e.id}">`;
+  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Einstellungen' }) + `<div data-employer="${e.id}">`;
 
   html += section('Stammdaten',
     textField('name', 'Name', e.name)
@@ -294,20 +370,22 @@ function viewEmployer(id) {
     + textField('contractReference', 'Personal-Nr.', e.contractReference, 'placeholder="optional"')
     + textField('costCenter', 'Kostenstelle', e.costCenter, 'placeholder="optional"')
     + selectField('stateCode', 'Bundesland', e.stateCode, STATES)
-    + selectField('color', 'Farbe', e.color, colors));
+    + selectField('color', 'Farbe', e.color, colors, true));
 
   html += section('Abrechnung',
-    selectField('template', 'Vorlage', e.template, TEMPLATES, true)
+    selectField('template', 'Vorlage', e.template, templates, true)
+    + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
     + (e.template !== 'sauerwald'
       ? toggle('signEmployee', 'Unterschrift Mitarbeiter', e.signEmployee) + toggle('signEmployer', 'Unterschrift Arbeitgeber', e.signEmployer)
       : '')
+    + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
     + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
-    + (e.monthlyReportRequired
-      ? toggle('autoPrepareMonthlyReport', 'Monatsabschluss vorbereiten', e.autoPrepareMonthlyReport)
-      : '<p class="row-text muted">Einträge werden fortlaufend in der Jahresübersicht gesammelt.</p>')
+    + (e.monthlyReportRequired ? toggle('autoPrepareMonthlyReport', 'Monatsabschluss vorbereiten', e.autoPrepareMonthlyReport) : '')
     + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
     + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled),
-    e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '');
+    [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
+      e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
+      e.autoSign && !state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
   html += section('Stundenlohn, Grenze, Kilometersatz',
     settings.map(s =>
@@ -318,37 +396,56 @@ function viewEmployer(id) {
   html += section('Standard-Tätigkeiten',
     e.activities.map(a =>
       `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
-    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`);
+    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`,
+    'Erscheinen beim Eintragen als Vorschläge für die Bemerkung.');
 
-  html += section('Überstundenkonto',
-    `<label class="field"><span>Anfangsbestand</span><select data-ot="sign" data-label="Anfangsbestand"><option value="plus" ${e.openingOvertimeMinutes >= 0 ? 'selected' : ''}>Guthaben</option><option value="minus" ${e.openingOvertimeMinutes < 0 ? 'selected' : ''}>Minusstunden</option></select></label>
-     <label class="field"><span>Stunden</span><input data-ot="h" data-label="Anfangsbestand" inputmode="numeric" value="${Math.floor(ot / 60)}"></label>
-     <label class="field"><span>Minuten</span><input data-ot="m" data-label="Anfangsbestand" inputmode="numeric" value="${ot % 60}"></label>
-     ${textField('openingOvertimeNote', 'Quelle', e.openingOvertimeNote, 'placeholder="z. B. Liste 2026"')}
-     ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes), 'ot-total')}
+  html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
+     ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
+     ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
      ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
-        <span class="nowrap ${t.minutes < 0 ? 'negative' : ''}">${L.signedHours(t.minutes)}</span>
+        <span class="nowrap ${t.minutes < 0 ? 'negative' : 'muted'}">${L.signedHours(t.minutes)}</span>
         <button class="del" data-action="del-ot" data-id="${t.id}" aria-label="Korrektur entfernen">−</button></div>`).join('')}
-     <div class="row"><b>Kontostand</b><b id="ot-balance" class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
-     <div class="btn-row"><button class="btn" data-action="ot-correct">Korrektur buchen</button><button class="btn" data-action="ot-set">Stand festlegen</button></div>`,
-    'Korrekturen bleiben als eigene Zeilen sichtbar. „Stand festlegen“ bucht die Differenz zum gewünschten Kontostand.');
+     <div class="row"><b>Kontostand</b><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
+     ${navButton('Anfangsbestand ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
+     <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
 
   html += `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
     <p class="card-foot">Arbeitgeber werden archiviert statt gelöscht, damit keine Daten verloren gehen.</p></div>`;
   return html;
 }
 
-// ---------- Einstellungen ----------
+// ---------- App-Einstellungen ----------
 
 function viewSettings() {
   const swatches = Object.entries(THEMES).map(([k, t]) =>
     `<button class="swatch ${k === state.settings.accent ? 'selected' : ''}" data-action="theme" data-theme="${k}" style="--sw:${t.accent}"><span></span>${t.name}</button>`).join('');
   const modes = [['system', 'System'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, t]) =>
     `<button class="${state.settings.appearance === v ? 'selected' : ''}" data-action="appearance" data-value="${v}">${t}</button>`).join('');
+  const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => {
+    const custom = state.settings.templateTexts?.[k];
+    return `<div class="tpl"><div><b>${esc(t.name)}</b>${custom ? ' <small class="accent">angepasst</small>' : ''}<small class="muted">${esc(t.description)}</small></div>
+      <div class="btn-row"><button class="btn slim" data-action="preview-template" data-template="${k}">Vorschau</button><button class="btn slim" data-action="edit-template" data-template="${k}">Anpassen</button></div></div>`;
+  }).join('');
+  const archived = state.employers.filter(e => e.archived);
+  const hasExamples = state.entries.some(e => e.example);
 
-  return titleBar('Einstellungen')
+  return header({ back: { href: '#/', label: 'Übersicht' }, title: 'Einstellungen' })
     + section('Mitarbeiter', `<label class="field"><span>Name</span><input data-setting="personName" data-label="Name" value="${esc(state.settings.personName)}" placeholder="Vor- und Nachname" autocomplete="name"></label>`,
       'Steht auf allen Stundenzetteln.')
+    + section('Unterschrift', (state.settings.signature
+        ? `<div class="sig-preview"><img src="${state.settings.signature.dataUrl}" alt="Deine Unterschrift"></div>
+           <div class="btn-row"><label class="btn">Ersetzen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>
+           <button class="btn danger-text" data-action="sig-remove">Entfernen</button></div>`
+        : `<label class="btn">Unterschrift hochladen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>`),
+      'PNG oder Foto der Unterschrift auf weißem Papier. Ränder und heller Hintergrund werden automatisch entfernt. Pro Arbeitgeber einschalten mit „Unterschrift automatisch einsetzen“.')
+    + section('Vorlagen', templates,
+      'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Für ein ganz neues Layout ein Foto des gewünschten Zettels schicken, dann wird es als weitere Vorlage eingebaut.')
+    + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
+      + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
+    + section('Beispieldaten', hasExamples
+        ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
+        : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
+      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.')
     + section('Erscheinungsbild', `<div class="swatches">${swatches}</div><div class="segmented">${modes}</div>`,
       'Das Symbol auf dem Home-Bildschirm bekommt die Farbe, die beim Hinzufügen eingestellt war.')
     + section('Daten',
@@ -365,21 +462,31 @@ function viewSettings() {
 // ---------- Navigation ----------
 
 function route() {
-  return location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+  return location.hash.replace(/^#\/?/, '').split('#')[0].split('/').filter(Boolean).map(decodeURIComponent);
 }
 
 function render() {
   endTyping();
-  const [page = 'start', id] = route();
+  const [page, id, sub, arg] = route();
   let html;
-  if (page === 'arbeitgeber' && id) html = viewEmployer(id);
-  else if (page === 'arbeitgeber') html = viewEmployers();
+  const e = page === 'a' ? employerById(id) : null;
+  if (page === 'a' && !e) html = header({ back: { href: '#/', label: 'Übersicht' }, title: 'Nicht gefunden' }) + '<p class="muted">Diesen Arbeitgeber gibt es nicht mehr.</p>';
+  else if (e && sub === 'einstellungen') html = viewEmployerSettings(e);
+  else if (e && sub === 'monat' && /^\d{4}-\d{2}$/.test(arg || '')) {
+    const [y, m] = arg.split('-').map(Number);
+    viewMonth = { year: y, month: m };
+    html = viewMonthTable(e, viewMonth);
+  } else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
+    viewYear = Number(arg);
+    html = viewYearTable(e, viewYear);
+  } else if (e) html = viewEmployer(e);
   else if (page === 'einstellungen') html = viewSettings();
-  else html = viewStart();
+  else html = viewHome();
   main.innerHTML = html;
-  const tab = ['arbeitgeber', 'einstellungen'].includes(page) ? page : 'start';
-  document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.page === tab));
 }
+
+/** Arbeitgeber der aktuellen Seite (für Aktionen ohne eigenes data-id). */
+const pageEmployer = () => { const [page, id] = route(); return page === 'a' ? employerById(id) : null; };
 
 // ---------- Fenster, Meldungen ----------
 
@@ -427,7 +534,7 @@ function applyTheme() {
   document.querySelector('link[rel="apple-touch-icon"]').href = `icons/icon-${key}-180.png`;
 }
 
-// ---------- Dateien teilen ----------
+// ---------- Dateien teilen und Vorschau ----------
 
 /** Teilen-Fenster (iPhone) oder Download. Ohne vorheriges await, damit iOS das Teilen erlaubt. */
 async function shareFile(blob, name) {
@@ -449,20 +556,6 @@ async function shareFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-async function backup() {
-  const now = new Date();
-  const json = JSON.stringify(L.makeBackup(state, now), null, 2);
-  try {
-    await shareFile(new Blob([json], { type: 'application/json' }), L.BACKUP_FILE_NAME);
-    state.meta.lastBackupAt = now.toISOString();
-    await saveNow();
-    render();
-    toast('Sicherung erstellt');
-  } catch (err) {
-    if (err.name !== 'AbortError') toast('Sicherung fehlgeschlagen: ' + err.message, true);
-  }
-}
-
 let jsPDFPromise = null;
 function loadJsPDF() {
   if (window.jspdf) return Promise.resolve(window.jspdf.jsPDF);
@@ -476,27 +569,150 @@ function loadJsPDF() {
   return jsPDFPromise;
 }
 
-async function exportReport(kind) {
-  const emp = currentEmployer();
-  if (!emp) return;
-  const yearly = emp.template === 'yearly';
-  const data = R.reportData(state, emp, viewMonth.year, viewMonth.month, yearly);
+let pdfjsPromise = null;
+function loadPdfJs() {
+  pdfjsPromise ??= import('./vendor/pdfjs/pdf.min.mjs').then(m => {
+    m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
+    return m;
+  }).catch(err => { pdfjsPromise = null; throw err; });
+  return pdfjsPromise;
+}
+
+function fmtCell(cell) {
+  if (cell === null || cell === undefined || cell === '') return '';
+  const v = typeof cell === 'object' ? cell.v : cell;
+  const s = typeof cell === 'object' ? cell.s : '';
+  if (typeof v === 'number' && /eur/i.test(s)) return L.formatAmount(Math.round(v * 100), 100, 2) + ' €';
+  if (typeof v === 'number' && /num/i.test(s)) return L.formatAmount(Math.round(v * 100), 100, 2);
+  return String(v);
+}
+
+function sheetsHtml(sheets) {
+  return sheets.map(sh => `<h3 class="sheet-name">${esc(sh.name)}</h3><div class="table-wrap"><table class="grid xl">${sh.rows.map(r =>
+    `<tr>${r.map(c => `<td class="${typeof c === 'object' && c && /bold/i.test(c.s || '') || (typeof c === 'object' && c?.s === 'bold') ? 'b' : ''} ${typeof (c?.v ?? c) === 'number' ? 'num' : ''}">${esc(fmtCell(c))}</td>`).join('')}</tr>`).join('')}</table></div>`).join('');
+}
+
+async function renderPdf(blob, body) {
   try {
-    let blob;
-    if (kind === 'pdf') {
-      const jsPDF = window.jspdf ? window.jspdf.jsPDF : await loadJsPDF();
-      const doc = emp.template === 'sauerwald' ? R.sauerwaldPDF(jsPDF, data) : yearly ? R.yearlyPDF(jsPDF, data) : R.monthlyPDF(jsPDF, data);
-      blob = doc.output('blob');
-    } else {
-      blob = new Blob([X.reportXlsx(data, emp.template)], { type: X.XLSX_MIME });
+    const pdfjs = await loadPdfJs();
+    const pdf = await pdfjs.getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
+    body.innerHTML = '';
+    const width = Math.max(280, Math.min(body.clientWidth - 24, 900));
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: (width / base.width) * dpr });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.style.width = `${width}px`;
+      canvas.className = 'pdf-page';
+      body.append(canvas);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
     }
-    await shareFile(blob, R.reportFileName(data, yearly, kind));
   } catch (err) {
-    if (err.name !== 'AbortError') toast('Export fehlgeschlagen: ' + err.message, true);
+    body.innerHTML = `<p class="error">Die Vorschau konnte nicht angezeigt werden (${esc(err.message)}). Mit „Teilen“ lässt sich das PDF trotzdem öffnen.</p>`;
   }
 }
 
-// ---------- Wiederherstellen ----------
+/** Vorschau im Vollbild; „Teilen“ erst von hier aus. */
+function openViewer({ title, blob, fileName, sheets }) {
+  const v = document.getElementById('viewer');
+  v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
+    <button class="link strong" data-viewer-share>Teilen</button></div><div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
+  const body = v.querySelector('.viewer-body');
+  v.querySelector('[data-viewer-close]').onclick = () => v.close();
+  v.querySelector('[data-viewer-share]').onclick = () => {
+    shareFile(blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+  };
+  v.showModal();
+  if (sheets) body.innerHTML = sheetsHtml(sheets);
+  else renderPdf(blob, body);
+}
+
+async function openReport(e, scope, kind, period) {
+  const yearly = scope === 'year';
+  const year = yearly ? (period?.year ?? viewYear) : (period?.year ?? viewMonth.year);
+  const month = yearly ? 12 : (period?.month ?? viewMonth.month);
+  const data = R.reportData(state, e, year, month, yearly);
+  const title = yearly ? `Jahr ${year}` : monthTitle({ year, month });
+  try {
+    if (kind === 'pdf') {
+      const jsPDF = await loadJsPDF();
+      openViewer({ title, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: R.reportFileName(data, 'pdf') });
+    } else {
+      openViewer({ title: `${title} · Excel`, blob: new Blob([X.reportXlsx(data)], { type: X.XLSX_MIME }), fileName: R.reportFileName(data, 'xlsx'), sheets: X.reportSheets(data) });
+    }
+  } catch (err) {
+    toast('Erstellen fehlgeschlagen: ' + err.message, true);
+  }
+}
+
+async function previewTemplate(key, name) {
+  try {
+    const jsPDF = await loadJsPDF();
+    const data = R.sampleData(key, name || 'Muster GmbH', state.settings.personName || 'Max Mustermann', state.settings);
+    openViewer({ title: `Vorschau ${L.TEMPLATE_INFO[key].name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${L.TEMPLATE_INFO[key].name}.pdf` });
+  } catch (err) {
+    toast('Vorschau fehlgeschlagen: ' + err.message, true);
+  }
+}
+
+function templateSheet(key) {
+  const info = L.TEMPLATE_INFO[key];
+  const t = L.templateTexts(state.settings, key);
+  const form = openSheet({
+    title: info.name, submitLabel: 'Sichern',
+    body: `<div class="card">
+        <label class="field stack"><span>Überschrift</span><input name="title" value="${esc(t.title)}" autocomplete="off"></label>
+        <label class="field stack"><span>Hinweistext${key === 'sauerwald' ? ' (Anm., bis zu zwei Zeilen)' : ''}</span><textarea name="notes" rows="3">${esc(t.notes)}</textarea></label></div>
+      <p class="card-foot">Erscheint bei allen Arbeitgebern mit dieser Vorlage.</p>
+      <button type="button" class="btn" data-preview>Vorschau mit diesen Texten</button>
+      <button type="button" class="btn danger-text" data-reset>Standard wiederherstellen</button>`,
+    onSubmit: f => {
+      state.settings.templateTexts = { ...state.settings.templateTexts, [key]: { title: f.elements.title.value.trim(), notes: f.elements.notes.value } };
+      commit(`Vorlage „${info.name}“ angepasst`);
+      render();
+    },
+  });
+  form.querySelector('[data-reset]').onclick = () => {
+    form.elements.title.value = info.title;
+    form.elements.notes.value = info.notes;
+  };
+  form.querySelector('[data-preview]').onclick = async () => {
+    const jsPDF = await loadJsPDF();
+    const settings = { ...state.settings, templateTexts: { ...state.settings.templateTexts, [key]: { title: form.elements.title.value, notes: form.elements.notes.value } } };
+    const data = R.sampleData(key, 'Muster GmbH', state.settings.personName || 'Max Mustermann', settings);
+    document.getElementById('sheet').close();
+    openViewer({ title: `Vorschau ${info.name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${info.name}.pdf` });
+    document.getElementById('viewer').addEventListener('close', () => templateSheetWith(key, settings.templateTexts[key]), { once: true });
+  };
+}
+
+/** Nach der Vorschau mit den eingegebenen (noch nicht gesicherten) Texten zurück ins Formular. */
+function templateSheetWith(key, texts) {
+  templateSheet(key);
+  const form = document.querySelector('#sheet form');
+  form.elements.title.value = texts.title;
+  form.elements.notes.value = texts.notes;
+}
+
+// ---------- Sicherung und Wiederherstellung ----------
+
+async function backup() {
+  const now = new Date();
+  const json = JSON.stringify(L.makeBackup(state, now), null, 2);
+  try {
+    await shareFile(new Blob([json], { type: 'application/json' }), L.BACKUP_FILE_NAME);
+    state.meta.lastBackupAt = now.toISOString();
+    await saveNow();
+    render();
+    toast('Sicherung erstellt');
+  } catch (err) {
+    if (err.name !== 'AbortError') toast('Sicherung fehlgeschlagen: ' + err.message, true);
+  }
+}
 
 async function replaceState(data, meta) {
   // Den jetzigen Stand zuerst aufbewahren; klappt das nicht, wird nichts ersetzt.
@@ -534,11 +750,72 @@ async function handleRestoreFile(input) {
       } catch (err) {
         return 'Wiederherstellen fehlgeschlagen, deine Daten sind unverändert: ' + err.message;
       }
-      location.hash = '#/start';
+      location.hash = '#/';
       render();
       toast('Daten wiederhergestellt');
     },
   });
+}
+
+// ---------- Unterschrift ----------
+
+/** Bild verkleinern, Ränder abschneiden, hellen Hintergrund durchsichtig machen. */
+async function processSignature(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Die Datei ist kein lesbares Bild.'));
+      i.src = url;
+    });
+    const pre = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * pre));
+    c.height = Math.max(1, Math.round(img.naturalHeight * pre));
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const pixels = ctx.getImageData(0, 0, c.width, c.height);
+    const d = pixels.data;
+    let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        if (d[i + 3] < 40 || lum > 170) { d[i + 3] = 0; continue; }
+        d[i + 3] = Math.min(d[i + 3], Math.round(255 * Math.min(1, (190 - lum) / 90)));
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+    if (maxX < 0) throw new Error('Auf dem Bild ist keine Unterschrift zu erkennen.');
+    ctx.putImageData(pixels, 0, 0);
+    const pad = 4;
+    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
+    const cw = Math.min(c.width, maxX + pad + 1) - minX, ch = Math.min(c.height, maxY + pad + 1) - minY;
+    const k = Math.min(1, 900 / cw, 300 / ch);
+    const out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(cw * k));
+    out.height = Math.max(1, Math.round(ch * k));
+    out.getContext('2d').drawImage(c, minX, minY, cw, ch, 0, 0, out.width, out.height);
+    return { dataUrl: out.toDataURL('image/png'), width: out.width, height: out.height };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function handleSignatureFile(input) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    state.settings.signature = await processSignature(file);
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  commit('Unterschrift hochgeladen');
+  render();
+  toast('Unterschrift gespeichert');
 }
 
 // ---------- Einträge ----------
@@ -557,11 +834,11 @@ function noteSuggestions(emp) {
 }
 
 /** Eintrag anlegen, bearbeiten oder nach „Gehen“ bestätigen. */
-function entrySheet(existing, stamp) {
-  const emp0 = employerById(existing?.employerId || stamp?.employerId) || currentEmployer();
+function entrySheet(existing, stamp, preset = {}) {
+  const emp0 = employerById(existing?.employerId || stamp?.employerId || preset.employerId) || activeEmployers()[0];
   const v = existing ? { ...existing }
     : stamp ? { employerId: emp0.id, date: L.dateKey(stamp.rawStart), start: L.roundTime(L.timeOfDate(stamp.rawStart)), end: L.roundTime(L.timeOfDate(stamp.rawEnd)), breakMinutes: 0, note: '', route: null }
-    : { employerId: emp0.id, date: L.dateKey(new Date()), start: '', end: '', breakMinutes: 0, note: '', route: null };
+    : { employerId: emp0.id, date: preset.date || L.dateKey(new Date()), start: '', end: '', breakMinutes: 0, note: '', route: null };
   const employers = state.employers.filter(e => !e.archived || e.id === v.employerId);
   const route = v.route || { from: 'Zuhause', stops: [], roundTrip: true, kmTenths: 0 };
   const suggestions = noteSuggestions(emp0);
@@ -636,8 +913,6 @@ function entrySheet(existing, stamp) {
         state.entries.push(entry);
         commit(stamp ? 'Gehen gestempelt' : 'Eintrag angelegt');
       }
-      const p = L.parseDate(date);
-      viewMonth = { year: p.year, month: p.month };
       render();
     },
   });
@@ -737,26 +1012,53 @@ function monthSheet(employer, existing) {
 
 // ---------- Überstunden ----------
 
+function hoursFields(sign, minutes, signLabels) {
+  const abs = Math.abs(minutes);
+  return `<label class="field"><span>Art</span><select name="sign">
+      <option value="plus" ${sign !== 'minus' ? 'selected' : ''}>${signLabels[0]}</option><option value="minus" ${sign === 'minus' ? 'selected' : ''}>${signLabels[1]}</option></select></label>
+    <label class="field"><span>Stunden</span><input name="h" inputmode="numeric" value="${Math.floor(abs / 60)}"></label>
+    <label class="field"><span>Minuten</span><input name="m" inputmode="numeric" value="${abs % 60}"></label>`;
+}
+
+function readHours(el) {
+  const h = el.h.value.trim() === '' ? 0 : Number(el.h.value);
+  const m = el.m.value.trim() === '' ? 0 : Number(el.m.value);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || m < 0 || m > 59) return null;
+  return (h * 60 + m) * (el.sign.value === 'minus' ? -1 : 1);
+}
+
 function overtimeSheet(emp, mode) {
   const bal = L.overtimeBalance(emp, state.overtime);
+  if (mode === 'opening') {
+    openSheet({
+      title: 'Anfangsbestand', submitLabel: 'Sichern',
+      body: `<div class="card">${hoursFields(emp.openingOvertimeMinutes < 0 ? 'minus' : 'plus', emp.openingOvertimeMinutes, ['Guthaben', 'Minusstunden'])}
+        <label class="field"><span>Quelle</span><input name="note" value="${esc(emp.openingOvertimeNote)}" placeholder="z. B. Liste 2026" autocomplete="off"></label></div>
+        <p class="card-foot">Stand zum 01.01.2027, z. B. aus deiner handschriftlichen Liste.</p>`,
+      onSubmit: f => {
+        const value = readHours(f.elements);
+        if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
+        emp.openingOvertimeMinutes = value;
+        emp.openingOvertimeNote = f.elements.note.value.trim();
+        commit('Anfangsbestand geändert');
+        render();
+      },
+    });
+    return;
+  }
   const setMode = mode === 'set';
   openSheet({
     title: setMode ? 'Kontostand festlegen' : 'Korrektur buchen', submitLabel: 'Sichern',
     body: `${setMode ? `<p class="card-foot">Aktueller Kontostand: <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></p>` : ''}
       <div class="card">
       <label class="field"><span>Datum</span><input type="date" name="date" value="${L.dateKey(new Date())}"></label>
-      <label class="field"><span>${setMode ? 'Neuer Stand' : 'Art'}</span><select name="sign">
-        <option value="plus">${setMode ? 'Guthaben' : 'Plus (dazu)'}</option><option value="minus">${setMode ? 'Minusstunden' : 'Minus (abziehen)'}</option></select></label>
-      <label class="field"><span>Stunden</span><input name="h" inputmode="numeric" value="0"></label>
-      <label class="field"><span>Minuten</span><input name="m" inputmode="numeric" value="0"></label>
+      ${hoursFields('plus', 0, setMode ? ['Guthaben', 'Minusstunden'] : ['Plus (dazu)', 'Minus (abziehen)'])}
       <label class="field"><span>Notiz</span><input name="note" placeholder="${setMode ? 'optional' : 'z. B. Ausgleich besprochen'}" autocomplete="off"></label></div>`,
     onSubmit: f => {
       const el = f.elements;
       if (!/^\d{4}-\d{2}-\d{2}$/.test(el.date.value)) return 'Bitte ein Datum wählen.';
-      const h = el.h.value.trim() === '' ? 0 : Number(el.h.value);
-      const m = el.m.value.trim() === '' ? 0 : Number(el.m.value);
-      if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || m < 0 || m > 59) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
-      const value = (h * 60 + m) * (el.sign.value === 'minus' ? -1 : 1);
+      const value = readHours(el);
+      if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
       let minutes = value;
       let note = el.note.value.trim();
       if (setMode) {
@@ -767,25 +1069,10 @@ function overtimeSheet(emp, mode) {
         return 'Bitte Stunden oder Minuten eintragen.';
       }
       state.overtime.push({ id: L.uuid(), employerId: emp.id, date: el.date.value, minutes, note, createdAt: new Date().toISOString() });
-      commit(setMode ? 'Überstunden-Stand festgelegt' : 'Überstunden korrigiert');
+      commit(setMode ? 'Kontostand festgelegt' : 'Überstunden korrigiert');
       render();
     },
   });
-}
-
-function updateOpening(host) {
-  const e = employerById(host.dataset.employer);
-  const sign = host.querySelector('[data-ot="sign"]').value;
-  const h = parseInt(host.querySelector('[data-ot="h"]').value.replace(/\D/g, ''), 10) || 0;
-  const m = Math.min(59, parseInt(host.querySelector('[data-ot="m"]').value.replace(/\D/g, ''), 10) || 0);
-  e.openingOvertimeMinutes = (h * 60 + m) * (sign === 'minus' ? -1 : 1);
-  const total = document.getElementById('ot-total');
-  total.textContent = L.hours(e.openingOvertimeMinutes);
-  total.className = otClass(e.openingOvertimeMinutes);
-  const bal = L.overtimeBalance(e, state.overtime);
-  const balance = document.getElementById('ot-balance');
-  balance.textContent = L.hours(bal);
-  balance.className = bal < 0 ? 'negative' : '';
 }
 
 function addActivity(host) {
@@ -800,15 +1087,16 @@ function addActivity(host) {
 
 // ---------- Aktionen ----------
 
-const hostEmployer = b => employerById(b.closest('[data-employer]').dataset.employer);
+const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.employer) || pageEmployer();
 
 const actions = {
   'undo': () => undo(),
-  'select-employer': b => { state.settings.activeEmployerId = b.dataset.id; changed(); render(); },
-  'month-prev': () => { viewMonth = viewMonth.month === 1 ? { year: viewMonth.year - 1, month: 12 } : { ...viewMonth, month: viewMonth.month - 1 }; render(); },
-  'month-next': () => { viewMonth = viewMonth.month === 12 ? { year: viewMonth.year + 1, month: 1 } : { ...viewMonth, month: viewMonth.month + 1 }; render(); },
-  'stamp-in': () => {
-    const emp = currentEmployer();
+  'month-prev': () => { viewMonth = shiftMonth(viewMonth, -1); render(); },
+  'month-next': () => { viewMonth = shiftMonth(viewMonth, 1); render(); },
+  'year-prev': () => { viewYear -= 1; render(); },
+  'year-next': () => { viewYear += 1; render(); },
+  'stamp-in': b => {
+    const emp = employerById(b.dataset.id);
     state.running = { employerId: emp.id, rawStart: new Date().toISOString() };
     commit('Kommen gestempelt');
     render();
@@ -821,9 +1109,27 @@ const actions = {
     commit('Stempeln verworfen');
     render();
   },
-  'new-entry': () => entrySheet(null, null),
+  'new-entry': b => entrySheet(null, null, { employerId: b.dataset.id, date: b.dataset.date }),
   'edit-entry': b => entrySheet(state.entries.find(e => e.id === b.dataset.id), null),
-  'export': b => exportReport(b.dataset.kind),
+  'toggle-select-mode': () => { selectMode = !selectMode; selected.clear(); render(); },
+  'toggle-select': b => { const id = b.dataset.id; if (selected.has(id)) selected.delete(id); else selected.add(id); render(); },
+  'delete-selected': () => {
+    const n = selected.size;
+    if (!n || !confirm(`${n} Eintr${n === 1 ? 'ag' : 'äge'} löschen?`)) return;
+    state.entries = state.entries.filter(e => !selected.has(e.id));
+    selected.clear();
+    selectMode = false;
+    commit(`${n} Eintr${n === 1 ? 'ag' : 'äge'} gelöscht`);
+    render();
+  },
+  'report': b => {
+    const e = pageEmployer();
+    const period = b.dataset.month ? { year: Number(b.dataset.month.slice(0, 4)), month: Number(b.dataset.month.slice(5)) }
+      : b.dataset.year ? { year: Number(b.dataset.year) } : null;
+    openReport(e, b.dataset.scope, b.dataset.kind, period);
+  },
+  'preview-template': b => previewTemplate(b.dataset.template, b.dataset.name),
+  'edit-template': b => templateSheet(b.dataset.template),
   'new-employer': () => openSheet({
     title: 'Neuer Arbeitgeber', submitLabel: 'Anlegen',
     body: `<div class="card"><label class="field"><span>Name</span><input name="name" autocomplete="off" placeholder="z. B. Muster GmbH"></label></div>`,
@@ -832,9 +1138,8 @@ const actions = {
       if (!name) return 'Bitte einen Namen eingeben.';
       const e = L.newEmployer(name);
       state.employers.push(e);
-      if (!state.settings.activeEmployerId) state.settings.activeEmployerId = e.id;
       commit(`Arbeitgeber „${name}“ angelegt`);
-      location.hash = '#/arbeitgeber/' + e.id;
+      location.hash = `#/a/${e.id}/einstellungen`;
     },
   }),
   'new-month': b => monthSheet(hostEmployer(b), null),
@@ -850,6 +1155,7 @@ const actions = {
     commit('Tätigkeit entfernt');
     render();
   },
+  'ot-opening': b => overtimeSheet(hostEmployer(b), 'opening'),
   'ot-correct': b => overtimeSheet(hostEmployer(b), 'correct'),
   'ot-set': b => overtimeSheet(hostEmployer(b), 'set'),
   'del-ot': b => {
@@ -862,9 +1168,35 @@ const actions = {
     const e = hostEmployer(b);
     e.archived = !e.archived;
     commit(e.archived ? 'Archiviert' : 'Wieder aktiviert');
+    location.hash = e.archived ? '#/' : `#/a/${e.id}`;
+    render();
+  },
+  'examples-load': () => {
+    const emp = state.employers.find(e => /sauerwald/i.test(e.name)) || activeEmployers()[0];
+    if (!emp) return toast('Kein Arbeitgeber vorhanden.', true);
+    const { entries, monthSetting } = L.exampleData(emp);
+    state.entries.push(...entries);
+    if (!L.settingsFor(emp, 2026, 10)) emp.monthSettings.push(monthSetting);
+    viewMonth = { year: 2026, month: 12 };
+    viewYear = 2026;
+    commit('Beispieldaten geladen');
+    location.hash = `#/a/${emp.id}`;
+    toast(`${entries.length} Beispiel-Einträge bei ${emp.name}`);
+  },
+  'examples-remove': () => {
+    if (!confirm('Alle Beispiel-Einträge entfernen? Deine eigenen Einträge bleiben.')) return;
+    state.entries = state.entries.filter(e => !e.example);
+    state.employers.forEach(e => { e.monthSettings = e.monthSettings.filter(s => !s.example); });
+    commit('Beispieldaten entfernt');
     render();
   },
   'backup': () => backup(),
+  'sig-remove': () => {
+    if (!confirm('Unterschrift entfernen?')) return;
+    state.settings.signature = null;
+    commit('Unterschrift entfernt');
+    render();
+  },
   'theme': b => { state.settings.accent = b.dataset.theme; commit('Farbe'); applyTheme(); render(); },
   'appearance': b => { state.settings.appearance = b.dataset.value; commit('Erscheinungsbild'); applyTheme(); render(); },
   'undo-restore': () => {
@@ -883,7 +1215,7 @@ const actions = {
 
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-action]');
-  if (!b || b.closest('#sheet')) return;
+  if (!b || b.closest('#sheet') || b.closest('#viewer')) return;
   ev.preventDefault();
   actions[b.dataset.action]?.(b);
 });
@@ -895,11 +1227,6 @@ document.addEventListener('input', ev => {
   if (host && t.dataset.field && t.type !== 'checkbox' && t.tagName !== 'SELECT') {
     startTyping(t.dataset.label || 'Eingabe');
     employerById(host.dataset.employer)[t.dataset.field] = t.value;
-    if (t.dataset.field === 'name') document.getElementById('emp-title').textContent = t.value || 'Ohne Namen';
-    changed();
-  } else if (host && t.dataset.ot && t.tagName !== 'SELECT') {
-    startTyping('Anfangsbestand');
-    updateOpening(host);
     changed();
   } else if (t.dataset.setting) {
     startTyping(t.dataset.label || 'Einstellung');
@@ -914,13 +1241,12 @@ document.addEventListener('change', ev => {
   const host = t.closest('[data-employer]');
   if (t.id === 'restore-input') {
     handleRestoreFile(t);
+  } else if (t.id === 'signature-input') {
+    handleSignatureFile(t);
   } else if (host && t.dataset.field && (t.type === 'checkbox' || t.tagName === 'SELECT')) {
     employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : t.value;
     commit(t.dataset.label || 'Einstellung');
     if ('rerender' in t.dataset) render();
-  } else if (host && t.dataset.ot === 'sign') {
-    updateOpening(host);
-    commit('Anfangsbestand');
   } else {
     endTyping();
   }
@@ -935,12 +1261,21 @@ document.addEventListener('keydown', ev => {
   }
 });
 
+document.getElementById('undo-pill').querySelector('button').addEventListener('click', () => undo());
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') saveNow();
-  else if (!document.getElementById('sheet').open && !typing) render(); // z. B. Stempelzeit aktualisieren
+  else if (!document.getElementById('sheet').open && !document.getElementById('viewer').open && !typing) render();
 });
 window.addEventListener('pagehide', () => saveNow());
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => {
+  selectMode = false;
+  selected.clear();
+  render();
+  const anchor = location.hash.split('#')[2];
+  const el = anchor && document.getElementById(anchor);
+  if (el) el.scrollIntoView(); else window.scrollTo(0, 0);
+});
 
 // ---------- Start ----------
 
@@ -960,7 +1295,7 @@ async function init() {
   applyTheme();
   if (!loadFailed) render();
   setTimeout(() => document.getElementById('splash').classList.add('hide'), 1300);
-  setTimeout(() => loadJsPDF().catch(() => {}), 1500); // vorladen, damit „Teilen“ sofort klappt
+  setTimeout(() => loadJsPDF().catch(() => {}), 1500);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
