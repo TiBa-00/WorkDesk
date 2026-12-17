@@ -376,3 +376,8 @@ table.grid.wide th { font-size: 11px; }
 .hint-row:last-child { border-bottom: 0; }
 .hint-row::before { content: "!"; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #f5a623; color: #fff; font-weight: 800; display: grid; place-items: center; font-size: 14px; }
 .hint-row .chev { color: var(--muted); }
+/* Hinweis: gearbeitet über der Grenze */
+.over-hint { display: block; width: 100%; text-align: left; border: 1.5px dashed color-mix(in srgb, var(--warn) 55%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); color: var(--warn); font: inherit; font-size: 13.5px; line-height: 1.35; border-radius: 10px; padding: 9px 12px; margin: 0 0 12px; cursor: pointer; }
+.over-hint u { font-weight: 600; }
+.over-hint.selected { border-style: solid; background: color-mix(in srgb, var(--warn) 18%, transparent); }
+#close-capped.over-ok { color: var(--warn); }
