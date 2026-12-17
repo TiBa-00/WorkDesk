@@ -27,7 +27,7 @@ import {
 import { monthSheet, overtimeSheet, specialSheet } from './sheets.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable, viewYearReport } from './views.js';
 
-export const APP_VERSION = '0.7.1';
+export const APP_VERSION = '0.8';
 
 let state;
 let loadFailed = false;
@@ -221,8 +221,9 @@ function viewEmployer(e) {
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   const specials = state.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${viewYear}-`)).sort((a, b) => a.date.localeCompare(b.date));
   html += section(`Sonderleistungen ${viewYear}`,
-    specials.map(x => `<button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${x.offset ? '' : ' · nicht verrechnet'}</small></span>
-      ${x.offset ? `<span class="negative nowrap">-${L.hours(x.minutes)}</span>` : ''}<span class="chev">›</span></button>`).join('')
+    specials.map(x => `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
+      <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${x.offset ? '' : ' · nicht verrechnet'}</small></span>
+      ${x.offset ? `<span class="negative nowrap">-${L.hours(x.minutes)}</span>` : ''}<span class="chev">›</span></button></div>`).join('')
     + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sonderausgabe</button>`,
     'Zum Beispiel ein Gerät, das der Arbeitgeber für dich gekauft hat und das mit dem Überstundenkonto verrechnet wird.');
   return html;
@@ -290,10 +291,19 @@ function readClosing(e, m) {
   if (paid === null) return document.getElementById('closing').dataset.mode === 'euro'
     ? 'Bitte den Betrag in Euro als Zahl eintragen (und einen Stundenlohn hinterlegen).'
     : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
-  const diff = b.worked - paid;
-  const need = Math.max(0, -diff);
+  let diff = b.worked - paid;
+  let need = Math.max(0, -diff);
+  // Unter 2 h kann kein Tag erzeugt werden: ohne selbst eingetragenen Tag bleibt der Rest auf dem Konto.
+  let held = 0;
+  const ownDays = closingAlloc.key === b.key && closingAlloc.items.some(a => a.minutes > 0);
+  if (need > 0 && need < L.ALLOC_MIN && !ownDays) {
+    held = need;
+    paid = b.worked;
+    diff = 0;
+    need = 0;
+  }
   return {
-    ...b, paid, diff, after: b.before + diff, need, capped,
+    ...b, paid, diff, after: b.before + diff, need, held, capped,
     allocations: need ? closingAlloc.items.filter(a => a.date && a.minutes > 0).map(a => ({ date: a.date, minutes: a.minutes })) : [],
     credited: paid === 0 && b.worked > 0,
     note: document.getElementById('close-note')?.value.trim() || '',
@@ -303,6 +313,8 @@ function readClosing(e, m) {
 
 function checkAllocations(c, m) {
   if (!c.need) return null;
+  // Unter 2 h wird kein Tag erzeugt; ohne eigene Einträge ist das in Ordnung.
+  if (c.need < L.ALLOC_MIN && !c.allocations.length) return null;
   const sum = c.allocations.reduce((s, a) => s + a.minutes, 0);
   if (sum !== c.need) return `Die Ausgleichstage ergeben ${L.decimalHours(sum)} h, nötig sind ${L.decimalHours(c.need)} h.`;
   const busy = new Set(c.list.map(x => x.date));
@@ -314,9 +326,10 @@ function checkAllocations(c, m) {
   return null;
 }
 
-function renderAllocList() {
+function renderAllocList(emptyOk = false) {
   const list = document.getElementById('alloc-list');
   if (!list) return;
+  if (emptyOk && !closingAlloc.items.length) { list.innerHTML = ''; return; }
   list.innerHTML = closingAlloc.items.map((a, i) => `<div class="field alloc-row">
       <input type="date" data-alloc="${i}" data-alloc-field="date" value="${esc(a.date)}">
       <input inputmode="decimal" class="alloc-hours" data-alloc="${i}" data-alloc-field="minutes" value="${L.formatAmount(a.minutes, 60, 2)}">
@@ -341,17 +354,27 @@ function updateClosing(fromAllocInput = false) {
   const cap = document.getElementById('close-capped');
   cap.textContent = c.capped;
   cap.hidden = !c.capped;
-  section.hidden = !c.need;
+  section.hidden = !c.need && !c.held;
   if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: c.last?.allocations ? c.last.allocations.map(a => ({ ...a })) : [], edited: !!c.last?.allocations?.length };
   if (c.need && !fromAllocInput && (closingAlloc.need !== c.need) && !closingAlloc.edited) {
-    closingAlloc.items = L.allocateCompensation(e, state.entries, y, mo, c.need) || [];
+    const result = L.allocateCompensation(e, state.entries, y, mo, c.need);
+    closingAlloc.items = result.items;
+    closingAlloc.error = result.error;
     closingAlloc.need = c.need;
     renderAllocList();
   } else if (c.need && !fromAllocInput && !document.querySelector('#alloc-list .alloc-row')) {
     renderAllocList();
   }
   const sum = closingAlloc.items.reduce((s, a) => s + (a.minutes || 0), 0);
-  set('alloc-sum', `${L.decimalHours(sum)} von ${L.decimalHours(c.need)} h`, sum === c.need ? '' : 'warn');
+  const small = c.held > 0;
+  if (small && closingAlloc.key === c.key && !document.querySelector('#alloc-list .alloc-row') && !closingAlloc.items.length) renderAllocList(true);
+  set('alloc-sum', small ? `${L.decimalHours(c.held)} h bleiben auf dem Konto` : `${L.decimalHours(sum)} von ${L.decimalHours(c.need)} h`, sum === c.need || small ? '' : 'warn');
+  const msg = document.getElementById('alloc-msg');
+  msg.hidden = !(small || (closingAlloc.error === 'days' && !closingAlloc.edited));
+  msg.className = 'row-text small warn';
+  msg.textContent = small
+    ? `Aufzustocken wären nur ${L.decimalHours(c.held)} h, also weniger als 2 Stunden. Dafür wird kein Tag erzeugt: Sie bleiben auf dem Überstundenkonto und werden nicht ausgezahlt. Mit „+ Tag“ kannst du selbst einen Tag eintragen.`
+    : 'Im Monat gibt es nicht genug freie Tage für die Verteilung (2 bis 13 h je Tag). Bitte Tage selbst eintragen oder weniger aufstocken.';
 }
 
 function closingData(e, m, c) {
@@ -961,13 +984,24 @@ const actions = {
   },
   'alloc-regen': () => { closingAlloc.edited = false; closingAlloc.need = -1; updateClosing(); },
   'alloc-add': () => {
-    const { m } = closingPage();
-    closingAlloc.items.push({ date: `${monthKey(m)}-01`, minutes: 0 });
+    const { e, m } = closingPage();
+    const c = readClosing(e, m);
+    const open = typeof c === 'string' ? 0 : (c.held || c.need) - closingAlloc.items.reduce((s, a) => s + (a.minutes || 0), 0);
+    if (closingAlloc.key !== (typeof c === 'string' ? '' : c.key)) closingAlloc = { key: c.key, need: -1, items: [], edited: true };
+    closingAlloc.items.push({ date: `${monthKey(m)}-01`, minutes: Math.max(0, open) });
     closingAlloc.edited = true;
     renderAllocList();
     updateClosing(true);
   },
   'alloc-remove': b => { closingAlloc.items.splice(Number(b.dataset.index), 1); closingAlloc.edited = true; renderAllocList(); updateClosing(true); },
+  'del-special': b => {
+    const x = state.specials.find(s => s.id === b.dataset.id);
+    if (!x || !confirm(`„${x.description}“ löschen? Die Verrechnung mit dem Überstundenkonto wird zurückgenommen.`)) return;
+    state.specials = state.specials.filter(s => s.id !== x.id);
+    state.overtime = state.overtime.filter(t => t.specialId !== x.id);
+    commit(`Sonderleistung „${x.description}“ gelöscht`);
+    render();
+  },
   'new-special': b => specialSheet(CTX, employerById(b.dataset.id), null, b.dataset.date),
   'edit-special': b => { const x = state.specials.find(s => s.id === b.dataset.id); specialSheet(CTX, employerById(x.employerId), x); },
   'closing-preview': () => previewClosing(),
