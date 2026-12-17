@@ -23,12 +23,13 @@ import {
   shiftMonth,
   timeRow,
   toast,
+  hoursMeter,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet } from './sheets.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.4';
+export const APP_VERSION = '0.9.5';
 
 let state;
 let loadFailed = false;
@@ -195,15 +196,8 @@ function viewEmployer(e) {
   const list = L.entriesInMonth(state.entries, e.id, now.year, now.month);
   const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
   const days = new Set(list.map(x => x.date)).size;
-  let stats = `<div class="stats"><div><b>${L.decimalHours(minutes)}</b><small>Stunden</small></div><div><b>${days}</b><small>Arbeitstage</small></div>`;
   const limit = L.monthLimitMinutes(e, now.year, now.month);
-  if (limit !== null) {
-    const over = minutes - limit;
-    stats += over > 0
-      ? `<div><b class="warn">+${L.decimalHours(over)}</b><small>über der Grenze</small></div>`
-      : `<div><b>${L.decimalHours(-over)}</b><small>bis zur Grenze</small></div>`;
-  }
-  stats += `</div>`;
+  let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`);
   const bal = L.overtimeBalance(e, state.overtime);
   if (e.payLater) {
     const wage = L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0;
