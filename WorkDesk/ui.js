@@ -540,10 +540,10 @@ export async function processSignature(file) {
   }
 }
 
-export function timeRow(name, label, value) {
+export function timeRow(name, label, value, step = 15) {
   return `<div class="field time-field"><span>${label}</span>
     <button type="button" class="step" data-shift="${name}" data-by="-15" aria-label="${label} 15 Minuten früher">−15</button>
-    ${timePicker(name, value, true)}
+    ${timePicker(name, value, true, step)}
     <button type="button" class="step" data-shift="${name}" data-by="15" aria-label="${label} 15 Minuten später">+15</button></div>`;
 }
 
@@ -552,10 +552,10 @@ export function timeRow(name, label, value) {
  * Mit ⌨ lässt sich auf das Ziffernfeld umschalten, um eine genaue Zeit zu tippen (9,5 → 9:30).
  * Der Wert steht im versteckten Feld `name` als HH:MM; Änderungen melden sich mit dem Ereignis „tpchange“.
  */
-export function timePicker(name, value, keyboard) {
+export function timePicker(name, value, keyboard, step = 15) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(value || '');
   const hh = m ? Number(m[1]) : null, mm = m ? Number(m[2]) : null;
-  const mins = [0, 15, 30, 45];
+  const mins = Array.from({ length: 60 / step }, (_, i) => i * step); // 00/15/30/45 oder jede Minute
   if (mm !== null && !mins.includes(mm)) mins.push(mm), mins.sort((a, b) => a - b);
   const opt = (v, sel) => `<option value="${v}" ${sel ? 'selected' : ''}>${String(v).padStart(2, '0')}</option>`;
   return `<span class="tp" data-tp="${name}"><input type="hidden" name="${name}" value="${m ? `${String(hh).padStart(2, '0')}:${m[2]}` : ''}">
