@@ -622,9 +622,12 @@ export function overviewPDF(jsPDF, d) {
     y = 44;
     doc.setFont('helvetica', 'bold').setFontSize(11).text('Monatsübersicht', mx, y);
     y += 3;
+    const wageSet = [...new Set(entries.map(e => e.wageCents || 0))];
+    const perMonth = wageSet.length > 1; // Stundenlohn wechselt: eigene Spalte
+    const wageOf = list => [...new Set(list.map(e => e.wageCents || 0))].map(w => L.formatAmount(w, 100, 2)).join(' / ');
     const mcols = travel
-      ? [['Monat', 32, 'left'], ['Einsätze', 18, 'right'], ['Stunden', 22, 'right'], ['Vergütung', 28, 'right'], ['km', 22, 'right'], ['Fahrtkosten', 28, 'right'], ['Gesamt', 30, 'right']]
-      : [['Monat', 50, 'left'], ['Einsätze', 26, 'right'], ['Stunden', 30, 'right'], ['Vergütung', 40, 'right']];
+      ? [['Monat', 30, 'left'], ['Einsätze', 16, 'right'], ...(perMonth ? [['€/h', 18, 'right']] : []), ['Stunden', 20, 'right'], ['Vergütung', 26, 'right'], ['km', 20, 'right'], ['Fahrtkosten', 26, 'right'], ['Gesamt', 28, 'right']]
+      : [['Monat', 50, 'left'], ['Einsätze', 26, 'right'], ...(perMonth ? [['€/h', 22, 'right']] : []), ['Stunden', 30, 'right'], ['Vergütung', 40, 'right']];
     const mw = mcols.reduce((s, c) => s + c[1], 0);
     x = mx;
     doc.setFontSize(8.5).setTextColor(90);
@@ -636,9 +639,9 @@ export function overviewPDF(jsPDF, d) {
       const list = entries.filter(e => L.parseDate(e.date).month === m);
       const s = k => list.reduce((a, e) => a + e[k], 0);
       const vals = list.length
-        ? [L.MONTH_NAMES[m - 1], String(list.length), L.decimalHours(s('minutes')), L.euro(s('pay')),
+        ? [L.MONTH_NAMES[m - 1], String(list.length), ...(perMonth ? [wageOf(list)] : []), L.decimalHours(s('minutes')), L.euro(s('pay')),
           s('kmTenths') ? km(s('kmTenths')) : '–', s('travel') ? L.euro(s('travel')) : '–', L.euro(s('pay') + s('travel'))]
-        : [L.MONTH_NAMES[m - 1], '–', '–', '–', '–', '–', '–'];
+        : [L.MONTH_NAMES[m - 1], '–', ...(perMonth ? ['–'] : []), '–', '–', '–', '–', '–'];
       doc.setTextColor(list.length ? 0 : 150);
       x = mx;
       mcols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + 4.9, a); x += w; });
@@ -646,7 +649,7 @@ export function overviewPDF(jsPDF, d) {
       doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, mx + mw, y).setDrawColor(0);
     }
     doc.setTextColor(0).setFont('helvetica', 'bold');
-    const tv = ['Jahr ' + d.year, String(entries.length), L.decimalHours(totals.minutes), L.euro(totals.pay), km(totals.km), L.euro(totals.travel), L.euro(totals.pay + totals.travel)];
+    const tv = ['Jahr ' + d.year, String(entries.length), ...(perMonth ? [''] : []), L.decimalHours(totals.minutes), L.euro(totals.pay), km(totals.km), L.euro(totals.travel), L.euro(totals.pay + totals.travel)];
     x = mx;
     doc.setLineWidth(0.4).line(mx, y, mx + mw, y);
     mcols.forEach(([, w, a], i) => { cellText(doc, tv[i], x, w, y + 5.2, a); x += w; });
@@ -661,8 +664,8 @@ export function overviewPDF(jsPDF, d) {
       const yy = 53 + i * 7, last = i === lines.length - 1;
       if (last) doc.setLineWidth(0.4).line(bx, yy - 4.6, bx + bw2, yy - 4.6);
       doc.setFont('helvetica', last ? 'bold' : 'normal').setFontSize(9.5);
-      cellText(doc, l, bx, bw2 - 30, yy, 'left', 0);
-      cellText(doc, v, bx + bw2 - 30, 30, yy, 'right', 0);
+      cellText(doc, l, bx, bw2 - 24, yy, 'left', 0);
+      cellText(doc, v, bx + bw2 - 24, 24, yy, 'right', 0);
     });
     doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
     const explain = [travel ? 'Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats.' : '', ...notes].filter(Boolean);
@@ -712,12 +715,17 @@ export function yearTablePDF(jsPDF, d) {
   doc.setFont('helvetica', 'bold').setFontSize(20).text(`${texts.title} ${d.year}`, mx, 22);
   doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
   doc.text(`${d.employer.name}${d.person ? ' · ' + d.person : ''}`, mx, 29);
-  const wageText = s.wages.length === 1 ? L.euro(s.wages[0]) : s.wages.length ? 'je Monat verschieden' : '–';
+  const wageText = s.wages.length === 1 ? L.euro(s.wages[0]) : s.wages.length ? s.wages.map(w => L.euro(w)).join(' / ') : '–';
   doc.setFontSize(8.5).setTextColor(110).text('Stundenlohn', W - mx, 18, { align: 'right' });
   doc.setFontSize(12).setTextColor(0).setFont('helvetica', 'bold').text(wageText, W - mx, 24, { align: 'right' });
   doc.setLineWidth(0.5).line(mx, 34, W - mx, 34);
 
-  const cols = [['Monat', 30, 'left'], ['Gearbeitet', 26, 'right'], ['Ausgezahlt', 26, 'right'], ['Überstunden', 28, 'right'], ['Bemerkung', 68, 'left']];
+  // Wechselt der Stundenlohn im Jahr, steht er als eigene Spalte bei jedem Monat.
+  const perMonth = s.wages.length > 1;
+  const cols = perMonth
+    ? [['Monat', 28, 'left'], ['Stundenlohn', 22, 'right'], ['Gearbeitet', 24, 'right'], ['Ausgezahlt', 24, 'right'], ['Überstunden', 26, 'right'], ['Bemerkung', 54, 'left']]
+    : [['Monat', 30, 'left'], ['Gearbeitet', 26, 'right'], ['Ausgezahlt', 26, 'right'], ['Überstunden', 28, 'right'], ['Bemerkung', 68, 'left']];
+  const c0 = perMonth ? 1 : 0; // Versatz der Zahlenspalten
   let y = 42, x = mx;
   doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
   cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y, a); x += w; });
@@ -730,20 +738,21 @@ export function yearTablePDF(jsPDF, d) {
     doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(m.worked || m.closed ? 0 : 150);
     cellText(doc, L.MONTH_NAMES[m.month - 1], x, cols[0][1], base, 'left'); x += cols[0][1];
     doc.setFont('helvetica', 'normal');
-    cellText(doc, m.worked || m.closed ? h(m.worked) : '–', x, cols[1][1], base, 'right'); x += cols[1][1];
+    if (perMonth) { cellText(doc, (m.worked || m.closed) && m.wage ? L.euro(m.wage) : '–', x, cols[1][1], base, 'right'); x += cols[1][1]; }
+    cellText(doc, m.worked || m.closed ? h(m.worked) : '–', x, cols[c0 + 1][1], base, 'right'); x += cols[c0 + 1][1];
     if (m.closed) {
-      cellText(doc, h(m.paid), x, cols[2][1], base, 'right'); x += cols[2][1];
+      cellText(doc, h(m.paid), x, cols[c0 + 2][1], base, 'right'); x += cols[c0 + 2][1];
       doc.setFont('helvetica', 'bold');
-      cellText(doc, signed(m.overtime), x, cols[3][1], base, 'right'); x += cols[3][1];
+      cellText(doc, signed(m.overtime), x, cols[c0 + 3][1], base, 'right'); x += cols[c0 + 3][1];
       doc.setFont('helvetica', 'normal');
     } else {
       doc.setTextColor(150);
-      cellText(doc, m.worked ? 'offen' : '–', x, cols[2][1], base, 'right'); x += cols[2][1];
-      cellText(doc, m.worked ? 'offen' : '–', x, cols[3][1], base, 'right'); x += cols[3][1];
+      cellText(doc, m.worked ? 'offen' : '–', x, cols[c0 + 2][1], base, 'right'); x += cols[c0 + 2][1];
+      cellText(doc, m.worked ? 'offen' : '–', x, cols[c0 + 3][1], base, 'right'); x += cols[c0 + 3][1];
       doc.setTextColor(0);
     }
     doc.setFontSize(8.5);
-    cellText(doc, m.note, x, cols[4][1], base, 'left');
+    cellText(doc, m.note, x, cols[c0 + 4][1], base, 'left');
     y += rh;
     doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, W - mx, y).setDrawColor(0);
   }
@@ -751,7 +760,7 @@ export function yearTablePDF(jsPDF, d) {
   const totalRow = (label, vals, bold, size) => {
     x = mx;
     doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size);
-    [label, ...vals].forEach((v, i) => { cellText(doc, v, x, cols[i][1], y + 5.6, cols[i][2]); x += cols[i][1]; });
+    [label, ...(perMonth ? [''] : []), ...vals].forEach((v, i) => { cellText(doc, v, x, cols[i][1], y + 5.6, cols[i][2]); x += cols[i][1]; });
     y += 8.2;
   };
   doc.setLineWidth(0.6).line(mx, y, W - mx, y);
@@ -773,6 +782,7 @@ export function yearTablePDF(jsPDF, d) {
   doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
   const notes = [
     'Überstunden = gearbeitete minus ausgezahlte Stunden des abgeschlossenen Monats. Negative Werte sind Ausgleich aus dem Überstundenkonto.',
+    perMonth ? 'Der Stundenlohn hat sich im Jahr geändert. Die Euro-Werte sind mit dem Stundenlohn des jeweiligen Monats gerechnet.' : '',
     s.corrections ? `Manuelle Korrekturen am Überstundenkonto ${d.year}: ${(s.corrections > 0 ? '+' : '') + L.hours(s.corrections)}.` : '',
     s.months.some(m => m.worked && !m.closed) ? '„offen“: Monat ist noch nicht abgeschlossen.' : '',
     ...noteLines(texts.notes),
