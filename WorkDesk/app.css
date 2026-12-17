@@ -269,3 +269,8 @@ table.grid.summary tbody tr:nth-child(even) td { background: var(--row-alt); }
 .box.on { background: var(--accent); box-shadow: inset 0 0 0 4px var(--accent), inset 0 0 0 6px #fff; }
 .btn.primary.tint { background: color-mix(in srgb, var(--accent) 16%, var(--card)); color: var(--accent); }
 table.grid td.note { word-break: normal; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; }
+.stamp-box { padding: 10px 0 6px; }
+.stamp-box .btn { margin: 10px 0 14px; }
+.stamp-box .btn.big { padding: 24px; font-size: 22px; border-radius: 16px; }
+.stamp-box .btn:not(.big):not(.subtle) { padding: 16px; font-size: 18px; }
+.stamp-box .row-text { padding-top: 4px; }
