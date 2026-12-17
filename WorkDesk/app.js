@@ -25,9 +25,9 @@ import {
   toast,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet } from './sheets.js';
-import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable } from './views.js';
+import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable, viewYearReport } from './views.js';
 
-export const APP_VERSION = '0.6.1';
+export const APP_VERSION = '0.7';
 
 let state;
 let loadFailed = false;
@@ -146,6 +146,7 @@ function viewHome() {
   }).join('');
   html += section('Arbeitgeber', (list || '<p class="row-text muted">Noch keiner angelegt.</p>')
     + `<button class="list-row plain accent" data-action="new-employer">+ Arbeitgeber hinzufügen</button>`);
+  html += `<a class="btn" href="#/auswertung/${now.year}">Jahresauswertung ${now.year}</a>`;
   html += backupSection();
   return html;
 }
@@ -281,14 +282,18 @@ function paidFromInputs(c) {
 
 function readClosing(e, m) {
   const b = closingBase(S(), e, m);
-  const paid = paidFromInputs(b);
+  const raw = paidFromInputs(b);
+  let paid = raw === null ? null : L.floorQuarter(raw);
+  let capped = '';
+  if (paid !== null && b.limit !== null && paid > b.limit) { paid = b.limit; capped = `Auf die Monatsgrenze von ${L.decimalHours(b.limit)} h begrenzt.`; }
+  else if (paid !== null && paid !== raw) capped = `Auf ${L.decimalHours(paid)} h abgerundet (volle Viertelstunden).`;
   if (paid === null) return document.getElementById('closing').dataset.mode === 'euro'
     ? 'Bitte den Betrag in Euro als Zahl eintragen (und einen Stundenlohn hinterlegen).'
     : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
   const diff = b.worked - paid;
   const need = Math.max(0, -diff);
   return {
-    ...b, paid, diff, after: b.before + diff, need,
+    ...b, paid, diff, after: b.before + diff, need, capped,
     allocations: need ? closingAlloc.items.filter(a => a.date && a.minutes > 0).map(a => ({ date: a.date, minutes: a.minutes })) : [],
     credited: paid === 0 && b.worked > 0,
     note: document.getElementById('close-note')?.value.trim() || '',
@@ -333,6 +338,9 @@ function updateClosing(fromAllocInput = false) {
   set('close-diff', c.diff ? `${c.diff > 0 ? '+' : ''}${L.hours(c.diff)} ${c.diff > 0 ? 'aufs Konto' : 'vom Konto'}` : '±0', c.diff < 0 ? 'negative' : '');
   set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : '');
   document.getElementById('close-credit').hidden = !c.credited;
+  const cap = document.getElementById('close-capped');
+  cap.textContent = c.capped;
+  cap.hidden = !c.capped;
   section.hidden = !c.need;
   if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: c.last?.allocations ? c.last.allocations.map(a => ({ ...a })) : [], edited: !!c.last?.allocations?.length };
   if (c.need && !fromAllocInput && (closingAlloc.need !== c.need) && !closingAlloc.edited) {
@@ -391,18 +399,19 @@ async function previewClosing() {
   if (err) return toast(err, true);
   const jsPDF = await loadJsPDF();
   const d = closingData(e, m, c);
-  openViewer({ title: `Vorschau ${monthTitle(m)}`, blob: R.buildPDF(jsPDF, d).output('blob'), fileName: R.reportFileName(d, 'pdf') });
+  const bytes = new Uint8Array(R.buildPDF(jsPDF, d).output('arraybuffer'));
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const viewer = openViewer({
+    title: `Vorschau ${monthTitle(m)}`, blob, fileName: R.reportFileName(d, 'pdf'),
+    action: { label: 'Abrechnen', onClick: () => finishClosing(e, m, c, d, bytes, blob, viewer) },
+  });
 }
 
-async function finishClosing() {
-  const { e, m } = closingPage();
-  const c = readClosing(e, m);
-  if (typeof c === 'string') return toast(c, true);
-  const err = checkAllocations(c, m);
-  if (err) return toast(err, true);
-  const jsPDF = await loadJsPDF();
-  const d = closingData(e, m, c);
-  const bytes = new Uint8Array(R.buildPDF(jsPDF, d).output('arraybuffer'));
+/**
+ * Abrechnen: alles ohne Warten buchen, dann sofort das Teilen-Fenster öffnen
+ * (iOS erlaubt Teilen nur direkt nach dem Tippen). Das PDF wird danach im Hintergrund gespeichert.
+ */
+function finishClosing(e, m, c, d, bytes, blob, viewer) {
   const version = (c.last?.version || 0) + 1;
   const now = new Date().toISOString();
   const report = {
@@ -411,11 +420,6 @@ async function finishClosing() {
     allocations: c.allocations, credited: c.credited,
     fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
   };
-  try {
-    await store.set(`pdf:${report.id}`, bytes);
-  } catch (err2) {
-    return toast('Das PDF konnte nicht gespeichert werden: ' + err2.message, true);
-  }
   pdfCache.set(report.id, bytes);
   state.overtime = state.overtime.filter(t => t.reportKey !== c.key);
   if (c.diff) {
@@ -427,10 +431,12 @@ async function finishClosing() {
   state.reports.push(report);
   closingAlloc = { key: '', need: -1, items: [], edited: false };
   closingDrafts.delete(`${e.id}:${monthKey(m)}`);
-  commit(`Abrechnung ${monthTitle(m)} abgeschlossen`);
   viewMonth = m;
+  viewer.setShare(blob, report.fileName, `${monthTitle(m)} · abgerechnet`);
+  shareFile(blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+  commit(`Abrechnung ${monthTitle(m)}`);
   location.hash = `#/a/${e.id}`;
-  openViewer({ title: `${monthTitle(m)} · abgeschlossen`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
+  store.set(`pdf:${report.id}`, bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
 }
 
 // ---------- Sonderleistungen ----------
@@ -464,12 +470,12 @@ function rowAttrs(e) {
 
 const checkCell = e => (selectMode ? `<td class="check"><span class="box ${selected.has(e.id) ? 'on' : ''}"></span></td>` : '');
 
-function viewMonthTable(e, m) {
+function viewMonthTable(e, m, fromClosing = false) {
   const travel = e.travelEnabled || state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
   const list = L.entriesInMonth(state.entries, e.id, m.year, m.month);
   const prev = shiftMonth(m, -1), next = shiftMonth(m, 1);
   let html = header({
-    back: { href: `#/a/${e.id}`, label: e.name },
+    back: fromClosing ? { href: `#/a/${e.id}/abschluss/${monthKey(m)}`, label: 'Abrechnung' } : { href: `#/a/${e.id}`, label: e.name },
     title: `<a class="arrow" href="#/a/${e.id}/monat/${monthKey(prev)}" aria-label="Vormonat">‹</a>${monthTitle(m)}<a class="arrow" href="#/a/${e.id}/monat/${monthKey(next)}" aria-label="Nächster Monat">›</a>`,
     right: `<button class="pill-btn" data-action="toggle-select-mode">${selectMode ? 'Fertig' : 'Auswählen'}</button>`,
   });
@@ -556,7 +562,7 @@ function render() {
   else if (e && sub === 'monat' && /^\d{4}-\d{2}$/.test(arg || '')) {
     const [y, m] = arg.split('-').map(Number);
     viewMonth = { year: y, month: m };
-    html = viewMonthTable(e, viewMonth);
+    html = viewMonthTable(e, viewMonth, route()[4] === 'abschluss');
   } else if (e && sub === 'abschluss' && /^\d{4}-\d{2}$/.test(arg || '')) {
     const [y, m] = arg.split('-').map(Number);
     html = viewClosing(S(), e, { year: y, month: m });
@@ -565,6 +571,7 @@ function render() {
     html = viewYearTable(e, viewYear);
   } else if (e) html = viewEmployer(e);
   else if (page === 'einstellungen') html = viewSettings(S());
+  else if (page === 'auswertung' && /^\d{4}$/.test(id || '')) html = viewYearReport(S(), Number(id));
   else html = viewHome();
   main.innerHTML = html;
   restoreClosingDraft();
@@ -926,7 +933,6 @@ const actions = {
   'new-special': b => specialSheet(CTX, employerById(b.dataset.id), null, b.dataset.date),
   'edit-special': b => { const x = state.specials.find(s => s.id === b.dataset.id); specialSheet(CTX, employerById(x.employerId), x); },
   'closing-preview': () => previewClosing(),
-  'closing-finish': () => finishClosing(),
   'open-report': b => openArchived(b.dataset.id),
   'month-prev': () => { viewMonth = shiftMonth(viewMonth, -1); render(); },
   'month-next': () => { viewMonth = shiftMonth(viewMonth, 1); render(); },
