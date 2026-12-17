@@ -389,6 +389,7 @@ export function sauerwaldPDF(jsPDF, d) {
     if (a) {
       doc.setFontSize(10);
       cellText(doc, ALLOC_NOTE, xs[1], xs[2] - xs[1], y);
+      if (a.start) { cellText(doc, L.shortTime(a.start), xs[2], xs[3] - xs[2], y); cellText(doc, L.shortTime(a.end), xs[3], xs[4] - xs[3], y); }
       cellText(doc, L.decimalHours(a.minutes), xs[4], xs[5] - xs[4], y);
       continue;
     }
@@ -483,7 +484,7 @@ export function monthlyPDF(jsPDF, d) {
     cellText(doc, L.WEEKDAYS_SHORT[wd], x, cols[1][1], y, 'left'); x += cols[1][1];
     doc.setTextColor(0);
     if (a) {
-      const vals = [ALLOC_NOTE, '', '', '', L.decimalHours(a.minutes)];
+      const vals = [ALLOC_NOTE, a.start ? L.shortTime(a.start) : '', a.end ? L.shortTime(a.end) : '', '–', L.decimalHours(a.minutes)];
       cols.slice(2).forEach(([, w, al], i) => { cellText(doc, vals[i], x, w, y, al); x += w; });
     } else if (e) {
       const vals = [e.notes.join('; '), L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(e.minutes)];

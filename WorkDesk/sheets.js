@@ -194,7 +194,7 @@ export function customPaidSheet(b, apply) {
       const value = L.parseAmount(form.elements.value.value, mode === 'euro' ? 100 : 60);
       const out = form.querySelector('#custom-result');
       if (value === null || form.elements.value.value.trim() === '' || (mode === 'euro' && !b.wage)) { out.textContent = '–'; return; }
-      let min = L.floorQuarter(mode === 'euro' ? Math.floor(value * 60 / b.wage) : value);
+      let min = L.floorUnit(mode === 'euro' ? Math.floor(value * 60 / b.wage) : value, b.unit);
       if (b.limit !== null) min = Math.min(min, b.limit);
       out.textContent = `${L.decimalHours(min)} h · ${L.euro(L.payCents(min, b.wage))}`;
     };
