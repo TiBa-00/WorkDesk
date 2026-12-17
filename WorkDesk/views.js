@@ -96,7 +96,7 @@ export function viewClosing(S, e, m) {
       <div id="alloc-list"></div>
       <div class="row"><span>Summe</span><b id="alloc-sum">–</b></div>
       <div class="btn-row"><button class="btn slim" data-action="alloc-regen">Neu verteilen</button><button class="btn slim" data-action="alloc-add">+ Tag</button></div></div>
-      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, je Tag 2 bis ${dh(Math.min(780, e.allocationMaxMinutes || 480))} h in Viertelstunden. Im Stundenzettel stehen sie als „Überstundenverrechnung“, ohne Uhrzeit.</p></section>`;
+      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, je Tag 2 bis ${dh(Math.min(780, e.allocationMaxMinutes || 480))} h in Viertelstunden, zufällig ungleich verteilt („Neu verteilen“ würfelt neu). Im Stundenzettel stehen sie als „Überstundenverrechnung“, ohne Uhrzeit.</p></section>`;
 
   html += section('Sonderleistungen in diesem Monat',
     (specials.map(x => `<div class="row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button><span class="grow">${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="negative nowrap">-${L.hours(x.minutes)}</span></div>`).join('')

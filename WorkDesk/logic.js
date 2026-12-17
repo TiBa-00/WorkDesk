@@ -453,7 +453,7 @@ export const ALLOC_MAX = 780;
  * Je Tag 2–13 h (höchstens die Einstellung des Arbeitgebers), gleichmäßig in Viertelstunden.
  * Ergebnis: { items: [{date, minutes}], error: null | 'small' (unter 2 h) | 'days' (zu wenig freie Tage) }.
  */
-export function allocateCompensation(employer, entries, year, month, minutes) {
+export function allocateCompensation(employer, entries, year, month, minutes, random = Math.random) {
   if (minutes <= 0) return { items: [], error: null };
   if (minutes < ALLOC_MIN) return { items: [], error: 'small' };
   const busy = new Set(entries.filter(e => e.employerId === employer.id).map(e => e.date));
@@ -467,11 +467,42 @@ export function allocateCompensation(employer, entries, year, month, minutes) {
   days.sort((a, b) => a.rank - b.rank || a.iso.localeCompare(b.iso));
   const count = Math.ceil(minutes / max);
   if (days.length < count) return { items: [], error: 'days' };
-  const quarters = Math.floor(minutes / 15);
-  const rest = minutes - quarters * 15;
-  const base = Math.floor(quarters / count), extra = quarters % count;
-  const items = days.slice(0, count).map((day, i) => ({ date: day.iso, minutes: (base + (i < extra ? 1 : 0)) * 15 + (i === count - 1 ? rest : 0) }));
+  const amounts = splitUneven(Math.floor(minutes / 15), count, ALLOC_MIN / 15, Math.floor(max / 15), random);
+  const rest = minutes % 15;
+  const items = days.slice(0, count).map((day, i) => ({ date: day.iso, minutes: amounts[i] * 15 }));
+  if (rest) items.reduce((m, x) => (x.minutes < m.minutes ? x : m)).minutes += rest; // Rest unter 15 min auf den kleinsten Tag
   return { items: items.sort((a, b) => a.date.localeCompare(b.date)), error: null };
+}
+
+/**
+ * Teilt `total` Viertelstunden zufällig und bewusst ungleichmäßig auf `count` Tage (je lo…hi).
+ * Es wird mehrmals gewürfelt; bevorzugt eine Verteilung, in der sich alle Tage um mindestens 30 Minuten unterscheiden.
+ */
+export function splitUneven(total, count, lo, hi, random = Math.random) {
+  if (count <= 1) return [total];
+  let best = null;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const weights = Array.from({ length: count }, () => 0.35 + random() * 1.3);
+    const sumW = weights.reduce((a, b) => a + b, 0);
+    const free = total - count * lo;
+    const parts = weights.map(w => Math.min(hi, lo + Math.floor(free * w / sumW)));
+    let left = total - parts.reduce((a, b) => a + b, 0);
+    for (let guard = 0; left > 0 && guard < 10000; guard++) {
+      const i = Math.floor(random() * count);
+      if (parts[i] < hi) { parts[i]++; left--; }
+    }
+    if (left > 0) continue;
+    const distinct = new Set(parts).size;
+    const sorted = [...parts].sort((a, b) => a - b);
+    const gap = Math.min(...sorted.slice(1).map((v, i) => v - sorted[i])); // kleinster Abstand zwischen zwei Tagen
+    if (!best || distinct > best.distinct || (distinct === best.distinct && gap > best.gap)) best = { parts, distinct, gap };
+    if (distinct === count && gap >= 2) break; // mindestens 30 min Unterschied
+  }
+  if (best && best.distinct === 1) { // alle gleich: eine Stunde verschieben, wenn die Grenzen es erlauben
+    const p = best.parts, shift = Math.min(4, p[0] - lo, hi - p[1]);
+    if (shift > 0) { p[0] -= shift; p[1] += shift; }
+  }
+  return best.parts;
 }
 
 export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', money: 'Geldzahlung / Vorschuss', other: 'Sonstiges' };
