@@ -218,3 +218,10 @@ table.grid.summary td { vertical-align: middle; }
 .stats.boxed { margin-top: 10px; }
 .stats.boxed b { font-size: 20px; }
 .card-foot.warn { color: var(--warn); }
+.alloc-row { gap: 8px; }
+.alloc-row input[type=date] { flex: 1; text-align: left; }
+.alloc-row .alloc-hours { flex: 0 0 64px; text-align: right; background: var(--field); border-radius: 8px; padding: 6px 8px; }
+.hint-credit { background: #fff1b8; color: #5c4600; border-radius: 10px; padding: 10px 12px !important; margin: 8px 0 !important; border-top: 0 !important; }
+.card > .segmented:first-child { margin-top: 12px; }
+a.pill-btn { text-decoration: none; }
+[data-paid-input][hidden], #alloc-section[hidden], .hint-credit[hidden] { display: none !important; }

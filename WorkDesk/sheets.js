@@ -1,0 +1,172 @@
+// Eingabefenster: Werte ab Monat, Überstundenkonto, Sonderleistungen.
+// ctx = { state, commit(label), render() } aus app.js.
+import * as L from './logic.js';
+import {
+  MONTHS,
+  esc,
+  monthTitle,
+  openSheet,
+  hoursFields,
+  readHours,
+} from './ui.js';
+
+export function specialSheet(ctx, e, existing, presetDate) {
+  const v = existing || { date: presetDate || L.dateKey(new Date()), description: '', amountCents: 0, kind: 'goods', offset: true, note: '' };
+  const form = openSheet({
+    title: existing ? 'Sonderleistung bearbeiten' : 'Sonderleistung erfassen', submitLabel: 'Sichern',
+    body: `<div class="card">
+        <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label>
+        <label class="field"><span>Beschreibung</span><input name="description" value="${esc(v.description)}" placeholder="z. B. Tablet gekauft" autocomplete="off"></label>
+        <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(v.amountCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
+        <label class="field"><span>Art</span><select name="kind">${Object.entries(L.SPECIAL_KINDS).map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="row"><span>Mit Überstundenkonto verrechnen</span><input type="checkbox" class="switch" name="offset" ${v.offset ? 'checked' : ''}></label>
+        <div class="row"><span>Entspricht</span><b id="special-hours">–</b></div>
+        <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="optional" autocomplete="off"></label></div>
+      <p class="card-foot">Stundenwert = Betrag ÷ Stundenlohn des Monats. Ob eine Sachleistung steuerlich anders zu behandeln ist, prüft WorkDesk nicht.</p>
+      ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Sonderleistung löschen</button>' : ''}`,
+    onSubmit: f => {
+      const el = f.elements;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(el.date.value)) return 'Bitte ein Datum wählen.';
+      const description = el.description.value.trim();
+      if (!description) return 'Bitte eine Beschreibung eintragen.';
+      const amountCents = L.parseAmount(el.amount.value, 100);
+      if (!amountCents) return 'Bitte einen Betrag größer 0 eintragen.';
+      const p = L.parseDate(el.date.value);
+      const wage = L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0;
+      const offset = el.offset.checked;
+      if (offset && !wage) return `Für ${MONTHS[p.month - 1]} ${p.year} ist kein Stundenlohn hinterlegt.`;
+      const item = existing ? ctx.state.specials.find(x => x.id === existing.id) : { id: L.uuid(), employerId: e.id, createdAt: new Date().toISOString() };
+      Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? L.specialMinutes(amountCents, wage) : 0, note: el.note.value.trim() });
+      if (!existing) ctx.state.specials.push(item);
+      ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== item.id);
+      if (offset) ctx.state.overtime.push({ id: L.uuid(), employerId: e.id, date: item.date, minutes: -item.minutes, kind: 'special', specialId: item.id, reportKey: null, note: `Sonderleistung: ${description}`, createdAt: new Date().toISOString() });
+      ctx.commit(`Sonderleistung „${description}“`);
+      ctx.render();
+    },
+  });
+  const update = () => {
+    const el = form.elements;
+    const cents = L.parseAmount(el.amount.value, 100);
+    const p = /^\d{4}-\d{2}-\d{2}$/.test(el.date.value) ? L.parseDate(el.date.value) : null;
+    const wage = p ? L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0 : 0;
+    const out = form.querySelector('#special-hours');
+    out.textContent = !el.offset.checked ? 'nicht verrechnet' : cents && wage ? `-${L.hours(L.specialMinutes(cents, wage))} bei ${L.euro(wage)}/h` : '–';
+  };
+  update();
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
+    if (!confirm(`„${existing.description}“ löschen? Die Verrechnung mit dem Überstundenkonto wird rückgängig gemacht.`)) return;
+    ctx.state.specials = ctx.state.specials.filter(x => x.id !== existing.id);
+    ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== existing.id);
+    ctx.commit('Sonderleistung gelöscht');
+    document.getElementById('sheet').close();
+    ctx.render();
+  });
+}
+
+
+export function monthSheet(ctx, employer, existing) {
+  const start = existing ? { year: existing.year, month: existing.month } : L.displayMonth(new Date());
+  const src = existing || L.settingsFor(employer, start.year, start.month);
+  const kind = src?.limitKind || 'earnings';
+  const monthOpts = MONTHS.map((n, i) => `<option value="${i + 1}" ${i + 1 === start.month ? 'selected' : ''}>${n}</option>`).join('');
+  let yearOpts = '';
+  for (let y = 2026; y <= 2040; y++) yearOpts += `<option ${y === start.year ? 'selected' : ''}>${y}</option>`;
+  const dis = existing ? 'disabled' : '';
+
+  let body = `<h2 class="card-title">Gültig ab</h2><div class="card">
+      <label class="field"><span>Monat</span><select name="month" ${dis}>${monthOpts}</select></label>
+      <label class="field"><span>Jahr</span><select name="year" ${dis}>${yearOpts}</select></label></div>
+    <h2 class="card-title">Werte</h2><div class="card">
+      <label class="field"><span>Stundenlohn €</span><input name="wage" inputmode="decimal" placeholder="z. B. 13,90" value="${src ? L.formatAmount(src.hourlyWageCents, 100, 2) : ''}"></label>`;
+  if (employer.monthlyLimitEnabled) {
+    body += `<label class="field"><span>Grenze nach</span><select name="limitKind"><option value="earnings" ${kind === 'earnings' ? 'selected' : ''}>Verdienst (€)</option><option value="hours" ${kind === 'hours' ? 'selected' : ''}>Stunden</option></select></label>
+      <label class="field"><span>Grenze</span><input name="limit" inputmode="decimal" placeholder="€ oder Stunden" value="${src ? L.formatAmount(src.limitValue, kind === 'earnings' ? 100 : 60, 2) : ''}"></label>`;
+  }
+  if (employer.travelEnabled) {
+    body += `<label class="field"><span>€ pro km</span><input name="rate" inputmode="decimal" placeholder="z. B. 0,30" value="${src ? L.formatAmount(src.kilometerRateMillis, 1000, 3) : ''}"></label>`;
+  }
+  body += `</div>`;
+  if (existing) body += `<button type="button" class="btn danger-text" data-sheet-delete>Diesen Eintrag löschen</button>`;
+
+  const form = openSheet({
+    title: existing ? 'Werte korrigieren' : 'Neue Werte', submitLabel: 'Sichern',
+    body,
+    onSubmit: f => {
+      const el = f.elements;
+      const limitKind = el.limitKind ? el.limitKind.value : kind;
+      const wage = L.parseAmount(el.wage.value, 100);
+      const limit = el.limit ? L.parseAmount(el.limit.value, limitKind === 'earnings' ? 100 : 60) : (src?.limitValue ?? 0);
+      const rate = el.rate ? L.parseAmount(el.rate.value, 1000) : (src?.kilometerRateMillis ?? 0);
+      if (!(wage > 0) || limit === null || rate === null) return 'Bitte einen Stundenlohn größer 0 eingeben und die Zahlen prüfen.';
+      const year = existing ? existing.year : Number(el.year.value);
+      const month = existing ? existing.month : Number(el.month.value);
+      let target = existing || employer.monthSettings.find(m => m.year === year && m.month === month);
+      if (!target) {
+        target = { ...L.DEFAULT_MONTH, year, month };
+        employer.monthSettings.push(target);
+      }
+      Object.assign(target, { hourlyWageCents: wage, limitKind, limitValue: limit, kilometerRateMillis: rate, updatedAt: new Date().toISOString() });
+      ctx.commit(`Werte ab ${monthTitle({ year, month })}`);
+      ctx.render();
+    },
+  });
+  form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
+    if (!confirm(`Werte ab ${monthTitle(existing)} löschen?`)) return;
+    employer.monthSettings = employer.monthSettings.filter(m => m !== existing);
+    ctx.commit(`Werte ab ${monthTitle(existing)} gelöscht`);
+    document.getElementById('sheet').close();
+    ctx.render();
+  });
+}
+
+
+export function overtimeSheet(ctx, emp, mode) {
+  const bal = L.overtimeBalance(emp, ctx.state.overtime);
+  if (mode === 'opening') {
+    openSheet({
+      title: 'Anfangsbestand', submitLabel: 'Sichern',
+      body: `<div class="card">${hoursFields(emp.openingOvertimeMinutes < 0 ? 'minus' : 'plus', emp.openingOvertimeMinutes, ['Guthaben', 'Minusstunden'])}
+        <label class="field"><span>Quelle</span><input name="note" value="${esc(emp.openingOvertimeNote)}" placeholder="z. B. Liste 2026" autocomplete="off"></label></div>
+        <p class="card-foot">Stand zum 01.01.2027, z. B. aus deiner handschriftlichen Liste.</p>`,
+      onSubmit: f => {
+        const value = readHours(f.elements);
+        if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
+        emp.openingOvertimeMinutes = value;
+        emp.openingOvertimeNote = f.elements.note.value.trim();
+        ctx.commit('Anfangsbestand geändert');
+        ctx.render();
+      },
+    });
+    return;
+  }
+  const setMode = mode === 'set';
+  openSheet({
+    title: setMode ? 'Kontostand festlegen' : 'Korrektur buchen', submitLabel: 'Sichern',
+    body: `${setMode ? `<p class="card-foot">Aktueller Kontostand: <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></p>` : ''}
+      <div class="card">
+      <label class="field"><span>Datum</span><input type="date" name="date" value="${L.dateKey(new Date())}"></label>
+      ${hoursFields('plus', 0, setMode ? ['Guthaben', 'Minusstunden'] : ['Plus (dazu)', 'Minus (abziehen)'])}
+      <label class="field"><span>Notiz</span><input name="note" placeholder="${setMode ? 'optional' : 'z. B. Ausgleich besprochen'}" autocomplete="off"></label></div>`,
+    onSubmit: f => {
+      const el = f.elements;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(el.date.value)) return 'Bitte ein Datum wählen.';
+      const value = readHours(el);
+      if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
+      let minutes = value;
+      let note = el.note.value.trim();
+      if (setMode) {
+        minutes = value - bal;
+        if (minutes === 0) return 'Der Kontostand ist bereits so.';
+        note = note || `Stand festgelegt auf ${L.hours(value)}`;
+      } else if (minutes === 0) {
+        return 'Bitte Stunden oder Minuten eintragen.';
+      }
+      ctx.state.overtime.push({ id: L.uuid(), employerId: emp.id, date: el.date.value, minutes, note, createdAt: new Date().toISOString() });
+      ctx.commit(setMode ? 'Kontostand festgelegt' : 'Überstunden korrigiert');
+      ctx.render();
+    },
+  });
+}
+

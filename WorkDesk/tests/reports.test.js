@@ -59,10 +59,21 @@ test('Überstundennachweis als eigene Seite', async () => {
   const { jsPDF } = await import('/tmp/wd/npm/node_modules/jspdf/dist/jspdf.node.js');
   const { s, sauer } = sample();
   const d = R.reportData(s, sauer, 2027, 1, false);
-  d.overtime = { before: 600, written: 120, taken: 300, after: 420, wageCents: 1700, date: '2027-01-31', note: 'Stunden über der Monatsgrenze' };
+  d.allocations = [{ date: '2027-01-09', minutes: 480 }, { date: '2027-01-16', minutes: 300 }];
+  d.overtime = { before: 5025, after: 5025 - 780 - 4800, worked: 1425, paid: 1425 + 780, wageCents: 1700, allocations: d.allocations,
+    specials: [{ description: 'Tablet', amountCents: 81600, minutes: 4800 }], carryIn: 5025,
+    history: [{ month: 1, change: -5580, balance: -555 }], remark: 'Tablet über das Konto verrechnet' };
   const doc = R.buildPDF(jsPDF, d);
   assert.equal(doc.getNumberOfPages(), 2);
   writeFileSync('/tmp/wd/pdfcheck-overtime.pdf', new Uint8Array(doc.output('arraybuffer')));
+  const c = R.reportData(s, sauer, 2027, 1, false);
+  c.credited = true;
+  c.overtime = { before: -600, after: 825, worked: 1425, paid: 0, wageCents: 1700, credited: true, carryIn: -600, history: [] };
+  writeFileSync('/tmp/wd/pdfcheck-credited.pdf', new Uint8Array(R.buildPDF(jsPDF, c).output('arraybuffer')));
+  const m = R.reportData(s, s.employers[1], 2027, 1, false);
+  m.entries = d.entries.map(e => ({ ...e, employerId: s.employers[1].id }));
+  m.allocations = d.allocations; m.wageCents = 1700;
+  writeFileSync('/tmp/wd/pdfcheck-monthly-alloc.pdf', new Uint8Array(R.buildPDF(jsPDF, m).output('arraybuffer')));
 });
 
 test('Jahresübersicht aus Abschlüssen (wie Numbers-Tabelle)', async () => {

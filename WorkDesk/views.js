@@ -44,34 +44,58 @@ export function viewClosing(S, e, m) {
   if (b.list.some(x => !x.note)) checks.push(['Mindestens ein Eintrag hat keine Bemerkung.', true]);
   const sig = S.state.settings.signature;
   const dh = L.decimalHours;
+  const specials = S.state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
 
-  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: `Abrechnung ${monthTitle(m)}` });
+  let html = header({
+    back: { href: `#/a/${e.id}`, label: e.name },
+    title: `Abrechnung ${monthTitle(m)}`,
+    right: `<a class="pill-btn" href="#/a/${e.id}/monat/${monthKey(m)}">Tabelle</a>`,
+  });
   if (b.last) html += `<div class="banner">Bereits abgeschlossen am ${fmtDateTime(b.last.createdAt)} (Version ${b.last.version}). Ein neuer Abschluss erstellt Version ${b.last.version + 1}, die alte bleibt im Archiv.</div>`;
-  html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}">`;
+  html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}" data-mode="hours">`;
   html += section('Prüfung', checks.length ? checks.map(([t, w]) => `<p class="row-text ${w ? 'warn' : ''}">${t}</p>`).join('') : '<p class="row-text"><span class="ok">✓</span> Alles vollständig.</p>');
-  html += section('Stunden',
+  html += section('Monat',
     row('Gearbeitet', `${dh(b.worked)} h · ${b.list.length} Einträge`)
-    + (b.limit !== null ? row('Monatsgrenze', `${dh(b.limit)} h`) : '')
+    + (b.limit !== null ? row('Monatsgrenze', `${dh(b.limit)} h (≙ ${L.euro(L.payCents(b.limit, b.wage))})`) : '')
     + row('Stundenlohn', L.euro(b.wage))
-    + `<label class="field"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
-       <div class="chips small"><button class="chip plain" data-action="set-paid" data-min="${b.worked}">Gearbeitet: ${dh(b.worked)}</button>
-       ${b.limit !== null ? `<button class="chip plain" data-action="set-paid" data-min="${b.limit}">Bis zur Grenze: ${dh(b.limit)}</button>` : ''}</div>
-       <div class="row"><span>Betrag</span><b id="close-amount">–</b></div>`,
-    'Ausgezahlt = Stunden, die mit dieser Abrechnung vergütet werden. Mehr gearbeitet als ausgezahlt → Überstunden aufs Konto. Mehr ausgezahlt als gearbeitet → Ausgleich vom Konto.');
-  html += section('Überstundenkonto',
-    row('Stand vorher', L.hours(b.before), otClass(b.before))
-    + `<div class="row"><span>Diesen Monat</span><b id="close-diff">–</b></div>
-       <div class="row"><b>Stand danach</b><b id="close-after">–</b></div>
-       <label class="field stack"><span>Bemerkung zum Monat</span><input id="close-note" value="${esc(b.last?.note || '')}" placeholder="z. B. Thermomix gekauft (=80 h)" autocomplete="off"></label>`,
-    'Die Bemerkung erscheint in der Jahresübersicht und auf dem Überstundennachweis.');
+    + row('Überstundenkonto jetzt', L.hours(b.before), b.before < 0 ? 'negative' : 'muted'));
+
+  html += section('Auszahlung',
+    `<div class="segmented"><button class="selected" data-action="paid-mode" data-mode="hours">in Stunden</button><button data-action="paid-mode" data-mode="euro">in Euro</button></div>
+     <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
+     <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
+     <div class="chips small">
+       <button class="chip plain" data-action="set-paid" data-min="${b.worked}">Gearbeitet: ${dh(b.worked)}</button>
+       ${b.limit !== null ? `<button class="chip plain" data-action="set-paid" data-min="${b.limit}">Bis zur Grenze: ${dh(b.limit)}</button>` : ''}
+       <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button></div>
+     ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
+     <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
+     <div class="row"><span>Diesen Monat</span><b id="close-diff">–</b></div>
+     <div class="row"><b>Überstundenkonto danach</b><b id="close-after">–</b></div>
+     <p class="row-text hint-credit" id="close-credit" hidden>Nichts wird ausgezahlt. Die gearbeiteten Tage erscheinen im Stundenzettel <b>gelb markiert</b> und werden dem Überstundenkonto gutgeschrieben.</p>`,
+    'Weniger ausgezahlt als gearbeitet → Rest aufs Überstundenkonto. Mehr ausgezahlt → Aufstockung vom Konto, dafür werden Ausgleichstage erzeugt. In Euro wird auf volle Viertelstunden abgerundet.');
+
+  html += `<section id="alloc-section" hidden><h2 class="card-title">Ausgleichstage (vom Konto ausgezahlt)</h2><div class="card">
+      <div id="alloc-list"></div>
+      <div class="row"><span>Summe</span><b id="alloc-sum">–</b></div>
+      <div class="btn-row"><button class="btn slim" data-action="alloc-regen">Neu verteilen</button><button class="btn slim" data-action="alloc-add">+ Tag</button></div></div>
+      <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, höchstens ${dh(e.allocationMaxMinutes || 480)} h pro Tag. Im Stundenzettel blau markiert als „Ausgleich Überstunden“.</p></section>`;
+
+  html += section('Sonderleistungen in diesem Monat',
+    (specials.map(x => `<div class="row"><span>${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="negative nowrap">-${L.hours(x.minutes)}</span></div>`).join('')
+      || '<p class="row-text muted">Keine.</p>')
+    + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}" data-date="${monthKey(m)}-${String(Math.min(new Date().getDate(), L.daysInMonth(m.year, m.month))).padStart(2, '0')}">+ Sonderleistung erfassen</button>`,
+    'Bereits mit dem Überstundenkonto verrechnet. Sie erscheinen auf dem Überstunden-Blatt für deinen Chef.');
+
+  html += section('Bemerkung', `<input id="close-note" class="note-input" value="${esc(b.last?.note || '')}" placeholder="z. B. Thermomix gekauft (=80 h)" autocomplete="off">`,
+    'Erscheint in der Jahresübersicht und auf dem Überstunden-Blatt.');
   html += section('Unterschrift', sig
     ? `<label class="row"><span>Unterschrift einsetzen</span><input type="checkbox" class="switch" id="close-sign" ${b.last ? (b.last.signed ? 'checked' : '') : 'checked'}></label>`
     : '<p class="row-text muted">Keine Unterschrift hinterlegt. <a href="#/einstellungen">In den Einstellungen hochladen</a>.</p>');
-  html += `</div><div class="btn-row"><button class="btn" data-action="closing-preview">Vorschau</button><button class="btn primary" data-action="closing-finish">Abschließen</button></div>
-    <p class="card-foot">Abschließen speichert das PDF im Archiv und bucht die Überstunden. Danach kannst du es direkt teilen.</p>`;
+  html += `</div><div class="btn-row three"><a class="btn" href="#/a/${e.id}/monat/${monthKey(m)}">Tabelle</a><button class="btn" data-action="closing-preview">Vorschau</button><button class="btn primary" data-action="closing-finish">Abschließen</button></div>
+    <p class="card-foot">Abschließen speichert das PDF im Archiv und bucht die Überstunden. Das PDF enthält ein eigenes Blatt zum Überstundenkonto für deinen Chef.</p>`;
   return html;
 }
-
 
 export function yearSummaryTable(S, e, year) {
   const s = L.yearSummary(S.state, e, year);
@@ -139,6 +163,11 @@ export function viewEmployerSettings(S, e) {
       `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
     + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`,
     'Erscheinen beim Eintragen als Vorschläge für die Bemerkung.');
+
+  html += section('Ausgleichstage',
+    `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
+    + toggle('allocationOnHolidays', 'Auch an Feiertagen', e.allocationOnHolidays),
+    'Gilt, wenn bei der Abrechnung mehr ausgezahlt als gearbeitet wird. Feiertage nach Bundesland in den Stammdaten.');
 
   html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
      ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}

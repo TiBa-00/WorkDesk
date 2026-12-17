@@ -88,7 +88,7 @@ test('Überstundenkonto mit Korrekturen', () => {
 test('Sicherung enthält Einträge, Korrekturen und laufendes Stempeln', () => {
   const s = L.seedState();
   s.entries.push({ ...L.DEFAULT_ENTRY, id: 'e1', employerId: s.employers[0].id, date: '2027-01-08', start: '03:45', end: '15:30', note: 'TL' });
-  s.overtime.push({ id: 'o1', employerId: s.employers[0].id, date: '2027-01-10', minutes: -90, note: 'Korr', createdAt: null, kind: 'correction', reportKey: null });
+  s.overtime.push({ id: 'o1', employerId: s.employers[0].id, date: '2027-01-10', minutes: -90, note: 'Korr', createdAt: null, kind: 'correction', reportKey: null, specialId: null });
   s.running = { employerId: s.employers[1].id, rawStart: '2027-01-09T07:52:00.000Z' };
   const back = L.parseBackup(JSON.stringify(L.makeBackup(s)));
   assert.deepEqual(back.data, L.backupData(s));
@@ -104,4 +104,26 @@ test('Abschluss: Kontostand ohne frühere Buchungen desselben Monats', () => {
   assert.equal(L.overtimeBalance(e, ot), 360);
   const bytes = new Uint8Array([0, 1, 2, 250, 255]);
   assert.deepEqual(L.base64ToBytes(L.bytesToBase64(bytes)), bytes);
+});
+
+test('Grenze auf Viertelstunden abgerundet', () => {
+  const e = { ...L.newEmployer('A'), monthlyLimitEnabled: true, monthSettings: [{ ...L.DEFAULT_MONTH, hourlyWageCents: 1700, limitValue: 60300 }] };
+  assert.equal(L.monthLimitMinutes(e, 2027, 1), 2115); // 35,47 h → 35,25 h
+});
+
+test('Feiertage NRW 2027', () => {
+  const h = L.holidays(2027, 'NW');
+  for (const d of ['2027-01-01', '2027-03-26', '2027-03-29', '2027-05-06', '2027-05-17', '2027-05-27', '2027-11-01', '2027-12-25']) assert.ok(h.has(d), d);
+  assert.ok(!h.has('2027-10-31'));
+  assert.ok(L.holidays(2027, 'SN').has('2027-11-17'));
+});
+
+test('Ausgleichstage nach Priorität Sa, Fr, Mo …', () => {
+  const e = { ...L.newEmployer('A'), stateCode: 'NW', allocationMaxMinutes: 480 };
+  const entries = [{ employerId: e.id, date: '2027-02-06' }]; // Sa belegt
+  const a = L.allocateCompensation(e, entries, 2027, 2, 20 * 60);
+  assert.deepEqual(a.map(x => [x.date, x.minutes]), [['2027-02-13', 480], ['2027-02-20', 480], ['2027-02-27', 240]]);
+  const many = L.allocateCompensation(e, entries, 2027, 2, 30 * 8 * 60);
+  assert.equal(many, null);
+  assert.equal(L.specialMinutes(136000, 1700), 4800);
 });
