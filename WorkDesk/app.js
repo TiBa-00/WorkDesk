@@ -31,7 +31,7 @@ import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet 
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.8';
+export const APP_VERSION = '0.9.9';
 
 let state;
 let loadFailed = false;
@@ -290,7 +290,7 @@ function paidFromInputs(c) {
 function readClosing(e, m) {
   const b = closingBase(S(), e, m);
   const extra = { note: document.getElementById('close-note')?.value.trim() || '', sign: !!document.getElementById('close-sign')?.checked };
-  // Lohn kommt später: nichts ausgezahlt, alles aufs Konto, keine gelbe Markierung, keine Ausgleichstage.
+  // Spätere Auszahlung: nichts ausgezahlt, alles aufs Konto, keine gelbe Markierung, keine Ausgleichstage.
   if (e.payLater) return { ...b, ...extra, paid: 0, diff: b.worked, after: b.before + b.worked, need: 0, held: 0, capped: '', allocations: [], credited: false };
   const raw = paidFromInputs(b);
   let paid = raw === null ? null : L.floorQuarter(raw);
