@@ -152,3 +152,34 @@ test('Ausgleichstage: Priorität Sa, Fr, Mo …, 2–13 h je Tag, Viertelstunden
   assert.deepEqual(L.allocateCompensation(e, entries, 2027, 2, 240).items.map(x => x.minutes), [240]);
   assert.equal(L.specialMinutes(136000, 1700), 4800);
 });
+
+test('Ganze Tage für den Stundenzettel: möglichst nah ans Ziel, nie darüber, kein Tag geteilt', () => {
+  const day = (d, h) => ({ date: `2026-12-${String(d).padStart(2, '0')}`, start: '08:00', end: L.minutesToTime(480 + h * 60), breakMinutes: 0 });
+  const ten = Array.from({ length: 10 }, (_, i) => day(i + 1, 5));
+  let r = L.pickPaidDays(ten, 35 * 60);
+  assert.equal(r.minutes, 35 * 60); assert.equal(r.keep.length, 7); assert.equal(r.bank.length, 3);
+  r = L.pickPaidDays(Array.from({ length: 5 }, (_, i) => day(i + 1, 10)), 35 * 60);
+  assert.equal(r.minutes, 30 * 60); assert.equal(r.bank.length, 2);
+  r = L.pickPaidDays([day(1, 7.75), day(2, 4.5), day(3, 11), day(4, 8), day(5, 6.25), day(6, 9.5)], 2115);
+  assert.ok(r.minutes <= 2115 && r.minutes >= 2085); assert.equal(r.keep.length + r.bank.length, 6);
+  // zwei Einträge am selben Tag zählen als ein Tag
+  r = L.pickPaidDays([day(1, 3), { ...day(1, 3), start: '14:00', end: '17:00' }, day(2, 4)], 5 * 60);
+  assert.deepEqual(r.keep, ['2026-12-02']); assert.deepEqual(r.bank, ['2026-12-01']);
+  assert.equal(L.pickPaidDays(ten, 60 * 60).bank.length, 0);
+});
+
+test('Ein Tag pro Monat darf geteilt werden: mindestens 6 h bleiben, Uhrzeit wird mitgekürzt', () => {
+  const mk = (d, s, e) => ({ date: `2026-12-${String(d).padStart(2, '0')}`, start: s, end: e, breakMinutes: 0, note: `T${d}` });
+  const days = [mk(1, '04:00', '16:00'), mk(2, '06:00', '14:00'), mk(3, '06:00', '14:00'), mk(4, '06:00', '16:00'), mk(5, '06:00', '13:00')];
+  const r = L.pickPaidDays(days, 2115);
+  assert.equal(r.minutes, 2115);
+  assert.ok(r.split && r.split.keep >= 360 && r.split.keep % 15 === 0);
+  const { kept, banked } = L.sheetEntries(days, { ...r, banked: r.bank });
+  const k = kept.find(x => x.date === r.split.date), b = banked.find(x => x.date === r.split.date);
+  assert.equal(k.end, b.start); assert.ok(b.note.endsWith('(Rest)'));
+  assert.equal(kept.reduce((s, x) => s + L.entryMinutes(x), 0), 2115);
+  assert.equal(kept.reduce((s, x) => s + L.entryMinutes(x), 0) + banked.reduce((s, x) => s + L.entryMinutes(x), 0), 45 * 60);
+  // Tage bis 6 h werden nie geteilt
+  const short = Array.from({ length: 10 }, (_, i) => mk(i + 1, '07:00', '12:00'));
+  assert.equal(L.pickPaidDays(short, 2115).split, null);
+});

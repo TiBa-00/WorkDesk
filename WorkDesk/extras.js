@@ -76,4 +76,16 @@ export function reminderSection(e, toggle, selectField, section) {
     `Die App selbst kann keine Mitteilungen planen. Deshalb gibt es zwei Wege: Beim Öffnen von WorkDesk steht oben „Zu erledigen“, wenn ${e.monthlyReportRequired ? 'ein Monat oder ' : ''}ein Jahr noch nicht abgerechnet ist. Und „Kalender-Erinnerung hinzufügen“ erstellt eine Kalender-Datei${e.monthlyReportRequired ? ' mit einer Erinnerung am letzten Tag jedes Monats und' : ' mit'} einer am 31.12. Im Teilen-Fenster „Kalender“ wählen – oder „In Dateien sichern“ und die Datei in der Dateien-App antippen.`);
 }
 
+/** Abschluss: welche ganzen Tage auf den Stundenzettel kommen und welche aufs Überstundenkonto. */
+export function bankedInfo(c) {
+  if (!c.banked?.length && !c.split) return '';
+  const dh = L.decimalHours;
+  const short = d => { const p = L.parseDate(d); return `${L.WEEKDAYS_SHORT[p.weekday]} ${p.day}.`; };
+  const kept = c.dayCount - c.banked.length;
+  return [`Auf den Stundenzettel: <b>${kept} von ${c.dayCount} Arbeitstagen = ${dh(c.paid)} h</b>${c.paid !== c.target ? ` (Ziel ${dh(c.target)} h)` : ''}`,
+    c.banked.length ? `aufs Überstundenblatt: ${c.banked.map(short).join(', ')}` : '',
+    c.split ? `<span class="split-note">geteilt: ${short(c.split.date)} ${dh(c.split.keep)} h auf den Zettel, Rest aufs Blatt (in der Vorschau orange)</span>` : '',
+    `zusammen ${dh(c.worked - c.paid)} h aufs Konto`].filter(Boolean).join(' · ');
+}
+
 export { MONTHS };

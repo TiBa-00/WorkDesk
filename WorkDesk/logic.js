@@ -336,6 +336,56 @@ export function exampleData(employer, now = new Date()) {
 export const closingKey = (employerId, year, month) => `${employerId}:${year}-${String(month).padStart(2, '0')}`;
 
 /** Kontostand ohne die Buchungen eines (früheren) Abschlusses desselben Monats. */
+export const SPLIT_KEEP_MIN = 360; // ein geteilter Tag behält mindestens 6 h auf dem Stundenzettel
+
+/**
+ * Tage für den Stundenzettel wählen: Summe möglichst nah an `target`, nie darüber.
+ * Ganze Tage; zusätzlich darf pro Monat EIN Tag (ein Eintrag, über 6 h) geteilt werden:
+ * mindestens 6 h bleiben auf dem Stundenzettel (Beginn bis Beginn+x), der Rest geht aufs Überstundenkonto.
+ * Ergebnis: { keep, bank, minutes, split: null | { date, keep: Minuten auf dem Zettel } }
+ */
+export function pickPaidDays(entries, target) {
+  const byDate = new Map();
+  for (const e of entries) byDate.set(e.date, [...(byDate.get(e.date) || []), e]);
+  const days = [...byDate].map(([date, list]) => ({ date, list, minutes: list.reduce((s, e) => s + entryMinutes(e), 0) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const total = days.reduce((s, d) => s + d.minutes, 0);
+  if (target >= total) return { keep: days.map(d => d.date), bank: [], minutes: total, split: null };
+  const reachOf = skip => {
+    const reach = new Map([[0, []]]); // erreichbare Summe → gewählte Tage
+    days.forEach((d, i) => {
+      if (i === skip) return;
+      for (const [s, idx] of [...reach]) if (s + d.minutes <= target && !reach.has(s + d.minutes)) reach.set(s + d.minutes, [...idx, i]);
+    });
+    return reach;
+  };
+  const full = reachOf(-1);
+  let best = { minutes: Math.max(...full.keys()), idx: full.get(Math.max(...full.keys())), split: null };
+  days.forEach((d, i) => {
+    if (d.list.length !== 1 || d.minutes <= SPLIT_KEEP_MIN || best.minutes === target) return;
+    for (const [s, idx] of reachOf(i)) {
+      const part = Math.min(d.minutes - 15, floorQuarter(target - s));
+      if (part >= SPLIT_KEEP_MIN && s + part > best.minutes) best = { minutes: s + part, idx: [...idx, i], split: { date: d.date, keep: part } };
+    }
+  });
+  const chosen = new Set(best.idx);
+  return { keep: days.filter((_, i) => chosen.has(i)).map(d => d.date), bank: days.filter((_, i) => !chosen.has(i)).map(d => d.date), minutes: best.minutes, split: best.split };
+}
+
+/** Einträge für Stundenzettel und Überstundenblatt aufteilen (geteilter Tag: vorne auf den Zettel, Rest aufs Konto). */
+export function sheetEntries(entries, c) {
+  const kept = [], banked = [];
+  for (const e of entries) {
+    if (c.split?.date === e.date) {
+      const cut = minutesToTime(timeToMinutes(e.start) + c.split.keep);
+      kept.push({ ...e, end: cut, breakMinutes: 0, splitPart: true });
+      banked.push({ ...e, start: cut, note: `${e.note || ''} (Rest)`.trim(), splitPart: true });
+    } else if (c.banked?.includes(e.date)) banked.push(e);
+    else kept.push(e);
+  }
+  return { kept, banked };
+}
+
 /** Erhaltener Betrag → Minuten (auf die Minute gerundet). */
 export const paymentMinutes = (cents, wageCents) => (wageCents > 0 ? Math.round(cents * 60 / wageCents) : 0);
 
