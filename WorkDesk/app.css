@@ -403,3 +403,7 @@ html, body { touch-action: manipulation; }
 .yc-grid span { font-size: 12.5px; color: var(--muted); }
 .yc-grid b { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .yc-sub { font-size: 13px; color: var(--muted); margin: 4px 0 4px; }
+/* Jahresauswertung: bei vier Kennzahlen zwei Reihen */
+.stats:has(> div:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; row-gap: 12px; }
+.stats:has(> div:nth-child(4)) > div { border-left: 0 !important; }
+.stats:has(> div:nth-child(4)) > div:nth-child(even) { border-left: .5px solid var(--sep) !important; }
