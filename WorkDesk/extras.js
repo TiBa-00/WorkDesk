@@ -1,0 +1,79 @@
+// Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
+import * as L from './logic.js';
+import { esc, MONTHS, monthTitle, monthKey, fmtDate } from './ui.js';
+
+const pad = n => String(n).padStart(2, '0');
+const icsText = s => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
+
+/**
+ * Kalender-Datei (.ics) mit Erinnerung am letzten Tag jedes Monats (bei Monatsabrechnung)
+ * und am 31.12. für den Jahresabschluss. Ortszeit ohne Zeitzone, damit 18:00 immer 18:00 bleibt.
+ */
+export function reminderIcs(e, now = new Date()) {
+  const [h, m] = (e.remindTime || '18:00').split(':');
+  const y = now.getFullYear(), mo = now.getMonth() + 1;
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const event = (uid, date, rule, title, text) => [
+    'BEGIN:VEVENT', `UID:${uid}-${e.id}@workdesk`, `DTSTAMP:${stamp}`, `DTSTART:${date}T${pad(h)}${pad(m)}00`, 'DURATION:PT15M', `RRULE:${rule}`,
+    `SUMMARY:${icsText(title)}`, `DESCRIPTION:${icsText(text)}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:PT0M', `DESCRIPTION:${icsText(title)}`, 'END:VALARM', 'END:VEVENT'];
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//WorkDesk//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH'];
+  const open = 'WorkDesk über das Symbol auf dem Home-Bildschirm öffnen.';
+  if (e.monthlyReportRequired) {
+    lines.push(...event('monat', `${y}${pad(mo)}${pad(L.daysInMonth(y, mo))}`, 'FREQ=MONTHLY;BYMONTHDAY=-1',
+      `WorkDesk: Abrechnung ${e.name}`, `Monatsende: Abrechnung für ${e.name} erstellen. ${open}`));
+  }
+  lines.push(...event('jahr', `${y}1231`, 'FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=31',
+    `WorkDesk: Jahresabschluss ${e.name}`, `Jahresende: Jahresabschluss für ${e.name} erstellen. ${open}`));
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n') + '\r\n';
+}
+
+/** Hinweise auf der Startseite: Monat/Jahr mit Einträgen, aber noch ohne Abrechnung. */
+export function homeHints(S, today = new Date()) {
+  const now = L.currentMonth(today);
+  const lastDay = today.getDate() === L.daysInMonth(now.year, now.month);
+  const hints = [];
+  for (const e of S.state.employers.filter(x => !x.archived && x.remindEnabled !== false)) {
+    const has = (y, m) => L.entriesInMonth(S.state.entries, e.id, y, m).length > 0;
+    if (e.monthlyReportRequired) {
+      // die letzten 3 Monate, dazu der laufende am Monatsende
+      const months = [1, 2, 3].map(k => { const d = new Date(now.year, now.month - 1 - k, 1); return { year: d.getFullYear(), month: d.getMonth() + 1 }; });
+      if (lastDay) months.unshift(now);
+      for (const m of months) {
+        if (!has(m.year, m.month) || L.reportsFor(S.state.reports, e.id, m.year, m.month).length) continue;
+        const today2 = m.year === now.year && m.month === now.month;
+        hints.push(`<a class="hint-row" href="#/a/${e.id}/abschluss/${monthKey(m)}"><span class="grow">${today2 ? 'Heute ist Monatsende: ' : ''}<b>${esc(e.name)}</b> · ${monthTitle(m)} ist noch nicht abgerechnet</span><span class="chev">›</span></a>`);
+      }
+    }
+    const lastYear = now.month === 12 && lastDay ? now.year : now.year - 1;
+    const yearHas = Array.from({ length: 12 }, (_, i) => i + 1).some(m => has(lastYear, m));
+    if (yearHas && now.year - lastYear <= 1 && (now.month <= 3 || lastYear === now.year) && !L.reportsFor(S.state.reports, e.id, lastYear, 0).length) {
+      hints.push(`<button class="hint-row" data-action="year-close" data-id="${e.id}" data-year="${lastYear}"><span class="grow"><b>${esc(e.name)}</b> · Jahresabschluss ${lastYear} ist noch offen</span><span class="chev">›</span></button>`);
+    }
+  }
+  return hints.length ? `<section><h2 class="card-title">Zu erledigen</h2><div class="card hints">${hints.join('')}</div></section>` : '';
+}
+
+/** Jahresbox: grüner Hinweis, wenn abgeschlossen, und Knopf „Jahresabschluss erstellen“. */
+export function yearClosingInfo(S, e, year) {
+  const last = L.reportsFor(S.state.reports, e.id, year, 0).at(-1);
+  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Jahresabschluss erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
+    + `<button class="btn primary tint closing-btn" data-action="year-close" data-id="${e.id}" data-year="${year}" data-closed="${last ? 1 : ''}">Jahresabschluss erstellen</button>`;
+}
+
+/** Titel eines archivierten PDFs: Monat oder Jahr. */
+export const reportTitle = r => (r.month ? monthTitle(r) : `Jahresabschluss ${r.year}`);
+
+/** Einstellungsabschnitt „Erinnerung“ im Arbeitgeber. */
+export function reminderSection(e, toggle, selectField, section) {
+  const times = [];
+  for (let h = 6; h <= 22; h++) for (const m of ['00', '30']) times.push([`${pad(h)}:${m}`, `${pad(h)}:${m} Uhr`]);
+  return section('Erinnerung',
+    toggle('remindEnabled', 'Hinweis beim Öffnen der App', e.remindEnabled !== false)
+    + selectField('remindTime', 'Uhrzeit im Kalender', e.remindTime || '18:00', times)
+    + `<button class="list-row plain accent" data-action="calendar-reminder" data-id="${e.id}">Kalender-Erinnerung hinzufügen …</button>`,
+    `Die App selbst kann keine Mitteilungen planen. Deshalb gibt es zwei Wege: Beim Öffnen von WorkDesk steht oben „Zu erledigen“, wenn ${e.monthlyReportRequired ? 'ein Monat oder ' : ''}ein Jahr noch nicht abgerechnet ist. Und „Kalender-Erinnerung hinzufügen“ erstellt eine Kalender-Datei${e.monthlyReportRequired ? ' mit einer Erinnerung am letzten Tag jedes Monats und' : ' mit'} einer am 31.12. Im Teilen-Fenster „Kalender“ wählen – oder „In Dateien sichern“ und die Datei in der Dateien-App antippen.`);
+}
+
+export { MONTHS };

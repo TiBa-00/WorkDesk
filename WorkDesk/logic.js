@@ -10,7 +10,7 @@ export const DEFAULT_EMPLOYER = {
   name: '', street: '', postalCode: '', city: '',
   contactPerson: '', contractReference: '', costCenter: '',
   stateCode: 'NW', color: 'blue',
-  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false,
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00',
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
@@ -465,9 +465,15 @@ export function allocateCompensation(employer, entries, year, month, minutes, ra
     if (!busy.has(iso) && !hol.has(iso)) days.push({ iso, rank: ALLOCATION_PRIORITY.indexOf(new Date(year, month - 1, d).getDay()) });
   }
   days.sort((a, b) => a.rank - b.rank || a.iso.localeCompare(b.iso));
-  const count = Math.ceil(minutes / max);
+  // So wenige Tage wie nötig – aber lieber einen Tag mehr, als gleich viel auf zwei Tage zu schreiben.
+  const total = Math.floor(minutes / 15), lo = ALLOC_MIN / 15, hi = Math.floor(max / 15);
+  let count = Math.ceil(minutes / max);
   if (days.length < count) return { items: [], error: 'days' };
-  const amounts = splitUneven(Math.floor(minutes / 15), count, ALLOC_MIN / 15, Math.floor(max / 15), random);
+  let amounts = splitUneven(total, count, lo, hi, random);
+  while (!isUneven(amounts) && count < days.length && (count + 1) * lo <= total) {
+    count++;
+    amounts = splitUneven(total, count, lo, hi, random);
+  }
   const rest = minutes % 15;
   const items = days.slice(0, count).map((day, i) => ({ date: day.iso, minutes: amounts[i] * 15 }));
   if (rest) items.reduce((m, x) => (x.minutes < m.minutes ? x : m)).minutes += rest; // Rest unter 15 min auf den kleinsten Tag
@@ -478,6 +484,12 @@ export function allocateCompensation(employer, entries, year, month, minutes, ra
  * Teilt `total` Viertelstunden zufällig und bewusst ungleichmäßig auf `count` Tage (je lo…hi).
  * Es wird mehrmals gewürfelt; bevorzugt eine Verteilung, in der sich alle Tage um mindestens 30 Minuten unterscheiden.
  */
+const isUneven = parts => {
+  if (parts.length < 2) return true;
+  const s = [...parts].sort((a, b) => a - b);
+  return s.slice(1).every((v, i) => v - s[i] >= 2);
+};
+
 export function splitUneven(total, count, lo, hi, random = Math.random) {
   if (count <= 1) return [total];
   let best = null;

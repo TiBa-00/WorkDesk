@@ -142,7 +142,13 @@ test('Ausgleichstage: Priorität Sa, Fr, Mo …, 2–13 h je Tag, Viertelstunden
     const m = L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1500).items.map(x => x.minutes);
     assert.equal(m[0] + m[1], 1500); assert.ok(m.every(x => x <= 780 && x >= 120)); assert.notEqual(m[0], m[1]);
   }
-  // Grenzfall: 26 h bei max. 13 h geht nur gleichmäßig
-  assert.deepEqual(L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1560).items.map(x => x.minutes), [780, 780]);
+  // 26 h bei max. 13 h: statt 2 × 13 h ein dritter Tag, ungleich verteilt
+  for (let run = 0; run < 100; run++) {
+    const m = L.allocateCompensation({ ...e, allocationMaxMinutes: 780 }, entries, 2027, 2, 1560).items.map(x => x.minutes);
+    assert.ok(m.length >= 3, String(m)); assert.equal(m.reduce((a, b) => a + b, 0), 1560);
+    assert.equal(new Set(m).size, m.length); assert.ok(m.every(x => x <= 780 && x >= 120));
+  }
+  // 4 h: zwei gleiche 2-h-Tage wären nötig → lieber 1 Tag mit 4 h
+  assert.deepEqual(L.allocateCompensation(e, entries, 2027, 2, 240).items.map(x => x.minutes), [240]);
   assert.equal(L.specialMinutes(136000, 1700), 4800);
 });
