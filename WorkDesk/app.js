@@ -28,12 +28,12 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.7';
+export const APP_VERSION = '1.8';
 
 let state;
 let loadFailed = false;
@@ -241,12 +241,7 @@ function viewEmployer(e) {
 const docButtons = scope => `<div class="doc-row"><button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="pdf"><span class="doc-ico pdf">PDF</span>PDF</button>
   <button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="xlsx"><span class="doc-ico xls">XLS</span>Excel / Numbers</button></div>`;
 
-function closingInfo(e, m) {
-  const reports = L.reportsFor(state.reports, e.id, m.year, m.month);
-  const last = reports.at(-1);
-  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Abrechnung erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
-    + `<a class="btn primary tint closing-btn" data-action="start-closing" data-closed="${last ? 1 : ''}" data-title="${monthTitle(m)}" href="#/a/${e.id}/abschluss/${monthKey(m)}">Abrechnung erstellen</a>`;
-}
+const closingInfo = (e, m) => closingLinks(e, m, L.reportsFor(state.reports, e.id, m.year, m.month).at(-1));
 
 // ---------- Monatsabschluss ----------
 
@@ -421,9 +416,7 @@ function closingData(e, m, c) {
   } else {
     d.signature = null;
   }
-  // Ausgleichstage mit Uhrzeit: morgens ab Standard-Beginn (sonst 7:00), Ende aus den Stunden
-  const from = L.timeToMinutes(e.defaultStart) ?? 420;
-  d.allocations = c.allocations.map(a => ({ ...a, start: L.minutesToTime(from), end: L.minutesToTime(from + a.minutes) }));
+  d.allocations = c.allocations.map(a => ({ ...a, ...L.earlyShift(e, a.date, a.minutes) }));
   d.credited = c.credited;
   const { kept, banked } = L.sheetEntries(d.entries, c);
   d.entries = kept;
@@ -613,6 +606,9 @@ async function openReport(e, scope, kind, period) {
   const month = yearly ? 12 : (period?.month ?? viewMonth.month);
   const data = R.reportData(state, e, year, month, yearly);
   const title = yearly ? `Jahr ${year}` : monthTitle({ year, month });
+  // Abgerechneter Monat: das archivierte Abrechnungs-PDF zeigen (mit Überstundenblatt auf Seite 2)
+  const done = !yearly && kind === 'pdf' && L.reportsFor(state.reports, e.id, year, month).at(-1);
+  if (done && pdfCache.has(done.id)) return openArchived(done.id);
   try {
     if (kind === 'pdf') {
       const jsPDF = await loadJsPDF();
