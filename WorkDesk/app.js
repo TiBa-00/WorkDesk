@@ -24,11 +24,11 @@ import {
   timeRow,
   toast,
 } from './ui.js';
-import { monthSheet, overtimeSheet, specialSheet, customPaidSheet } from './sheets.js';
-import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable } from './views.js';
+import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet } from './sheets.js';
+import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.2';
+export const APP_VERSION = '0.9.3';
 
 let state;
 let loadFailed = false;
@@ -205,7 +205,11 @@ function viewEmployer(e) {
   }
   stats += `</div>`;
   const bal = L.overtimeBalance(e, state.overtime);
-  if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
+  if (e.payLater) {
+    const wage = L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0;
+    stats += `<div class="row"><span>Konto (noch nicht bezahlt)</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal > 0 ? ` <small class="muted">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>
+      <button class="btn primary" data-action="payment-new" data-id="${e.id}">Geld erhalten …</button>`;
+  } else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
   html += section(monthTitle(now), stats);
 
   // Monat und Jahr
@@ -218,6 +222,7 @@ function viewEmployer(e) {
     <div class="mini-row"><button class="mini-btn" data-action="report" data-scope="year" data-kind="pdf">PDF</button><button class="mini-btn" data-action="report" data-scope="year" data-kind="xlsx">Excel</button></div>`,
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
+  html += paymentsSection(S(), e, viewYear);
   const specials = state.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${viewYear}-`)).sort((a, b) => a.date.localeCompare(b.date));
   html += section(`Sonderleistungen ${viewYear}`,
     specials.map(x => `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
@@ -246,7 +251,7 @@ function saveClosingDraft() {
   const host = document.getElementById('closing');
   if (!host) return;
   closingDrafts.set(`${host.dataset.employerId}:${host.dataset.month}`, {
-    mode: host.dataset.mode, paid: document.getElementById('close-paid').value, euro: document.getElementById('close-euro').value,
+    mode: host.dataset.mode, paid: document.getElementById('close-paid')?.value, euro: document.getElementById('close-euro')?.value,
     note: document.getElementById('close-note').value, sign: document.getElementById('close-sign')?.checked,
   });
 }
@@ -255,8 +260,10 @@ function restoreClosingDraft() {
   const host = document.getElementById('closing');
   const draft = host && closingDrafts.get(`${host.dataset.employerId}:${host.dataset.month}`);
   if (!draft) return;
-  document.getElementById('close-paid').value = draft.paid;
-  document.getElementById('close-euro').value = draft.euro;
+  if (draft.paid !== undefined && document.getElementById('close-paid')) {
+    document.getElementById('close-paid').value = draft.paid;
+    document.getElementById('close-euro').value = draft.euro;
+  }
   document.getElementById('close-note').value = draft.note;
   const sign = document.getElementById('close-sign');
   if (sign && draft.sign !== undefined) sign.checked = draft.sign;
@@ -282,6 +289,9 @@ function paidFromInputs(c) {
 
 function readClosing(e, m) {
   const b = closingBase(S(), e, m);
+  const extra = { note: document.getElementById('close-note')?.value.trim() || '', sign: !!document.getElementById('close-sign')?.checked };
+  // Lohn kommt später: nichts ausgezahlt, alles aufs Konto, keine gelbe Markierung, keine Ausgleichstage.
+  if (e.payLater) return { ...b, ...extra, paid: 0, diff: b.worked, after: b.before + b.worked, need: 0, held: 0, capped: '', allocations: [], credited: false };
   const raw = paidFromInputs(b);
   let paid = raw === null ? null : L.floorQuarter(raw);
   let capped = '';
@@ -345,7 +355,8 @@ function updateClosing(fromAllocInput = false) {
   const c = readClosing(e, m);
   const set = (id, text, cls = '') => { const el = document.getElementById(id); el.textContent = text; el.className = cls; };
   const section = document.getElementById('alloc-section');
-  if (typeof c === 'string') { ['close-amount', 'close-diff', 'close-after'].forEach(id => set(id, '–')); return; }
+  if (typeof c === 'string') { ['close-amount', 'close-diff', 'close-after'].forEach(id => document.getElementById(id) && set(id, '–')); return; }
+  if (e.payLater) { set('close-diff', `+${L.hours(c.diff)}`); set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : ''); return; }
   set('close-amount', `${L.decimalHours(c.paid)} h · ${L.euro(L.payCents(c.paid, c.wage))}`);
   set('close-diff', c.diff ? `${c.diff > 0 ? '+' : ''}${L.hours(c.diff)} ${c.diff > 0 ? 'aufs Konto' : 'vom Konto'}` : '±0', c.diff < 0 ? 'negative' : '');
   set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : '');
@@ -391,6 +402,7 @@ function closingData(e, m, c) {
   }
   d.allocations = c.allocations;
   d.credited = c.credited;
+  d.payLater = !!e.payLater;
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
   // Verlauf des Jahres: Buchungen ohne den bisherigen Abschluss dieses Monats, dazu die neue Veränderung
@@ -903,6 +915,14 @@ const actions = {
     const t = state.settings.presetTexts[Number(b.dataset.index)];
     state.settings.presetTexts = state.settings.presetTexts.filter(x => x !== t);
     commit(`Standardtext „${t}“ gelöscht`);
+    render();
+  },
+  'payment-new': b => paymentSheet(CTX, employerById(b.dataset.id)),
+  'payment-del': b => {
+    const t = state.overtime.find(x => x.id === b.dataset.id);
+    if (!t || !confirm(`Zahlung vom ${fmtDate(t.date)} über ${L.euro(t.amountCents || 0)} löschen? Die Stunden kommen wieder aufs Konto.`)) return;
+    state.overtime = state.overtime.filter(x => x.id !== t.id);
+    commit(`Zahlung vom ${fmtDate(t.date)} gelöscht`);
     render();
   },
   'del-special': b => {
