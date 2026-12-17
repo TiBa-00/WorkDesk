@@ -28,12 +28,12 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.6';
 
 let state;
 let loadFailed = false;
@@ -51,7 +51,8 @@ const pdfCache = new Map();    // archivierte PDFs (Bericht-ID → Bytes), damit
 const main = document.getElementById('main');
 /** Lesender Zugriff für die Ansichten in views.js. */
 /** Zugriff für die Eingabefenster in sheets.js. */
-const CTX = { get state() { return state; }, commit: label => commit(label), render: () => render() };
+const CTX = { get state() { return state; }, commit: label => commit(label), render: () => render(),
+  purge: ids => { undoStack = []; hideUndo(); ids.forEach(id => pdfCache.delete(id)); } };
 const S = () => ({ state, undoInfo, persisted, undoStack, version: APP_VERSION, selectMode, selected });
 
 const employerById = id => state.employers.find(e => e.id === id);
@@ -1046,6 +1047,8 @@ const actions = {
     commit('Überstunden-Korrektur entfernt');
     render();
   },
+  'wipe-data': async b => { if (await wipe(CTX, b.dataset.id || null)) { toast('Werte gelöscht'); render(); } },
+  'delete-employer': async b => { if (await wipe(CTX, b.dataset.id, true)) { location.hash = '#/'; toast('Arbeitgeber gelöscht'); render(); } },
   'toggle-archive': b => {
     const e = hostEmployer(b);
     e.archived = !e.archived;
