@@ -22,7 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
-import { reminderSection, breakdownHtml } from './extras.js';
+import { reminderSection, breakdownHtml, dangerZone } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -211,7 +211,7 @@ export function viewEmployerSettings(S, e) {
      <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
 
   html += `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
-    <p class="card-foot">Arbeitgeber werden archiviert statt gelöscht, damit keine Daten verloren gehen.</p></div>`;
+    <p class="card-foot">Archivieren blendet den Arbeitgeber aus, alle Daten bleiben erhalten.</p>${dangerZone(e)}</div>`;
   return html;
 }
 
@@ -246,10 +246,10 @@ export function viewSettings(S) {
       'Texte, die du beim Bearbeiten eines PDFs in der Vorschau per Auswahl einsetzen kannst, z. B. häufige Touren oder Bemerkungen.')
     + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
       + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
-    + section('Beispieldaten', hasExamples
+    + (!location.search.includes('demo') ? '' : section('Beispieldaten', hasExamples
         ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
         : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
-      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.')
+      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.'))
     + section('Erscheinungsbild', `<div class="swatches">${swatches}</div><div class="segmented">${modes}</div>`,
       'Das Symbol auf dem Home-Bildschirm bekommt die Farbe, die beim Hinzufügen eingestellt war.')
     + section('Daten',
@@ -262,7 +262,8 @@ export function viewSettings(S) {
     + section('Rundungsregel', `<p class="row-text">Beim Stempeln werden Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
     + section('Info', row('Version', S.version) + row('Speicher', S.persisted ? 'dauerhaft' : 'normal')
       + `<button class="btn" data-action="check-update">Nach Update suchen</button>`,
-      'Lädt die neueste Version der App. Deine Daten bleiben dabei erhalten.');
+      'Lädt die neueste Version der App. Deine Daten bleiben dabei erhalten.')
+    + dangerZone(null);
 }
 
 
