@@ -28,7 +28,7 @@ import { monthSheet, overtimeSheet, specialSheet, customPaidSheet } from './shee
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable, viewYearReport } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.8.1';
+export const APP_VERSION = '0.8.2';
 
 let state;
 let loadFailed = false;
@@ -188,7 +188,7 @@ function viewEmployer(e) {
     stamp = `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
   }
   stamp += `<button class="btn" data-action="new-entry" data-id="${e.id}">Manuell eintragen</button>`;
-  html += section('Zeiterfassung', stamp);
+  html += section('Zeiterfassung', `<div class="stamp-box">${stamp}</div>`);
 
   // Dieser Monat
   const now = L.currentMonth(new Date());
@@ -359,7 +359,7 @@ function updateClosing(fromAllocInput = false) {
   cap.textContent = c.capped;
   cap.hidden = !c.capped;
   section.hidden = !c.need && !c.held;
-  if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: c.last?.allocations ? c.last.allocations.map(a => ({ ...a })) : [], edited: !!c.last?.allocations?.length };
+  if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: [], edited: false };
   if (c.need && !fromAllocInput && (closingAlloc.need !== c.need) && !closingAlloc.edited) {
     const result = L.allocateCompensation(e, state.entries, y, mo, c.need);
     closingAlloc.items = result.items;
@@ -1179,9 +1179,18 @@ document.addEventListener('visibilitychange', () => {
   else if (!document.getElementById('sheet').open && !document.getElementById('viewer').open && !typing) render();
 });
 window.addEventListener('pagehide', () => saveNow());
+let lastHash = location.hash;
 window.addEventListener('hashchange', () => {
+  const prev = lastHash;
+  lastHash = location.hash;
   selectMode = false;
   selected.clear();
+  // Abrechnung neu geöffnet (nicht aus der eigenen Tabelle zurück): Eingaben und Tage frisch erzeugen.
+  const [page, id, sub, arg] = route();
+  if (page === 'a' && sub === 'abschluss' && !prev.includes(`/${id}/monat/${arg}/abschluss`)) {
+    closingAlloc = { key: '', need: -1, items: [], edited: false };
+    closingDrafts.delete(`${id}:${arg}`);
+  }
   render();
   const anchor = location.hash.split('#')[2];
   const el = anchor && document.getElementById(anchor);
