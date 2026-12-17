@@ -535,7 +535,7 @@ export function overviewPDF(jsPDF, d) {
   });
   const sum = k => entries.reduce((s, e) => s + e[k], 0);
   const totals = { minutes: sum('minutes'), pay: sum('pay'), km: sum('kmTenths'), travel: sum('travel') };
-  const km = t => L.formatAmount(t, 10, 1);
+  const km = t => L.kmText(t);
   const title = d.yearly ? `${texts.title} ${d.year}` : `Übersicht ${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
   const period = d.yearly ? `01.01.–31.12.${d.year}` : `${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
 
@@ -623,7 +623,7 @@ export function overviewPDF(jsPDF, d) {
     doc.setFont('helvetica', 'bold').setFontSize(11).text('Monatsübersicht', mx, y);
     y += 3;
     const mcols = travel
-      ? [['Monat', 40, 'left'], ['Einsätze', 22, 'right'], ['Stunden', 26, 'right'], ['Vergütung', 32, 'right'], ['km', 26, 'right'], ['Fahrtkosten', 32, 'right'], ['Gesamt', 34, 'right']]
+      ? [['Monat', 32, 'left'], ['Einsätze', 18, 'right'], ['Stunden', 22, 'right'], ['Vergütung', 28, 'right'], ['km', 22, 'right'], ['Fahrtkosten', 28, 'right'], ['Gesamt', 30, 'right']]
       : [['Monat', 50, 'left'], ['Einsätze', 26, 'right'], ['Stunden', 30, 'right'], ['Vergütung', 40, 'right']];
     const mw = mcols.reduce((s, c) => s + c[1], 0);
     x = mx;
@@ -650,6 +650,20 @@ export function overviewPDF(jsPDF, d) {
     x = mx;
     doc.setLineWidth(0.4).line(mx, y, mx + mw, y);
     mcols.forEach(([, w, a], i) => { cellText(doc, tv[i], x, w, y + 5.2, a); x += w; });
+    // Aufschlüsselung nach Stundenlohn und Kilometersatz (bei Wechsel im Jahr je Satz eine Zeile)
+    const group = (key, val, amount) => [...entries.reduce((m, e) => { const k = key(e); if (k === null) return m; const g = m.get(k) || [0, 0]; g[0] += val(e); g[1] += amount(e); return m.set(k, g); }, new Map())].sort((a, b) => a[0] - b[0]);
+    const lines = [...group(e => e.wageCents || 0, e => e.minutes, e => e.pay).map(([w, [m, c]]) => [`${L.decimalHours(m)} h × ${L.euro(w)}`, L.euro(c)]),
+      ...(travel ? group(e => (e.kmTenths ? e.route.rateMillis || 0 : null), e => e.kmTenths, e => e.travel).map(([r, [k, c]]) => [`${L.kmText(k)} km × ${L.formatAmount(r, 1000, 2)} €`, L.euro(c)]) : []),
+      ['Gesamtverdienst', L.euro(totals.pay + totals.travel)]];
+    const bx = mx + mw + 10, bw2 = W - mx - bx;
+    doc.setFont('helvetica', 'bold').setFontSize(11).text('Aufschlüsselung', bx, 44);
+    lines.forEach(([l, v], i) => {
+      const yy = 53 + i * 7, last = i === lines.length - 1;
+      if (last) doc.setLineWidth(0.4).line(bx, yy - 4.6, bx + bw2, yy - 4.6);
+      doc.setFont('helvetica', last ? 'bold' : 'normal').setFontSize(9.5);
+      cellText(doc, l, bx, bw2 - 30, yy, 'left', 0);
+      cellText(doc, v, bx + bw2 - 30, 30, yy, 'right', 0);
+    });
     doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
     const explain = [travel ? 'Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats.' : '', ...notes].filter(Boolean);
     explain.forEach((line, i) => doc.text(fit(doc, line, mw), mx, y + 14 + i * 4.4));
