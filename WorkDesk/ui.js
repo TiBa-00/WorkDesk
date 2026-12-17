@@ -260,16 +260,36 @@ function columnKind(values, header) {
   if (/(stunden|std|8\+|nacht|pause|km|€|tag$)/.test(h)) return 'number';
   return 'text';
 }
-/** „9,30“, „9.30“, „930“ → „9:30“ (Ziffernfeld hat keinen Doppelpunkt). */
-function fixTime(s) {
-  const t = s.trim();
-  let m = t.match(/^(\d{1,2})[,.:](\d{2})$/) || t.match(/^(\d{1,2})(\d{2})$/);
-  if (m && Number(m[1]) < 24 && Number(m[2]) < 60) return `${Number(m[1])}:${m[2]}`;
+/**
+ * Eingabe vom Ziffernfeld → Uhrzeit (es hat keinen Doppelpunkt).
+ * Dezimalstunden: 9,5 → 9:30 · 9,25 → 9:15 · 9,75 → 9:45. Minuten: 9,30 → 9:30 · 930 → 9:30 · 9:30. Nur Stunde: 9 → 9:00.
+ */
+export function fixTime(s) {
+  const t = String(s || '').trim();
+  const ok = (h, m) => (h < 24 && m < 60 ? `${h}:${String(m).padStart(2, '0')}` : t);
+  let m = t.match(/^(\d{1,2})[,.](\d{1,2})$/);
+  if (m) {
+    const h = Number(m[1]), f = m[2];
+    if (f.length === 1) return ok(h, Math.round(Number(f) * 6));
+    if (['25', '50', '75'].includes(f)) return ok(h, Number(f) * 0.6);
+    return ok(h, Number(f));
+  }
+  m = t.match(/^(\d{1,2}):(\d{2})$/) || t.match(/^(\d{1,2})(\d{2})$/);
+  if (m) return ok(Number(m[1]), Number(m[2]));
   m = t.match(/^(\d{1,2})$/);
-  return m && Number(m[1]) < 24 ? `${Number(m[1])}:00` : t;
+  return m ? ok(Number(m[1]), 0) : t;
 }
 const toTimeInput = s => { const m = fixTime(s || '').match(/^(\d{1,2}):(\d{2})$/); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
 const fromTimeInput = s => (s ? `${Number(s.slice(0, 2))}:${s.slice(3, 5)}` : '');
+
+/** Nach dem Reinzoomen ins PDF wieder auf normale Größe (iOS: kurz maximum-scale=1 setzen). */
+function resetZoom() {
+  const meta = document.querySelector('meta[name=viewport]');
+  if (!meta || (window.visualViewport?.scale ?? 1) <= 1.01) return;
+  const original = meta.content;
+  meta.content = `${original}, maximum-scale=1`;
+  setTimeout(() => { meta.content = original; }, 400);
+}
 
 const leftEdge = t => t.align === 'right' ? t.x - t.width : t.align === 'center' ? t.x - t.width / 2 : t.x;
 const inCell = (t, c) => leftEdge(t) >= c.left - 0.5 && leftEdge(t) < c.right && t.y > c.top && t.y <= c.bottom + 0.5;
@@ -336,14 +356,12 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     const numeric = kind !== 'text';
     const input = numeric
       ? `<label class="field stack"><span>${kind === 'number' ? 'Zahl' : 'Ziffern'}</span><input name="t" class="edit-num" inputmode="decimal" autocomplete="off" value="${esc(value)}"
-          placeholder="${kind === 'time' ? 'z. B. 9,30 → 9:30' : kind === 'range' ? 'z. B. 9,00-13,30' : 'z. B. 7,75'}"></label>`
+          placeholder="${kind === 'time' ? 'z. B. 9,5 → 9:30' : kind === 'range' ? 'z. B. 9,00-13,30' : 'z. B. 7,75'}"></label>`
       : `<textarea name="t" rows="2" class="edit-text" placeholder="Freitext">${esc(value)}</textarea>`;
     const [v1, v2] = kind === 'range' ? value.split(/\s*[–-]\s*/) : [value, ''];
-    const wheels = kind === 'time'
-      ? `<label class="field"><span>Uhrzeit (Rad)</span><input type="time" name="w1" value="${esc(toTimeInput(v1))}"></label>`
-      : kind === 'range'
-        ? `<label class="field"><span>Von (Rad)</span><input type="time" name="w1" value="${esc(toTimeInput(v1))}"></label>
-           <label class="field"><span>Bis (Rad)</span><input type="time" name="w2" value="${esc(toTimeInput(v2))}"></label>` : '';
+    const wheel = (n, label, v) => `<div class="field"><span>${label}</span>${timePicker(n, toTimeInput(v), false)}</div>`;
+    const wheels = kind === 'time' ? wheel('w1', 'Uhrzeit (Rad)', v1)
+      : kind === 'range' ? wheel('w1', 'Von (Rad)', v1) + wheel('w2', 'Bis (Rad)', v2) : '';
     const select = col.length || own.length
       ? `<div class="card"><label class="field"><span>Auswahl</span><select name="pick"><option value="">Text wählen …</option>
           ${col.length ? `<optgroup label="Steht schon in dieser Spalte">${opts(col)}</optgroup>` : ''}
@@ -363,13 +381,14 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     const fromWheel = () => {
       el.t.value = kind === 'range' ? [el.w1.value, el.w2.value].map(fromTimeInput).join('–') : fromTimeInput(el.w1.value);
     };
-    el.w1?.addEventListener('change', fromWheel);
-    el.w2?.addEventListener('change', fromWheel);
+    wireTimePickers(form);
+    form.addEventListener('tpchange', fromWheel);
     return form;
   }
   const clean = s => s.replace(/\s*\n\s*/g, ' ').trim();
 
   function pick(t) {
+    resetZoom();
     if (t.added) return editAdded(overrides.__added.find(a => a.id === t.id));
     const cell = findCell(current.geom, t.page, t.x, t.y - t.size * 0.3528 * 0.35);
     const form = textSheet({
@@ -389,6 +408,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   }
   // Text in eine leere Zelle: linksbündig, senkrecht mittig, Schriftgröße wie die Nachbarn in der Zeile.
   function editAdded(a) {
+    resetZoom();
     const isNew = !overrides.__added.includes(a);
     const form = textSheet({
       title: isNew ? 'Text einfügen' : 'Eingefügten Text ändern', value: a.text, submitLabel: isNew ? 'Einfügen' : 'Übernehmen', page: a.page, cell: a.cell,
@@ -424,7 +444,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     editAdded({ id: nextId++, page, x: cell.left + 1.6, y, size, text: '', cell });
   });
   v.querySelector('[data-viewer-close]').onclick = () => v.close();
-  button.onclick = action ? () => action.onClick(current) : share;
+  button.onclick = action ? () => action.onClick(current, overrides) : share;
   v.querySelector('[data-viewer-edit]')?.addEventListener('click', ev => {
     editing = !editing;
     ev.currentTarget.classList.toggle('on', editing);
@@ -501,8 +521,76 @@ export async function processSignature(file) {
 export function timeRow(name, label, value) {
   return `<div class="field time-field"><span>${label}</span>
     <button type="button" class="step" data-shift="${name}" data-by="-15" aria-label="${label} 15 Minuten früher">−15</button>
-    <input type="time" name="${name}" value="${esc(value)}">
+    ${timePicker(name, value, true)}
     <button type="button" class="step" data-shift="${name}" data-by="15" aria-label="${label} 15 Minuten später">+15</button></div>`;
+}
+
+/**
+ * Uhrzeit-Auswahl: Stunde und Minute als Auswahllisten (auf dem iPhone ein Drehrad), Minuten in 15er-Schritten.
+ * Mit ⌨ lässt sich auf das Ziffernfeld umschalten, um eine genaue Zeit zu tippen (9,5 → 9:30).
+ * Der Wert steht im versteckten Feld `name` als HH:MM; Änderungen melden sich mit dem Ereignis „tpchange“.
+ */
+export function timePicker(name, value, keyboard) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value || '');
+  const hh = m ? Number(m[1]) : null, mm = m ? Number(m[2]) : null;
+  const mins = [0, 15, 30, 45];
+  if (mm !== null && !mins.includes(mm)) mins.push(mm), mins.sort((a, b) => a - b);
+  const opt = (v, sel) => `<option value="${v}" ${sel ? 'selected' : ''}>${String(v).padStart(2, '0')}</option>`;
+  return `<span class="tp" data-tp="${name}"><input type="hidden" name="${name}" value="${m ? `${String(hh).padStart(2, '0')}:${m[2]}` : ''}">
+    <span class="tp-sel"><select class="tp-h" aria-label="Stunde"><option value="">--</option>${Array.from({ length: 24 }, (_, i) => opt(i, i === hh)).join('')}</select><b>:</b><select class="tp-m" aria-label="Minute"><option value="">--</option>${mins.map(v => opt(v, v === mm)).join('')}</select></span>
+    ${keyboard ? `<input class="tp-kbd" inputmode="decimal" autocomplete="off" placeholder="9,5" hidden><button type="button" class="tp-toggle" aria-label="Uhrzeit mit Tastatur eintragen">⌨︎</button>` : ''}</span>`;
+}
+
+/** Setzt eine Uhrzeit-Auswahl auf HH:MM (z. B. nach −15/+15). */
+export function setTimePicker(root, name, value) {
+  const tp = root.querySelector(`[data-tp="${name}"]`);
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value || '');
+  if (!tp || !m) return;
+  const hidden = tp.querySelector('input[type=hidden]');
+  hidden.value = `${m[1].padStart(2, '0')}:${m[2]}`;
+  tp.querySelector('.tp-h').value = String(Number(m[1]));
+  const sel = tp.querySelector('.tp-m');
+  if (![...sel.options].some(o => o.value === String(Number(m[2])))) sel.add(new Option(m[2], String(Number(m[2]))));
+  sel.value = String(Number(m[2]));
+  const kbd = tp.querySelector('.tp-kbd');
+  if (kbd && kbd !== document.activeElement) kbd.value = `${Number(m[1])}:${m[2]}`;
+  tp.dispatchEvent(new Event('tpchange', { bubbles: true }));
+}
+
+export function wireTimePickers(root) {
+  const fromSelects = tp => {
+    const h = tp.querySelector('.tp-h'), mi = tp.querySelector('.tp-m');
+    if (h.value === '') return;
+    if (mi.value === '') mi.value = '0';
+    setTimePicker(root, tp.dataset.tp, `${h.value}:${String(mi.value).padStart(2, '0')}`);
+  };
+  root.addEventListener('change', ev => { const tp = ev.target.closest('.tp'); if (tp && ev.target.tagName === 'SELECT') fromSelects(tp); });
+  root.addEventListener('input', ev => {
+    const tp = ev.target.closest('.tp');
+    if (!tp) return;
+    if (ev.target.tagName === 'SELECT') fromSelects(tp);
+    else if (ev.target.classList.contains('tp-kbd')) {
+      const t = fixTime(ev.target.value);
+      if (/^\d{1,2}:\d{2}$/.test(t) && !/^\d{1,2}$/.test(ev.target.value.trim())) setTimePicker(root, tp.dataset.tp, t);
+    }
+  }, true);
+  root.addEventListener('change', ev => {
+    if (!ev.target.classList.contains('tp-kbd')) return;
+    const t = fixTime(ev.target.value);
+    if (/^\d{1,2}:\d{2}$/.test(t)) { setTimePicker(root, ev.target.closest('.tp').dataset.tp, t); ev.target.value = t; }
+  });
+  root.addEventListener('click', ev => {
+    const b = ev.target.closest('.tp-toggle');
+    if (!b) return;
+    const tp = b.closest('.tp');
+    const kbd = tp.querySelector('.tp-kbd');
+    const typing = kbd.hidden;
+    kbd.hidden = !typing;
+    tp.querySelector('.tp-sel').hidden = typing;
+    b.textContent = typing ? '◷' : '⌨︎';
+    b.setAttribute('aria-label', typing ? 'Uhrzeit mit Rad wählen' : 'Uhrzeit mit Tastatur eintragen');
+    if (typing) { const v = tp.querySelector('input[type=hidden]').value; kbd.value = v ? `${Number(v.slice(0, 2))}:${v.slice(3)}` : ''; kbd.focus(); }
+  });
 }
 
 export function hoursFields(sign, minutes, signLabels) {
