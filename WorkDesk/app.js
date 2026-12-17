@@ -31,7 +31,7 @@ import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet 
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.6';
+export const APP_VERSION = '0.9.7';
 
 let state;
 let loadFailed = false;
@@ -191,6 +191,7 @@ function viewEmployer(e) {
     stamp = `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
   }
   stamp += `<button class="btn" data-action="new-entry" data-id="${e.id}">Manuell eintragen</button>`;
+  if (e.payLater) stamp += `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>`;
   html += section('Zeiterfassung', `<div class="stamp-box">${stamp}</div>`);
 
   // Dieser Monat
@@ -203,8 +204,7 @@ function viewEmployer(e) {
   const bal = L.overtimeBalance(e, state.overtime);
   if (e.payLater) {
     const wage = L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0;
-    stats += `<div class="row"><span>Konto (noch nicht bezahlt)</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal > 0 ? ` <small class="muted">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>
-      <button class="btn primary" data-action="payment-new" data-id="${e.id}">Geld erhalten …</button>`;
+    stats += `<div class="row"><span>Konto (noch nicht bezahlt)</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal > 0 ? ` <small class="muted">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
   } else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
   html += section(monthTitle(now), stats);
 
@@ -274,6 +274,7 @@ function showPaidMode(mode) {
   host.dataset.mode = mode;
   host.querySelectorAll('[data-action="paid-mode"]').forEach(x => x.classList.toggle('selected', x.dataset.mode === mode));
   host.querySelectorAll('[data-paid-input]').forEach(x => { x.hidden = x.dataset.paidInput !== mode; });
+  host.querySelectorAll('[data-label-h]').forEach(x => { x.textContent = mode === 'euro' ? x.dataset.labelE : x.dataset.labelH; });
 }
 
 function paidFromInputs(c) {
@@ -281,7 +282,7 @@ function paidFromInputs(c) {
   if (host.dataset.mode === 'euro') {
     const cents = L.parseAmount(document.getElementById('close-euro').value, 100);
     if (cents === null || !c.wage) return null;
-    return L.floorQuarter(Math.floor(cents * 60 / c.wage));
+    return L.floorQuarter(Math.floor(cents * 60 / c.wage + 0.3)); // +0,3 min gleicht Cent-Rundung aus
   }
   return L.parseAmount(document.getElementById('close-paid').value, 60);
 }
@@ -857,17 +858,14 @@ const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.emp
 const actions = {
   'undo': () => undo(),
   'set-paid': b => {
-    const host = document.getElementById('closing');
     const { e, m } = closingPage();
     const min = Number(b.dataset.min);
     document.getElementById('close-paid').value = L.formatAmount(min, 60, 2);
     document.getElementById('close-euro').value = L.formatAmount(L.payCents(min, closingBase(S(), e, m).wage), 100, 2);
-    if (host.dataset.mode === 'euro') actions['paid-mode']({ dataset: { mode: 'hours' } });
     updateClosing();
     saveClosingDraft();
   },
   'paid-mode': b => {
-    const host = document.getElementById('closing');
     const { e, m } = closingPage();
     const wage = closingBase(S(), e, m).wage;
     if (b.dataset.mode === 'euro') {
