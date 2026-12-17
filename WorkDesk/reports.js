@@ -116,8 +116,20 @@ export function buildPDF(jsPDF, d, overrides = null) {
     : d.yearly || d.template === 'yearly' ? overviewPDF(J, d)
     : d.template === 'sauerwald' ? sauerwaldPDF(J, d) : monthlyPDF(J, d);
   if (d.overtime) addOvertimePage(doc, d);
+  addFreeTexts(doc, overrides?.__added, texts);
   doc.__texts = texts;
   return doc;
+}
+
+/** In der Vorschau eingefügte Texte (leere Felder beschriften) – reiner Text, ohne Berechnung. */
+function addFreeTexts(doc, added, texts) {
+  for (const a of added || []) {
+    if (!a.text.trim() || a.page > doc.getNumberOfPages()) continue;
+    doc.setPage(a.page);
+    doc.setFont('helvetica', 'normal').setFontSize(a.size).setTextColor(0);
+    texts.push({ key: 'add:' + a.id, id: a.id, added: true, text: a.text, original: '', x: a.x, y: a.y, align: 'left', page: a.page, size: a.size, width: doc.getTextWidth(a.text) });
+    doc.__plainText(a.text, a.x, a.y);
+  }
 }
 
 /**
@@ -128,6 +140,7 @@ function trackedPDF(jsPDF, overrides, texts) {
   return function (opts) {
     const doc = new jsPDF(opts);
     const original = doc.text.bind(doc);
+    doc.__plainText = original;
     let n = 0;
     doc.text = (text, x, y, options, transform) => {
       if (typeof text !== 'string' || !text.trim()) return original(text, x, y, options, transform);

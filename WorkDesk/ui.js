@@ -202,10 +202,10 @@ function drawTextHits(body, texts, onPick) {
       const top = (t.y - t.size * 0.3528 * 0.95) * scale;
       const hit = document.createElement('button');
       hit.type = 'button';
-      hit.className = 'text-hit' + (t.text !== t.original ? ' changed' : '');
+      hit.className = 'text-hit' + (t.added ? ' added' : t.text !== t.original ? ' changed' : '');
       hit.style.cssText = `left:${left - 2}px;top:${top - 1}px;width:${w + 4}px;height:${h + 2}px`;
       hit.setAttribute('aria-label', `Text bearbeiten: ${t.text}`);
-      hit.onclick = () => onPick(t);
+      hit.onclick = ev => { ev.stopPropagation(); onPick(t); };
       wrap.append(hit);
     }
   }
@@ -220,13 +220,13 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
     <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div>
-    ${build ? `<div class="viewer-tools"><button class="mini-btn" data-viewer-edit>✎ Text bearbeiten</button><span class="hint" hidden>Text im PDF antippen, um ihn zu ändern.</span></div>` : ''}
+    ${build ? `<div class="viewer-tools"><button class="mini-btn" data-viewer-edit>✎ Text bearbeiten</button><span class="hint" hidden>Text antippen zum Ändern, leere Stelle antippen zum Einfügen.</span></div>` : ''}
     <div class="viewer-body"><p class="muted center">Wird geladen …</p></div>`;
   const body = v.querySelector('.viewer-body');
   const button = v.querySelector('[data-viewer-share]');
   let current = initial || { blob, bytes: null, texts: [] };
-  const overrides = {};
-  let editing = false;
+  const overrides = { __added: [] };
+  let editing = false, nextId = 1;
   const share = () => {
     shareFile(current.blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   };
@@ -238,6 +238,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     hits();
   };
   function pick(t) {
+    if (t.added) return editAdded(overrides.__added.find(a => a.id === t.id));
     const form = openSheet({
       title: 'Text ändern', submitLabel: 'Übernehmen',
       body: `<div class="card"><textarea name="t" rows="3" class="edit-text">${esc(t.text)}</textarea></div>
@@ -252,6 +253,48 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     form.querySelector('[data-orig]')?.addEventListener('click', () => { form.elements.t.value = t.original; });
     form.elements.t.focus();
   }
+  // Neuer Text an einer leeren Stelle. Liegt in der Nähe schon eine Zeile, wird er auf deren Höhe und Schriftgröße gesetzt.
+  function editAdded(a) {
+    const isNew = !overrides.__added.includes(a);
+    const sizes = [7, 8, 9, 10, 11, 12, 14, 16];
+    const form = openSheet({
+      title: isNew ? 'Text einfügen' : 'Eingefügten Text ändern', submitLabel: isNew ? 'Einfügen' : 'Übernehmen',
+      body: `<div class="card"><textarea name="t" rows="3" class="edit-text" placeholder="Text">${esc(a.text)}</textarea></div>
+        <div class="card"><label class="field"><span>Schriftgröße</span><select name="size">${sizes.map(s => `<option value="${s}" ${s === a.size ? 'selected' : ''}>${s} pt</option>`).join('')}</select></label></div>
+        <p class="card-foot">Der Text steht dort, wo du getippt hast, und ist nur im PDF. In WorkDesk wird nichts berechnet.</p>
+        ${isNew ? '' : '<button type="button" class="btn danger-text" data-remove>Text entfernen</button>'}`,
+      onSubmit: f => {
+        a.text = f.elements.t.value.replace(/\s*\n\s*/g, ' ').trim();
+        a.size = Number(f.elements.size.value);
+        const list = overrides.__added;
+        if (!a.text) { if (!isNew) list.splice(list.indexOf(a), 1); else return; }
+        else if (isNew) list.push(a);
+        current = build(overrides);
+        rerender();
+      },
+    });
+    form.querySelector('[data-remove]')?.addEventListener('click', () => {
+      overrides.__added.splice(overrides.__added.indexOf(a), 1);
+      current = build(overrides);
+      rerender();
+      document.getElementById('sheet').close();
+    });
+    form.elements.t.focus();
+  }
+  body.addEventListener('click', ev => {
+    const wrap = editing && !ev.target.closest('.text-hit') && ev.target.closest('.pdf-wrap');
+    if (!wrap) return;
+    const r = wrap.getBoundingClientRect();
+    const scale = r.width / Number(wrap.dataset.mm);
+    const page = Number(wrap.dataset.page);
+    const x = (ev.clientX - r.left) / scale, tapY = (ev.clientY - r.top) / scale;
+    // Nächste vorhandene Zeile auf dieser Höhe (±3 mm) → gleiche Grundlinie und Schriftgröße.
+    const near = current.texts.filter(t => t.page === page && Math.abs(t.y - t.size * 0.3528 * 0.35 - tapY) < 3)
+      .sort((p, q) => Math.abs(p.y - tapY) - Math.abs(q.y - tapY))[0];
+    const size = near ? Math.round(near.size) : 9;
+    const y = near ? near.y : tapY + size * 0.3528 * 0.35;
+    editAdded({ id: nextId++, page, x: Math.max(1, x - 0.5), y, size, text: '' });
+  });
   v.querySelector('[data-viewer-close]').onclick = () => v.close();
   button.onclick = action ? () => action.onClick(current) : share;
   v.querySelector('[data-viewer-edit]')?.addEventListener('click', ev => {
