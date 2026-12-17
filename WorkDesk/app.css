@@ -288,3 +288,5 @@ table.grid.wide { font-size: 13px; }
 table.grid.wide td.note { min-width: 70px; }
 table.grid td.time { line-height: 1.25; font-size: 12.5px; }
 table.grid.wide th { font-size: 11px; }
+.text-hit.added { border-style: solid; background: color-mix(in srgb, #2e9d4f 22%, transparent); border-color: #2e9d4f; }
+.viewer-body .pdf-wrap { cursor: text; }
