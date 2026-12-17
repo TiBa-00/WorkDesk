@@ -122,16 +122,19 @@ export function yearSummaryTable(S, e, year) {
   const s = L.yearSummary(S.state, e, year);
   const dh = L.decimalHours;
   const signed = m => (m > 0 ? '+' : m < 0 ? '-' : '') + dh(Math.abs(m));
+  const perMonth = s.wages.length > 1; // Lohn wechselt im Jahr: eigene Spalte
   const rows = s.months.map(m => `<tr><td class="b"><a href="#/a/${e.id}/monat/${year}-${String(m.month).padStart(2, '0')}">${MONTHS[m.month - 1]}</a>${m.note ? `<small class="muted block">${esc(m.note)}</small>` : ''}</td>
+    ${perMonth ? `<td class="num">${(m.worked || m.closed) && m.wage ? L.formatAmount(m.wage, 100, 2) : '–'}</td>` : ''}
     <td class="num">${m.worked || m.closed ? dh(m.worked) : '–'}</td>
     <td class="num ${m.closed ? '' : 'muted'}">${m.closed ? dh(m.paid) : m.worked ? 'offen' : '–'}</td>
     <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) : m.worked ? 'offen' : '–'}</td></tr>`).join('');
   return `<h2 class="card-title">Jahresübersicht${s.wages.length === 1 ? ` · ${L.euro(s.wages[0])}/h` : ''}</h2>
-    <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th><th class="num">Gearbeitet</th><th class="num">Ausgezahlt</th><th class="num">Überst.</th></tr></thead>
+    <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th>${perMonth ? '<th class="num">€/h</th>' : ''}<th class="num">Gearbeitet</th><th class="num">Ausgezahlt</th><th class="num">Überst.</th></tr></thead>
     <tbody>${rows}</tbody><tfoot>
-      <tr><td>Stunden</td><td class="num">${dh(s.totals.worked)}</td><td class="num">${dh(s.totals.paid)}</td><td class="num">${signed(s.totals.overtime)}</td></tr>
-      <tr><td>in Euro</td><td class="num">${L.euro(s.totals.workedCents)}</td><td class="num">${L.euro(s.totals.paidCents)}</td><td class="num">${L.euro(s.totals.overtimeCents)}</td></tr>
+      <tr><td>Stunden</td>${perMonth ? '<td></td>' : ''}<td class="num">${dh(s.totals.worked)}</td><td class="num">${dh(s.totals.paid)}</td><td class="num">${signed(s.totals.overtime)}</td></tr>
+      <tr><td>in Euro</td>${perMonth ? '<td></td>' : ''}<td class="num">${L.euro(s.totals.workedCents)}</td><td class="num">${L.euro(s.totals.paidCents)}</td><td class="num">${L.euro(s.totals.overtimeCents)}</td></tr>
     </tfoot></table></div>
+    ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
     <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' Std.', '')}</b><small>aus ${year - 1}</small></div>
       <div><b>${signed(s.totals.overtime + s.corrections)}</b><small>Überstunden ${year}</small></div>
       <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' Std.', '')}</b><small>Stand Ende ${year}</small></div></div>`;
