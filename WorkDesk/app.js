@@ -25,10 +25,10 @@ import {
   toast,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet } from './sheets.js';
-import { viewSettings, viewEmployerSettings, closingBase, viewClosing, yearSummaryTable, viewYearReport } from './views.js';
+import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.8.2';
+export const APP_VERSION = '0.9';
 
 let state;
 let loadFailed = false;
@@ -47,7 +47,7 @@ const main = document.getElementById('main');
 /** Lesender Zugriff für die Ansichten in views.js. */
 /** Zugriff für die Eingabefenster in sheets.js. */
 const CTX = { get state() { return state; }, commit: label => commit(label), render: () => render() };
-const S = () => ({ state, undoInfo, persisted, undoStack, version: APP_VERSION });
+const S = () => ({ state, undoInfo, persisted, undoStack, version: APP_VERSION, selectMode, selected });
 
 const employerById = id => state.employers.find(e => e.id === id);
 const activeEmployers = () => state.employers.filter(e => !e.archived).sort((a, b) => a.name.localeCompare(b.name, 'de'));
@@ -418,19 +418,27 @@ const closingPage = () => {
   return { e: employerById(host.dataset.employerId), m: { year: y, month: mo } };
 };
 
+/** Erzeugt das PDF (mit optional geänderten Texten) und liefert Blob, Bytes und die Textliste fürs Bearbeiten. */
+function pdfBuilder(jsPDF, data) {
+  return overrides => {
+    const doc = R.buildPDF(jsPDF, data, overrides);
+    const bytes = new Uint8Array(doc.output('arraybuffer'));
+    return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, texts: doc.__texts };
+  };
+}
+
 async function previewClosing() {
   const { e, m } = closingPage();
   const c = readClosing(e, m);
   if (typeof c === 'string') return toast(c, true);
   const err = checkAllocations(c, m);
   if (err) return toast(err, true);
-  const jsPDF = await loadJsPDF();
   const d = closingData(e, m, c);
-  const bytes = new Uint8Array(R.buildPDF(jsPDF, d).output('arraybuffer'));
-  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const build = pdfBuilder(await loadJsPDF(), d);
+  const first = build(null);
   const viewer = openViewer({
-    title: `Vorschau ${monthTitle(m)}`, blob, fileName: R.reportFileName(d, 'pdf'),
-    action: { label: 'Abrechnen', onClick: () => finishClosing(e, m, c, d, bytes, blob, viewer) },
+    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first,
+    action: { label: 'Abrechnen', onClick: cur => finishClosing(e, m, c, d, cur.bytes, cur.blob, viewer) },
   });
 }
 
@@ -477,98 +485,6 @@ function openArchived(id) {
 
 // ---------- Tabellen ----------
 
-function selectBar(count) {
-  return selectMode
-    ? `<div class="select-bar"><span>${count} ausgewählt</span><button class="btn danger-text slim" data-action="delete-selected" ${count ? '' : 'disabled'}>Löschen</button></div>`
-    : '';
-}
-
-function entryCells(e, travel) {
-  return `<td class="note">${esc(e.note)}</td><td>${L.shortTime(e.start)}</td><td>${L.shortTime(e.end)}</td>
-    <td>${e.breakMinutes || ''}</td><td class="num">${L.decimalHours(L.entryMinutes(e))}</td>
-    ${travel ? `<td class="num">${e.route?.kmTenths ? L.formatAmount(e.route.kmTenths, 10, 1) : ''}</td>` : ''}`;
-}
-
-function rowAttrs(e) {
-  return selectMode
-    ? `data-action="toggle-select" data-id="${e.id}" class="${selected.has(e.id) ? 'picked' : ''}"`
-    : `data-action="edit-entry" data-id="${e.id}"`;
-}
-
-const checkCell = e => (selectMode ? `<td class="check"><span class="box ${selected.has(e.id) ? 'on' : ''}"></span></td>` : '');
-
-function viewMonthTable(e, m, fromClosing = false) {
-  const travel = e.travelEnabled || state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
-  const list = L.entriesInMonth(state.entries, e.id, m.year, m.month);
-  const prev = shiftMonth(m, -1), next = shiftMonth(m, 1);
-  let html = header({
-    back: fromClosing ? { href: `#/a/${e.id}/abschluss/${monthKey(m)}`, label: 'Abrechnung' } : { href: `#/a/${e.id}`, label: e.name },
-    title: `<a class="arrow" href="#/a/${e.id}/monat/${monthKey(prev)}" aria-label="Vormonat">‹</a>${monthTitle(m)}<a class="arrow" href="#/a/${e.id}/monat/${monthKey(next)}" aria-label="Nächster Monat">›</a>`,
-    right: `<button class="pill-btn" data-action="toggle-select-mode">${selectMode ? 'Fertig' : 'Auswählen'}</button>`,
-  });
-  const cols = 6 + (travel ? 1 : 0) + (selectMode ? 1 : 0);
-  let body = '';
-  for (let day = 1; day <= L.daysInMonth(m.year, m.month); day++) {
-    const iso = `${monthKey(m)}-${String(day).padStart(2, '0')}`;
-    const wd = new Date(m.year, m.month - 1, day).getDay();
-    const label = `${L.WEEKDAYS_SHORT[wd]} ${day}.`;
-    const items = list.filter(x => x.date === iso);
-    const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
-    if (!items.length) {
-      body += `<tr class="empty${weekend}" ${selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1 - (selectMode ? 1 : 0)}"></td></tr>`;
-    } else {
-      items.forEach((x, i) => { body += `<tr ${rowAttrs(x)}>${checkCell(x)}<td class="day">${i ? '' : label}</td>${entryCells(x, travel)}</tr>`; });
-    }
-  }
-  const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
-  const km = list.reduce((s, x) => s + (x.route?.kmTenths || 0), 0);
-  html += `<div class="table-wrap"><table class="grid"><thead><tr>${selectMode ? '<th></th>' : ''}<th>Tag</th><th>Bemerkung</th><th>Von</th><th>Bis</th><th>Pause</th><th class="num">Std.</th>${travel ? '<th class="num">km</th>' : ''}</tr></thead>
-    <tbody>${body}</tbody>
-    <tfoot><tr>${selectMode ? '<td></td>' : ''}<td colspan="5">Summe</td><td class="num">${L.decimalHours(minutes)}</td>${travel ? `<td class="num">${L.formatAmount(km, 10, 1)}</td>` : ''}</tr></tfoot></table></div>`;
-  html += selectBar(list.filter(x => selected.has(x.id)).length);
-  const closed = L.reportsFor(state.reports, e.id, m.year, m.month).at(-1);
-  if (closed) html += `<p class="card-foot warn">Dieser Monat ist abgeschlossen (Version ${closed.version}). Nach Änderungen bitte erneut abschließen, dann entsteht Version ${closed.version + 1}.</p>`;
-  html += `<p class="card-foot">${selectMode ? 'Zeilen antippen, um sie auszuwählen.' : 'Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.'}</p>`;
-  html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
-    <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
-    <a class="btn primary" href="#/a/${e.id}/abschluss/${monthKey(m)}">${closed ? 'Zur Abrechnung (erneut abschließen)' : 'Abrechnung fertig machen'}</a>`;
-  return html;
-}
-
-function viewYearTable(e, year) {
-  const travel = e.travelEnabled || state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
-  const all = state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
-  let html = header({
-    back: { href: `#/a/${e.id}`, label: e.name },
-    title: `<a class="arrow" href="#/a/${e.id}/jahr/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/jahr/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
-    right: `<button class="pill-btn" data-action="toggle-select-mode">${selectMode ? 'Fertig' : 'Auswählen'}</button>`,
-  });
-  if (e.template !== 'yearly') html += yearSummaryTable(S(), e, year);
-  html += `<h2 class="card-title">Einsätze</h2>`;
-  const cols = 6 + (travel ? 1 : 0) + (selectMode ? 1 : 0);
-  let body = '';
-  for (let month = 1; month <= 12; month++) {
-    const list = L.entriesInMonth(all, e.id, year, month);
-    const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
-    body += `<tr class="month-head"><td colspan="${cols}"><a href="#/a/${e.id}/monat/${year}-${String(month).padStart(2, '0')}">${MONTHS[month - 1]}</a>
-      <span class="muted">${list.length ? `${list.length} Einsätze · ${L.decimalHours(minutes)} h` : '–'}</span></td></tr>`;
-    for (const x of list) {
-      const p = L.parseDate(x.date);
-      body += `<tr ${rowAttrs(x)}>${checkCell(x)}<td class="day">${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.</td>${entryCells(x, travel)}</tr>`;
-    }
-  }
-  const minutes = all.reduce((s, x) => s + L.entryMinutes(x), 0);
-  const km = all.reduce((s, x) => s + (x.route?.kmTenths || 0), 0);
-  html += `<div class="table-wrap"><table class="grid"><thead><tr>${selectMode ? '<th></th>' : ''}<th>Datum</th><th>Bemerkung</th><th>Von</th><th>Bis</th><th>Pause</th><th class="num">Std.</th>${travel ? '<th class="num">km</th>' : ''}</tr></thead>
-    <tbody>${body}</tbody>
-    <tfoot><tr>${selectMode ? '<td></td>' : ''}<td colspan="5">Jahr ${year} · ${all.length} Einsätze</td><td class="num">${L.decimalHours(minutes)}</td>${travel ? `<td class="num">${L.formatAmount(km, 10, 1)}</td>` : ''}</tr></tfoot></table></div>`;
-  html += selectBar(all.filter(x => selected.has(x.id)).length);
-  html += `<p class="card-foot">${selectMode ? 'Zeilen antippen, um sie auszuwählen.' : 'Zeile antippen zum Bearbeiten. Monatsnamen antippen für die Monatstabelle.'}</p>`;
-  html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
-    <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
-  return html;
-}
-
 // ---------- Einstellungen eines Arbeitgebers ----------
 
 // ---------- App-Einstellungen ----------
@@ -589,13 +505,13 @@ function render() {
   else if (e && sub === 'monat' && /^\d{4}-\d{2}$/.test(arg || '')) {
     const [y, m] = arg.split('-').map(Number);
     viewMonth = { year: y, month: m };
-    html = viewMonthTable(e, viewMonth, route()[4] === 'abschluss');
+    html = viewMonthTable(S(), e, viewMonth, route()[4] === 'abschluss');
   } else if (e && sub === 'abschluss' && /^\d{4}-\d{2}$/.test(arg || '')) {
     const [y, m] = arg.split('-').map(Number);
     html = viewClosing(S(), e, { year: y, month: m });
   } else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
     viewYear = Number(arg);
-    html = viewYearTable(e, viewYear);
+    html = viewYearTable(S(), e, viewYear);
   } else if (e) html = viewEmployer(e);
   else if (page === 'einstellungen') html = viewSettings(S());
   else if (page === 'auswertung' && /^\d{4}$/.test(id || '')) html = viewYearReport(S(), Number(id));
@@ -633,7 +549,9 @@ async function openReport(e, scope, kind, period) {
   try {
     if (kind === 'pdf') {
       const jsPDF = await loadJsPDF();
-      openViewer({ title, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: R.reportFileName(data, 'pdf') });
+      const build = pdfBuilder(jsPDF, data);
+      const first = build(null);
+      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first });
     } else {
       openViewer({ title: `${title} · Excel`, blob: new Blob([X.reportXlsx(data)], { type: X.XLSX_MIME }), fileName: R.reportFileName(data, 'xlsx'), sheets: X.reportSheets(data) });
     }
