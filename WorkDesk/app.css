@@ -211,3 +211,10 @@ table.grid th:last-child, table.grid td:last-child { padding-right: 10px; }
 table.grid td.note { min-width: 0; word-break: break-word; }
 table.grid td.day { width: 1%; }
 @media (max-width: 360px) { table.grid { font-size: 12px; } table.grid th { font-size: 11px; } }
+.ok { color: #1f9d5c; font-weight: 700; }
+.block { display: block; font-size: 12px; white-space: normal; font-weight: 400; }
+table.grid.summary td.b a { color: inherit; text-decoration: none; font-weight: 600; }
+table.grid.summary td { vertical-align: middle; }
+.stats.boxed { margin-top: 10px; }
+.stats.boxed b { font-size: 20px; }
+.card-foot.warn { color: var(--warn); }

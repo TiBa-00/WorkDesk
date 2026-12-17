@@ -1,0 +1,201 @@
+// Seiten, die nur lesen: Einstellungen, Arbeitgeber-Einstellungen, Monatsabschluss, Jahresübersicht.
+// S = { state, undoInfo, persisted } aus app.js.
+import * as L from './logic.js';
+import {
+  THEMES,
+  STATES,
+  MONTHS,
+  esc,
+  monthTitle,
+  monthKey,
+  otClass,
+  fmtDateTime,
+  fmtDate,
+  section,
+  header,
+  row,
+  textField,
+  selectField,
+  toggle,
+  navLink,
+  navButton,
+} from './ui.js';
+
+export function closingBase(S, e, m) {
+  const key = L.closingKey(e.id, m.year, m.month);
+  const list = L.entriesInMonth(S.state.entries, e.id, m.year, m.month);
+  const worked = list.reduce((s, x) => s + L.entryMinutes(x), 0);
+  const wage = L.settingsFor(e, m.year, m.month)?.hourlyWageCents || 0;
+  const limit = L.monthLimitMinutes(e, m.year, m.month);
+  const reports = L.reportsFor(S.state.reports, e.id, m.year, m.month);
+  const before = L.overtimeBalanceExcept(e, S.state.overtime, key);
+  return { key, list, worked, wage, limit, reports, last: reports.at(-1), before };
+}
+
+
+export function viewClosing(S, e, m) {
+  const b = closingBase(S, e, m);
+  const paid = b.last ? b.last.paidMinutes : (b.limit !== null ? Math.min(b.worked, b.limit) : b.worked);
+  const checks = [];
+  if (!b.list.length) checks.push(['Keine Einträge in diesem Monat.', true]);
+  if (!b.wage) checks.push([`Für ${monthTitle(m)} ist kein Stundenlohn hinterlegt. <a href="#/a/${e.id}/einstellungen">Eintragen</a>`, true]);
+  if (!S.state.settings.personName) checks.push(['Dein Name fehlt noch. <a href="#/einstellungen">Eintragen</a>', true]);
+  if (S.state.running?.employerId === e.id && S.state.running.rawStart.startsWith(monthKey(m))) checks.push(['Du bist noch eingestempelt.', true]);
+  if (b.list.some(x => !x.note)) checks.push(['Mindestens ein Eintrag hat keine Bemerkung.', true]);
+  const sig = S.state.settings.signature;
+  const dh = L.decimalHours;
+
+  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: `Abrechnung ${monthTitle(m)}` });
+  if (b.last) html += `<div class="banner">Bereits abgeschlossen am ${fmtDateTime(b.last.createdAt)} (Version ${b.last.version}). Ein neuer Abschluss erstellt Version ${b.last.version + 1}, die alte bleibt im Archiv.</div>`;
+  html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}">`;
+  html += section('Prüfung', checks.length ? checks.map(([t, w]) => `<p class="row-text ${w ? 'warn' : ''}">${t}</p>`).join('') : '<p class="row-text"><span class="ok">✓</span> Alles vollständig.</p>');
+  html += section('Stunden',
+    row('Gearbeitet', `${dh(b.worked)} h · ${b.list.length} Einträge`)
+    + (b.limit !== null ? row('Monatsgrenze', `${dh(b.limit)} h`) : '')
+    + row('Stundenlohn', L.euro(b.wage))
+    + `<label class="field"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
+       <div class="chips small"><button class="chip plain" data-action="set-paid" data-min="${b.worked}">Gearbeitet: ${dh(b.worked)}</button>
+       ${b.limit !== null ? `<button class="chip plain" data-action="set-paid" data-min="${b.limit}">Bis zur Grenze: ${dh(b.limit)}</button>` : ''}</div>
+       <div class="row"><span>Betrag</span><b id="close-amount">–</b></div>`,
+    'Ausgezahlt = Stunden, die mit dieser Abrechnung vergütet werden. Mehr gearbeitet als ausgezahlt → Überstunden aufs Konto. Mehr ausgezahlt als gearbeitet → Ausgleich vom Konto.');
+  html += section('Überstundenkonto',
+    row('Stand vorher', L.hours(b.before), otClass(b.before))
+    + `<div class="row"><span>Diesen Monat</span><b id="close-diff">–</b></div>
+       <div class="row"><b>Stand danach</b><b id="close-after">–</b></div>
+       <label class="field stack"><span>Bemerkung zum Monat</span><input id="close-note" value="${esc(b.last?.note || '')}" placeholder="z. B. Thermomix gekauft (=80 h)" autocomplete="off"></label>`,
+    'Die Bemerkung erscheint in der Jahresübersicht und auf dem Überstundennachweis.');
+  html += section('Unterschrift', sig
+    ? `<label class="row"><span>Unterschrift einsetzen</span><input type="checkbox" class="switch" id="close-sign" ${b.last ? (b.last.signed ? 'checked' : '') : 'checked'}></label>`
+    : '<p class="row-text muted">Keine Unterschrift hinterlegt. <a href="#/einstellungen">In den Einstellungen hochladen</a>.</p>');
+  html += `</div><div class="btn-row"><button class="btn" data-action="closing-preview">Vorschau</button><button class="btn primary" data-action="closing-finish">Abschließen</button></div>
+    <p class="card-foot">Abschließen speichert das PDF im Archiv und bucht die Überstunden. Danach kannst du es direkt teilen.</p>`;
+  return html;
+}
+
+
+export function yearSummaryTable(S, e, year) {
+  const s = L.yearSummary(S.state, e, year);
+  const dh = L.decimalHours;
+  const signed = m => (m > 0 ? '+' : m < 0 ? '-' : '') + dh(Math.abs(m));
+  const rows = s.months.map(m => `<tr><td class="b"><a href="#/a/${e.id}/monat/${year}-${String(m.month).padStart(2, '0')}">${MONTHS[m.month - 1]}</a>${m.note ? `<small class="muted block">${esc(m.note)}</small>` : ''}</td>
+    <td class="num">${m.worked || m.closed ? dh(m.worked) : '–'}</td>
+    <td class="num ${m.closed ? '' : 'muted'}">${m.closed ? dh(m.paid) : m.worked ? 'offen' : '–'}</td>
+    <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) : m.worked ? 'offen' : '–'}</td></tr>`).join('');
+  return `<h2 class="card-title">Jahresübersicht${s.wages.length === 1 ? ` · ${L.euro(s.wages[0])}/h` : ''}</h2>
+    <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th><th class="num">Gearbeitet</th><th class="num">Ausgezahlt</th><th class="num">Überst.</th></tr></thead>
+    <tbody>${rows}</tbody><tfoot>
+      <tr><td>Stunden</td><td class="num">${dh(s.totals.worked)}</td><td class="num">${dh(s.totals.paid)}</td><td class="num">${signed(s.totals.overtime)}</td></tr>
+      <tr><td>in Euro</td><td class="num">${L.euro(s.totals.workedCents)}</td><td class="num">${L.euro(s.totals.paidCents)}</td><td class="num">${L.euro(s.totals.overtimeCents)}</td></tr>
+    </tfoot></table></div>
+    <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' Std.', '')}</b><small>aus ${year - 1}</small></div>
+      <div><b>${signed(s.totals.overtime + s.corrections)}</b><small>Überstunden ${year}</small></div>
+      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' Std.', '')}</b><small>Stand Ende ${year}</small></div></div>`;
+}
+
+
+export function viewEmployerSettings(S, e) {
+  const colors = Object.entries(THEMES).map(([k, t]) => [k, t.name]);
+  const settings = [...e.monthSettings].sort((a, b) => L.compareMonth(b, a));
+  const bal = L.overtimeBalance(e, S.state.overtime);
+  const corrections = S.state.overtime.filter(t => t.employerId === e.id).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => [k, t.name]);
+
+  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Einstellungen' }) + `<div data-employer="${e.id}">`;
+
+  html += section('Stammdaten',
+    textField('name', 'Name', e.name)
+    + textField('street', 'Straße', e.street, 'placeholder="Straße und Nr."')
+    + textField('postalCode', 'PLZ', e.postalCode, 'inputmode="numeric"')
+    + textField('city', 'Ort', e.city)
+    + textField('contactPerson', 'Ansprechpartner', e.contactPerson, 'placeholder="optional"')
+    + textField('contractReference', 'Personal-Nr.', e.contractReference, 'placeholder="optional"')
+    + textField('costCenter', 'Kostenstelle', e.costCenter, 'placeholder="optional"')
+    + selectField('stateCode', 'Bundesland', e.stateCode, STATES)
+    + selectField('color', 'Farbe', e.color, colors, true));
+
+  html += section('Abrechnung',
+    selectField('template', 'Vorlage', e.template, templates, true)
+    + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
+    + (e.template !== 'sauerwald'
+      ? toggle('signEmployee', 'Unterschrift Mitarbeiter', e.signEmployee) + toggle('signEmployer', 'Unterschrift Arbeitgeber', e.signEmployer)
+      : '')
+    + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
+    + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
+    + (e.monthlyReportRequired ? toggle('autoPrepareMonthlyReport', 'Monatsabschluss vorbereiten', e.autoPrepareMonthlyReport) : '')
+    + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
+    + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled),
+    [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
+      e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
+      e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
+
+  html += section('Stundenlohn, Grenze, Kilometersatz',
+    settings.map(s =>
+      `<button class="list-row plain" data-action="edit-month" data-key="${s.year}-${s.month}"><span class="grow">ab ${monthTitle(s)}</span><span class="muted">${L.euro(s.hourlyWageCents)} / Std.</span><span class="chev">›</span></button>`).join('')
+    + `<button class="list-row plain accent" data-action="new-month">+ Werte ab einem Monat festlegen</button>`,
+    'Ein Eintrag gilt ab seinem Monat, bis ein neuerer folgt.');
+
+  html += section('Standard-Tätigkeiten',
+    e.activities.map(a =>
+      `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
+    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`,
+    'Erscheinen beim Eintragen als Vorschläge für die Bemerkung.');
+
+  html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
+     ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
+     ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
+     ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
+        <span class="nowrap ${t.minutes < 0 ? 'negative' : 'muted'}">${L.signedHours(t.minutes)}</span>
+        <button class="del" data-action="del-ot" data-id="${t.id}" aria-label="Korrektur entfernen">−</button></div>`).join('')}
+     <div class="row"><b>Kontostand</b><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
+     ${navButton('Anfangsbestand ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
+     <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
+
+  html += `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
+    <p class="card-foot">Arbeitgeber werden archiviert statt gelöscht, damit keine Daten verloren gehen.</p></div>`;
+  return html;
+}
+
+
+export function viewSettings(S) {
+  const swatches = Object.entries(THEMES).map(([k, t]) =>
+    `<button class="swatch ${k === S.state.settings.accent ? 'selected' : ''}" data-action="theme" data-theme="${k}" style="--sw:${t.accent}"><span></span>${t.name}</button>`).join('');
+  const modes = [['system', 'System'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, t]) =>
+    `<button class="${S.state.settings.appearance === v ? 'selected' : ''}" data-action="appearance" data-value="${v}">${t}</button>`).join('');
+  const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => {
+    const custom = S.state.settings.templateTexts?.[k];
+    return `<div class="tpl"><div><b>${esc(t.name)}</b>${custom ? ' <small class="accent">angepasst</small>' : ''}<small class="muted">${esc(t.description)}</small></div>
+      <div class="btn-row"><button class="btn slim" data-action="preview-template" data-template="${k}">Vorschau</button><button class="btn slim" data-action="edit-template" data-template="${k}">Anpassen</button></div></div>`;
+  }).join('');
+  const archived = S.state.employers.filter(e => e.archived);
+  const hasExamples = S.state.entries.some(e => e.example);
+
+  return header({ back: { href: '#/', label: 'Übersicht' }, title: 'Einstellungen' })
+    + section('Mitarbeiter', `<label class="field"><span>Name</span><input data-setting="personName" data-label="Name" value="${esc(S.state.settings.personName)}" placeholder="Vor- und Nachname" autocomplete="name"></label>`,
+      'Steht auf allen Stundenzetteln.')
+    + section('Unterschrift', (S.state.settings.signature
+        ? `<div class="sig-preview"><img src="${S.state.settings.signature.dataUrl}" alt="Deine Unterschrift"></div>
+           <div class="btn-row"><label class="btn">Ersetzen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>
+           <button class="btn danger-text" data-action="sig-remove">Entfernen</button></div>`
+        : `<label class="btn">Unterschrift hochladen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>`),
+      'PNG oder Foto der Unterschrift auf weißem Papier. Ränder und heller Hintergrund werden automatisch entfernt. Pro Arbeitgeber einschalten mit „Unterschrift automatisch einsetzen“.')
+    + section('Vorlagen', templates,
+      'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Für ein ganz neues Layout ein Foto des gewünschten Zettels schicken, dann wird es als weitere Vorlage eingebaut.')
+    + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
+      + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
+    + section('Beispieldaten', hasExamples
+        ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
+        : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
+      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.')
+    + section('Erscheinungsbild', `<div class="swatches">${swatches}</div><div class="segmented">${modes}</div>`,
+      'Das Symbol auf dem Home-Bildschirm bekommt die Farbe, die beim Hinzufügen eingestellt war.')
+    + section('Daten',
+      `<button class="btn primary" data-action="backup">Alle Daten sichern</button>
+       <label class="btn">Daten wiederherstellen …<input type="file" id="restore-input" accept=".json,application/json" class="visually-hidden"></label>
+       ${S.undoInfo ? `<button class="btn" data-action="undo-restore">Stand vom ${fmtDateTime(S.undoInfo.savedAt)} zurückholen</button>` : ''}`,
+      'Neues iPhone: WorkDesk zum Home-Bildschirm hinzufügen, hier „Daten wiederherstellen“ tippen und die Sicherung aus iCloud Drive wählen. Achtung: Wenn du das WorkDesk-Symbol löschst, löscht iOS auch die Daten. Vorher sichern.')
+    + section('Fahrtkosten', `<label class="field"><span>Heimatadresse</span><input data-setting="homeAddress" data-label="Heimatadresse" value="${esc(S.state.settings.homeAddress)}" autocomplete="street-address"></label>`,
+      'Standard-Startadresse für Fahrten.')
+    + section('Rundungsregel', `<p class="row-text">Beim Stempeln werden Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
+    + section('Info', row('Version', S.version) + row('Speicher', S.persisted ? 'dauerhaft' : 'normal'));
+}
+
