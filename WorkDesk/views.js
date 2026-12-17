@@ -137,7 +137,7 @@ export function yearSummaryTable(S, e, year) {
     ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
     <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' Std.', '')}</b><small>aus ${year - 1}</small></div>
       <div><b>${signed(s.totals.overtime + s.corrections)}</b><small>Überstunden ${year}</small></div>
-      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' Std.', '')}</b><small>Stand Ende ${year}</small></div></div>`;
+      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' Std.', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · ≈ ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>`;
 }
 
 
@@ -291,7 +291,9 @@ export function viewYearReport(S, year) {
     const goods = s.months.reduce((sum, m) => sum + m.specialCents, 0);
     const lastWage = s.months.filter(m => m.wage).at(-1)?.wage || 0;
     const owed = e.payLater && s.endBalance > 0 ? L.payCents(s.endBalance, lastWage) : 0;
-    return { e, worked: s.totals.worked, paid, open: open + owed, owed, travel, goods, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
+    const carry = L.carryValue(s);
+    return { e, worked: s.totals.worked, paid, open: open + owed, owed, travel, goods, carryIn: s.carryIn, carry,
+      otValue: !e.payLater && s.endBalance ? carry.cents : 0, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
   });
   const total = k => rows.reduce((sum, r) => sum + (r[k] || 0), 0);
   let html = header({
@@ -300,7 +302,8 @@ export function viewYearReport(S, year) {
   });
   html += `<div class="stats card boxed"><div><b>${L.euro(total('paid') + total('travel'))}</b><small>verdient</small></div>
     <div><b>${dh(total('worked'))}</b><small>Stunden</small></div>
-    ${total('open') ? `<div><b class="muted">${L.euro(total('open'))}</b><small>noch offen</small></div>` : ''}</div>`;
+    ${total('open') ? `<div><b class="muted">${L.euro(total('open'))}</b><small>noch offen</small></div>` : ''}
+    ${total('otValue') ? `<div><b class="${total('otValue') < 0 ? 'negative' : ''}">≈ ${L.euro(total('otValue'))}</b><small>Überstunden-Wert</small></div>` : ''}</div>`;
   for (const r of rows) {
     html += section(r.e.name,
       row('Gearbeitet', `${dh(r.worked)} h`)
@@ -309,9 +312,11 @@ export function viewYearReport(S, year) {
       + (r.owed ? row('Abgerechnet, noch nicht bezahlt', `≈ ${L.euro(r.owed)}`) : '')
       + (r.travel ? row('Fahrtkosten', L.euro(r.travel)) : '')
       + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
-      + (r.balance !== null ? `<div class="row"><span>${r.e.payLater ? 'Konto (noch nicht bezahlt)' : 'Überstundenkonto'} Ende ${year}</span><b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}</b></div>` : ''));
+      + (r.balance !== null && r.carryIn ? row(`Aus ${year - 1} übernommen`, L.hours(r.carryIn)) : '')
+      + (r.balance !== null ? `<div class="row"><span>Übertrag ins Jahr ${year + 1}${r.e.payLater ? ' <small class="muted">(noch nicht bezahlt)</small>' : ' <small class="muted">(Überstunden)</small>'}</span>
+          <b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}${r.carry.wage && r.balance ? `<small class="muted block">≈ ${L.euro(r.carry.cents)}</small>` : ''}</b></div>` : ''));
   }
-  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten.</p>`;
+  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. Der Eurowert beim Übertrag ist mit dem letzten Stundenlohn des Jahres gerechnet.</p>`;
   return html;
 }
 
