@@ -28,7 +28,7 @@ import { monthSheet, overtimeSheet, specialSheet, customPaidSheet } from './shee
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.9.2';
 
 let state;
 let loadFailed = false;
@@ -423,7 +423,7 @@ function pdfBuilder(jsPDF, data) {
   return overrides => {
     const doc = R.buildPDF(jsPDF, data, overrides);
     const bytes = new Uint8Array(doc.output('arraybuffer'));
-    return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, texts: doc.__texts };
+    return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, texts: doc.__texts, geom: doc.__geom };
   };
 }
 
@@ -437,7 +437,7 @@ async function previewClosing() {
   const build = pdfBuilder(await loadJsPDF(), d);
   const first = build(null);
   const viewer = openViewer({
-    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first,
+    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
     action: { label: 'Abrechnen', onClick: cur => finishClosing(e, m, c, d, cur.bytes, cur.blob, viewer) },
   });
 }
@@ -551,7 +551,7 @@ async function openReport(e, scope, kind, period) {
       const jsPDF = await loadJsPDF();
       const build = pdfBuilder(jsPDF, data);
       const first = build(null);
-      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first });
+      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first, presets: state.settings.presetTexts });
     } else {
       openViewer({ title: `${title} · Excel`, blob: new Blob([X.reportXlsx(data)], { type: X.XLSX_MIME }), fileName: R.reportFileName(data, 'xlsx'), sheets: X.reportSheets(data) });
     }
@@ -887,6 +887,24 @@ const actions = {
     updateClosing(true);
   },
   'alloc-remove': b => { closingAlloc.items.splice(Number(b.dataset.index), 1); closingAlloc.edited = true; renderAllocList(); updateClosing(true); },
+  'preset-add': () => openSheet({
+    title: 'Standardtext', submitLabel: 'Hinzufügen',
+    body: `<div class="card"><label class="field"><span>Text</span><input name="t" placeholder="z. B. TL Brilon" autocomplete="off"></label></div>
+      <p class="card-foot">Erscheint beim Bearbeiten eines PDFs in der Auswahl.</p>`,
+    onSubmit: f => {
+      const t = f.elements.t.value.trim();
+      if (!t) return 'Bitte einen Text eingeben.';
+      if (!state.settings.presetTexts.includes(t)) state.settings.presetTexts.push(t);
+      commit(`Standardtext „${t}“ hinzugefügt`);
+      render();
+    },
+  }),
+  'preset-del': b => {
+    const t = state.settings.presetTexts[Number(b.dataset.index)];
+    state.settings.presetTexts = state.settings.presetTexts.filter(x => x !== t);
+    commit(`Standardtext „${t}“ gelöscht`);
+    render();
+  },
   'del-special': b => {
     const x = state.specials.find(s => s.id === b.dataset.id);
     if (!x || !confirm(`„${x.description}“ löschen? Die Verrechnung mit dem Überstundenkonto wird zurückgenommen.`)) return;
