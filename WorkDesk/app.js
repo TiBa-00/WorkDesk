@@ -33,7 +33,7 @@ import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.5';
 
 let state;
 let loadFailed = false;
@@ -721,9 +721,11 @@ async function handleSignatureFile(input) {
 // ---------- Einträge ----------
 
 function noteSuggestions(emp) {
-  const recent = state.entries.filter(e => e.employerId === emp.id && e.note)
-    .sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).map(e => e.note);
-  return [...new Set([...emp.activities.map(a => a.title), ...recent])].slice(0, 8);
+  // die letzten 6 verschiedenen Tätigkeiten, dazu immer alle Standard-Tätigkeiten
+  const std = emp.activities.map(a => a.title).filter(Boolean);
+  const recent = [...new Set(state.entries.filter(e => e.employerId === emp.id && e.note?.trim())
+    .sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).map(e => e.note.trim()))].filter(n => !std.includes(n)).slice(0, 6);
+  return [...recent, ...std];
 }
 
 /** Eintrag anlegen, bearbeiten oder nach „Gehen“ bestätigen. */
