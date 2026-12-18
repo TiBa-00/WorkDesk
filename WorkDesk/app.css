@@ -412,7 +412,7 @@ html, body { touch-action: manipulation; }
 .sum-box { background: var(--card); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .sum-box small { font-size: 13px; color: var(--muted); }
 .sum-box b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
-.sum-box span { font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sum-box span { white-space: nowrap; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sum-boxes > .sum-box:nth-child(3):last-child { grid-column: 1 / -1; }
 /* Löschen: rot, kritischer Eingriff */
 .btn.danger { background: #d93025 !important; color: #fff !important; font-weight: 700; }
