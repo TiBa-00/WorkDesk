@@ -243,6 +243,16 @@ export function earnings(employer, entries) {
   return out;
 }
 
+/** Sonderleistungen/Sonderausgaben eines Zeitraums (prefix "JJJJ-" oder "JJJJ-MM-"), nach Datum sortiert. */
+export const specialsIn = (state, employerId, prefix) => (state.specials || [])
+  .filter(x => x.employerId === employerId && x.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
+
+/** Jahresabrechnung ohne Überstundenkonto: Verdienst minus erhaltene Sonderleistungen = noch auszuzahlen. */
+export function payout(total, specials) {
+  const deducted = sumBy(specials, x => x.amountCents);
+  return { deducted, due: total - deducted };
+}
+
 /** Wert des Übertrags ins neue Jahr (Kontostand Ende Jahr × letzter Stundenlohn des Jahres). */
 export function carryValue(summary) {
   const wage = summary.months.filter(m => m.wage).at(-1)?.wage || summary.wages.at(-1) || 0;

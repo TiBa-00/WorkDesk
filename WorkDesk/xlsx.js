@@ -128,6 +128,10 @@ export function reportSheets(d) {
       ...(yearly ? [] : [['Stundenlohn', { v: d.wageCents / 100, s: 'eur' }]]),
       [{ v: 'Vergütung', s: 'bold' }, { v: pay / 100, s: 'eurBold' }],
       ...(travel ? [[{ v: 'Gesamt mit Fahrtkosten', s: 'bold' }, { v: (pay + travelC) / 100, s: 'eurBold' }]] : []),
+      // Sonderleistungen / Sonderausgaben (bereits erhalten) werden abgezogen
+      ...((d.specials || []).length ? [[], [{ v: 'Sonderleistungen / Sonderausgaben (bereits erhalten)', s: 'bold' }],
+        ...d.specials.map(x => [L.shortDate(x.date) + x.date.slice(0, 4), x.description, { v: -x.amountCents / 100, s: 'eur' }, L.SPECIAL_KINDS[x.kind] || '']),
+        [{ v: 'Auszuzahlen', s: 'bold' }, { v: L.payout(pay + travelC, d.specials).due / 100, s: 'eurBold' }]] : []),
     ],
   };
   if (!yearly) return [main];
