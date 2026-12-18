@@ -22,7 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
-import { reminderSection, breakdownHtml, dangerZone, closingLinks } from './extras.js';
+import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -150,6 +150,7 @@ export function viewEmployerSettings(S, e) {
 
   let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Einstellungen' }) + `<div data-employer="${e.id}">`;
 
+  html += section('Firmenlogo', logoSection(e), 'Foto, Screenshot oder Bild aus „Dateien“. Ränder werden automatisch abgeschnitten. Erscheint auf der Startseite und oben auf der Arbeitgeberseite.');
   html += section('Stammdaten',
     textField('name', 'Name', e.name)
     + textField('street', 'Straße', e.street, 'placeholder="Straße und Nr."')

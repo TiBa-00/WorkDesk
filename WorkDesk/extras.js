@@ -158,3 +158,62 @@ export function closingLinks(e, m, last, cls = 'btn primary tint closing-btn') {
   return `<button class="${cls}" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Abrechnung ansehen</button>
     <a class="redo-link" data-action="start-closing" data-closed="1" data-title="${monthTitle(m)}" href="${href}"><span class="ok">✓</span> Erstellt am ${fmtDate(L.dateKey(new Date(last.createdAt)))}${last.version > 1 ? ` · Version ${last.version}` : ''} · <u>erneut erstellen</u></a>`;
 }
+
+/** Firmenlogo als kleines Bild (Quadrat mit weißem Grund) oder null. */
+export const logoHtml = (e, cls = '') => (e?.logo ? `<span class="logo ${cls}"><img src="${e.logo}" alt=""></span>` : null);
+
+/** Bild einlesen, Rand (weiß, durchsichtig oder Eckfarbe) abschneiden, mittig in ein 192-px-Quadrat mit weißem Grund einpassen. */
+export async function processLogo(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Die Datei ist kein lesbares Bild.'));
+      i.src = url;
+    });
+    const pre = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * pre)); c.height = Math.max(1, Math.round(img.naturalHeight * pre));
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); // Durchsichtiges wird weiß
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const at = (x, y) => (y * c.width + x) * 4;
+    // Hintergrund = Farbe der Ecken (meist weiß); alles, was deutlich abweicht, gehört zum Logo
+    const bg = [at(0, 0), at(c.width - 1, 0), at(0, c.height - 1), at(c.width - 1, c.height - 1)]
+      .map(i => [d[i], d[i + 1], d[i + 2]]).reduce((a, b) => a.map((v, k) => v + b[k] / 4), [0, 0, 0]);
+    let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+      const i = at(x, y);
+      if (Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) < 60) continue;
+      if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    if (maxX < 0) { minX = 0; minY = 0; maxX = c.width - 1; maxY = c.height - 1; }
+    const w = maxX - minX + 1, h = maxY - minY + 1, size = 192, inner = size * 0.84;
+    const k = inner / Math.max(w, h);
+    const out = document.createElement('canvas'); out.width = out.height = size;
+    const o = out.getContext('2d');
+    const light = bg[0] + bg[1] + bg[2] > 600; // farbiger Hintergrund (z. B. Logo auf Grün) bleibt als Fläche
+    o.fillStyle = light ? '#fff' : `rgb(${bg.map(Math.round).join(',')})`; o.fillRect(0, 0, size, size);
+    o.imageSmoothingQuality = 'high';
+    o.drawImage(c, minX, minY, w, h, (size - w * k) / 2, (size - h * k) / 2, w * k, h * k);
+    return out.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function handleLogoFile(ctx, input, employer, toast) {
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file || !employer) return;
+  try { employer.logo = await processLogo(file); } catch (err) { toast(err.message, true); return; }
+  ctx.commit('Logo gespeichert');
+  ctx.render();
+}
+
+export const logoSection = e => (e.logo
+  ? `<div class="logo-row">${logoHtml(e, 'logo-big')}<span><b>Logo gespeichert</b><br><small class="muted">automatisch zugeschnitten und eingepasst</small></span></div>
+     <div class="btn-row"><label class="btn">Ändern …<input type="file" id="logo-input" accept="image/*" class="visually-hidden"></label><button class="btn danger-text" data-action="logo-remove">Entfernen</button></div>`
+  : `<label class="btn">Logo hochladen …<input type="file" id="logo-input" accept="image/*" class="visually-hidden"></label>`);
