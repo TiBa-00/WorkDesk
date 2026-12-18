@@ -447,7 +447,7 @@ export function viewYearTable(S, e, year) {
   }
   html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Datum', travel)}<tbody>${body}</tbody>${tableFoot(S, e, all, `Jahr ${year} · ${all.length} Einsätze`, travel)}</table></div>`;
   html += selectBar(S, all.filter(x => S.selected.has(x.id)).length);
-  if (!e.monthlyReportRequired || travel) html += breakdownHtml(e, all);
+  if (!e.monthlyReportRequired || travel) html += breakdownHtml(e, all, e.template === 'yearly' ? L.specialsIn(S.state, e.id, `${year}-`) : []);
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten. Monatsnamen antippen für die Monatstabelle.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
