@@ -28,12 +28,12 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.8';
+export const APP_VERSION = '1.9';
 
 let state;
 let loadFailed = false;
@@ -149,7 +149,7 @@ function viewHome() {
   const now = L.currentMonth(new Date());
   const list = activeEmployers().map(e => {
     const minutes = L.entriesInMonth(state.entries, e.id, now.year, now.month).reduce((s, x) => s + L.entryMinutes(x), 0);
-    return `<a class="list-row emp" href="#/a/${e.id}"><span class="dot big" style="background:${colorOf(e.color)}"></span>
+    return `<a class="list-row emp" href="#/a/${e.id}">${logoHtml(e) || `<span class="dot big" style="background:${colorOf(e.color)}"></span>`}
       <span class="grow"><b>${esc(e.name || 'Ohne Namen')}</b><small class="muted">${MONTHS[now.month - 1]}: ${L.decimalHours(minutes)} h</small></span><span class="chev">›</span></a>`;
   }).join('');
   html += section('Arbeitgeber', (list || '<p class="row-text muted">Noch keiner angelegt.</p>')
@@ -174,7 +174,7 @@ function backupSection() {
 function viewEmployer(e) {
   let html = header({
     back: { href: '#/', label: 'Übersicht' },
-    title: `<span class="dot title-dot" style="background:${colorOf(e.color)}"></span>${esc(e.name || 'Ohne Namen')}`,
+    title: `${logoHtml(e, 'title-logo') || `<span class="dot title-dot" style="background:${colorOf(e.color)}"></span>`}${esc(e.name || 'Ohne Namen')}`,
     right: gearLink(`#/a/${e.id}/einstellungen`),
   });
 
@@ -1084,6 +1084,7 @@ const actions = {
     } catch { /* ohne Offline-Speicher einfach neu laden */ }
     location.reload();
   },
+  'logo-remove': b => { delete hostEmployer(b).logo; commit('Logo entfernt'); render(); },
   'sig-remove': () => {
     if (!confirm('Unterschrift entfernen?')) return;
     state.settings.signature = null;
@@ -1147,6 +1148,8 @@ document.addEventListener('change', ev => {
     saveClosingDraft();
   } else if (t.id === 'signature-input') {
     handleSignatureFile(t);
+  } else if (t.id === 'logo-input') {
+    handleLogoFile(CTX, t, host && employerById(host.dataset.employer), toast);
   } else if (host && t.dataset.field && (t.type === 'checkbox' || t.tagName === 'SELECT')) {
     employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : t.dataset.field === 'allocationMaxMinutes' ? Number(t.value) : t.value;
     commit(t.dataset.label || 'Einstellung');
