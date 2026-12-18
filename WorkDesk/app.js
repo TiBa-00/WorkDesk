@@ -30,10 +30,11 @@ import {
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
 import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
+import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.9';
+export const APP_VERSION = '1.9.1';
 
 let state;
 let loadFailed = false;
@@ -504,7 +505,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   viewer.setShare(blob, report.fileName, `${monthTitle(m)} · abgerechnet`);
   shareFile(blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   commit(`Abrechnung ${monthTitle(m)}`);
-  location.hash = `#/a/${e.id}`;
+  go(`#/a/${e.id}`);
   store.set(`pdf:${report.id}`, bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
 }
 
@@ -692,7 +693,7 @@ async function handleRestoreFile(input) {
       } catch (err) {
         return 'Wiederherstellen fehlgeschlagen, deine Daten sind unverändert: ' + err.message;
       }
-      location.hash = '#/';
+      go('#/');
       render();
       toast('Daten wiederhergestellt');
     },
@@ -949,7 +950,7 @@ const actions = {
   },
   'start-closing': b => {
     if (b.dataset.closed && !confirm(`${b.dataset.title} ist schon abgerechnet.\n\nNochmal abrechnen? Es entsteht eine neue Version, die alte bleibt im Archiv, und die Überstunden werden neu gebucht.`)) return;
-    location.hash = b.getAttribute('href');
+    go(b.getAttribute('href'));
   },
   'payment-new': b => paymentSheet(CTX, employerById(b.dataset.id)),
   'payment-del': b => {
@@ -1020,7 +1021,7 @@ const actions = {
       const e = L.newEmployer(name);
       state.employers.push(e);
       commit(`Arbeitgeber „${name}“ angelegt`);
-      location.hash = `#/a/${e.id}/einstellungen`;
+      go(`#/a/${e.id}/einstellungen`);
     },
   }),
   'new-month': b => monthSheet(CTX, hostEmployer(b), null),
@@ -1046,12 +1047,12 @@ const actions = {
     render();
   },
   'wipe-data': async b => { if (await wipe(CTX, b.dataset.id || null)) { toast('Werte gelöscht'); render(); } },
-  'delete-employer': async b => { if (await wipe(CTX, b.dataset.id, true)) { location.hash = '#/'; toast('Arbeitgeber gelöscht'); render(); } },
+  'delete-employer': async b => { if (await wipe(CTX, b.dataset.id, true)) { go('#/'); toast('Arbeitgeber gelöscht'); render(); } },
   'toggle-archive': b => {
     const e = hostEmployer(b);
     e.archived = !e.archived;
     commit(e.archived ? 'Archiviert' : 'Wieder aktiviert');
-    location.hash = e.archived ? '#/' : `#/a/${e.id}`;
+    go(e.archived ? '#/' : `#/a/${e.id}`);
     render();
   },
   'examples-load': () => {
@@ -1063,7 +1064,7 @@ const actions = {
     viewMonth = { year: 2026, month: 12 };
     viewYear = 2026;
     commit('Beispieldaten geladen');
-    location.hash = `#/a/${emp.id}`;
+    go(`#/a/${emp.id}`);
     toast(`${entries.length} Beispiel-Einträge bei ${emp.name}`);
   },
   'examples-remove': () => {
@@ -1108,6 +1109,9 @@ const actions = {
 };
 
 document.addEventListener('click', ev => {
+  // Links innerhalb der App über die Navigation, damit Zurückwischen und „‹ Zurück“ dasselbe tun
+  const a = ev.target.closest('a[href^="#"]');
+  if (a && !a.dataset.action && !a.closest('#sheet, #viewer')) { ev.preventDefault(); go(a.getAttribute('href')); return; }
   const b = ev.target.closest('[data-action]');
   if (!b || b.closest('#sheet') || b.closest('#viewer')) return;
   ev.preventDefault();
@@ -1175,10 +1179,7 @@ document.addEventListener('visibilitychange', () => {
   else if (!document.getElementById('sheet').open && !document.getElementById('viewer').open && !typing) render();
 });
 window.addEventListener('pagehide', () => saveNow());
-let lastHash = location.hash;
-window.addEventListener('hashchange', () => {
-  const prev = lastHash;
-  lastHash = location.hash;
+function onRoute(prev) {
   selectMode = false;
   selected.clear();
   // Abrechnung neu geöffnet (nicht aus der eigenen Tabelle zurück): Eingaben und Tage frisch erzeugen.
@@ -1191,7 +1192,7 @@ window.addEventListener('hashchange', () => {
   const anchor = location.hash.split('#')[2];
   const el = anchor && document.getElementById(anchor);
   if (el) el.scrollIntoView(); else window.scrollTo(0, 0);
-});
+}
 
 // ---------- Start ----------
 
@@ -1213,6 +1214,7 @@ async function init() {
   stableSnap = dataSnap();
   persisted = (await navigator.storage?.persisted?.().catch(() => false)) || false;
   applyTheme();
+  initNav(onRoute);
   if (!loadFailed) render();
   setTimeout(() => document.getElementById('splash').classList.add('hide'), 1300);
   setTimeout(() => loadJsPDF().catch(() => {}), 1500);
