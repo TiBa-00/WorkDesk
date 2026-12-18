@@ -447,3 +447,5 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .title-logo { width: 46px; height: 46px; border-radius: 13px; margin-right: 12px; position: relative; top: -3px; }
 .logo-big { width: 64px; height: 64px; border-radius: 16px; }
 .logo-row { display: flex; align-items: center; gap: 14px; padding: 12px 0; }
+/* Bemerkungen in Jahresübersichten vollständig, mit Zeilenumbruch */
+table.grid td small.block { white-space: normal; min-width: 0; overflow-wrap: anywhere; }
