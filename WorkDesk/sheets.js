@@ -13,6 +13,7 @@ import {
 } from './ui.js';
 
 export function specialSheet(ctx, e, existing, presetDate) {
+  const yearlyOnly = e.template === 'yearly'; // kein Überstundenkonto: Abzug in der Jahresabrechnung
   const v = existing || { date: presetDate || L.dateKey(new Date()), description: '', amountCents: 0, kind: 'goods', offset: true, note: '' };
   const form = openSheet({
     title: existing ? 'Sonderleistung bearbeiten' : 'Sonderleistung erfassen', submitLabel: 'Sichern',
@@ -21,8 +22,8 @@ export function specialSheet(ctx, e, existing, presetDate) {
         <label class="field"><span>Beschreibung</span><input name="description" value="${esc(v.description)}" placeholder="z. B. Tablet gekauft" autocomplete="off"></label>
         <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(v.amountCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
         <label class="field"><span>Art</span><select name="kind">${Object.entries(L.SPECIAL_KINDS).map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-        <label class="row"><span>Mit Überstundenkonto verrechnen</span><input type="checkbox" class="switch" name="offset" ${v.offset ? 'checked' : ''}></label>
-        <div class="row"><span>Entspricht</span><b id="special-hours">–</b></div>
+        ${yearlyOnly ? '<div class="row"><span>Verrechnung</span><b>wird vom Jahresverdienst abgezogen</b></div>' : `<label class="row"><span>Mit Überstundenkonto verrechnen</span><input type="checkbox" class="switch" name="offset" ${v.offset ? 'checked' : ''}></label>
+        <div class="row"><span>Entspricht</span><b id="special-hours">–</b></div>`}
         <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="optional" autocomplete="off"></label></div>
       <p class="card-foot">Stundenwert = Betrag ÷ Stundenlohn des Monats. Ob eine Sachleistung steuerlich anders zu behandeln ist, prüft WorkDesk nicht.</p>
       ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Sonderleistung löschen</button>' : ''}`,
@@ -35,7 +36,7 @@ export function specialSheet(ctx, e, existing, presetDate) {
       if (!amountCents) return 'Bitte einen Betrag größer 0 eintragen.';
       const p = L.parseDate(el.date.value);
       const wage = L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0;
-      const offset = el.offset.checked;
+      const offset = !yearlyOnly && el.offset.checked;
       if (offset && !wage) return `Für ${MONTHS[p.month - 1]} ${p.year} ist kein Stundenlohn hinterlegt.`;
       const item = existing ? ctx.state.specials.find(x => x.id === existing.id) : { id: L.uuid(), employerId: e.id, createdAt: new Date().toISOString() };
       Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? L.specialMinutes(amountCents, wage) : 0, note: el.note.value.trim() });
@@ -52,13 +53,14 @@ export function specialSheet(ctx, e, existing, presetDate) {
     const p = /^\d{4}-\d{2}-\d{2}$/.test(el.date.value) ? L.parseDate(el.date.value) : null;
     const wage = p ? L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0 : 0;
     const out = form.querySelector('#special-hours');
+    if (!out) return; // Jahresabrechnung: kein Stundenwert
     out.textContent = !el.offset.checked ? 'nicht verrechnet' : cents && wage ? `-${L.hours(L.specialMinutes(cents, wage))} bei ${L.euro(wage)}/h` : '–';
   };
   update();
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
-    if (!confirm(`„${existing.description}“ löschen? Die Verrechnung mit dem Überstundenkonto wird rückgängig gemacht.`)) return;
+    if (!confirm(`„${existing.description}“ löschen? ${yearlyOnly ? '' : 'Die Verrechnung mit dem Überstundenkonto wird rückgängig gemacht.'}`)) return;
     ctx.state.specials = ctx.state.specials.filter(x => x.id !== existing.id);
     ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== existing.id);
     ctx.commit('Sonderleistung gelöscht');

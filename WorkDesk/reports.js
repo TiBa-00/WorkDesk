@@ -101,6 +101,8 @@ export function reportData(state, employer, year, month, yearly, template = empl
     signature: employer.autoSign && (employer.signEmployee || template === 'sauerwald') ? state.settings.signature : null,
     texts: L.templateTexts(state.settings, yearly ? 'yearly' : template),
     summary: yearly && template !== 'yearly' ? L.yearSummary(state, employer, year) : null,
+    // Jahresabrechnung ohne Überstundenkonto: Sonderleistungen werden vom Verdienst abgezogen
+    specials: template === 'yearly' ? L.specialsIn(state, employer.id, prefix) : [],
   };
 }
 
@@ -587,8 +589,8 @@ export function overviewPDF(jsPDF, d) {
     doc.setFont('helvetica', 'normal').setFontSize(9);
     const noteCol = cols.find(c => c[3] === 'note');
     const routeCol = cols.find(c => c[3] === 'route');
-    const notesL = doc.splitTextToSize(e.note || '', noteCol[1] - 3.2).slice(0, 2);
-    const routeL = routeCol ? doc.splitTextToSize(L.routeText(e.route) || '–', routeCol[1] - 3.2).slice(0, 2) : [];
+    const notesL = doc.splitTextToSize(e.note || '', noteCol[1] - 3.2); // vollständig, Zeile wird so hoch wie nötig
+    const routeL = routeCol ? doc.splitTextToSize(L.routeText(e.route) || '–', routeCol[1] - 3.2) : [];
     const lines = Math.max(1, notesL.length, routeL.length);
     const rh = 3 + lines * 4.1;
     if (y + rh > H - 16) { doc.addPage(); header(); y = 40; headRow(); doc.setFont('helvetica', 'normal').setFontSize(9); }
@@ -618,6 +620,7 @@ export function overviewPDF(jsPDF, d) {
   doc.setLineWidth(0.4).line(mx, y - 4.4, W - mx, y - 4.4);
 
   const notes = noteLines(texts.notes);
+  if (!d.yearly) for (const x of d.specials || []) notes.push(`Sonderleistung ${L.shortDate(x.date)} ${x.description}: ${L.euro(x.amountCents)} – wird in der Jahresabrechnung vom Verdienst abgezogen.`);
   if (d.yearly) {
     doc.addPage(); header();
     y = 44;
@@ -658,18 +661,24 @@ export function overviewPDF(jsPDF, d) {
     const group = (key, val, amount) => [...entries.reduce((m, e) => { const k = key(e); if (k === null) return m; const g = m.get(k) || [0, 0]; g[0] += val(e); g[1] += amount(e); return m.set(k, g); }, new Map())].sort((a, b) => a[0] - b[0]);
     const lines = [...group(e => e.wageCents || 0, e => e.minutes, e => e.pay).map(([w, [m, c]]) => [`${L.decimalHours(m)} h × ${L.euro(w)}`, L.euro(c)]),
       ...(travel ? group(e => (e.kmTenths ? e.route.rateMillis || 0 : null), e => e.kmTenths, e => e.travel).map(([r, [k, c]]) => [`${L.kmText(k)} km × ${L.formatAmount(r, 1000, 2)} €`, L.euro(c)]) : []),
-      ['Gesamtverdienst', L.euro(totals.pay + totals.travel)]];
+      ['Gesamtverdienst', L.euro(totals.pay + totals.travel), true]];
+    const specials = d.specials || [];
+    if (specials.length) { // Sonderleistungen / Sonderausgaben: bereits erhalten, werden abgezogen
+      const po = L.payout(totals.pay + totals.travel, specials);
+      lines.push(...specials.map(x => [`${L.shortDate(x.date)} ${x.description}`, `- ${L.euro(x.amountCents)}`]), ['Auszuzahlen', L.euro(po.due), true]);
+    }
     const bx = mx + mw + 10, bw2 = W - mx - bx;
     doc.setFont('helvetica', 'bold').setFontSize(11).text('Aufschlüsselung', bx, 44);
-    lines.forEach(([l, v], i) => {
-      const yy = 53 + i * 7, last = i === lines.length - 1;
-      if (last) doc.setLineWidth(0.4).line(bx, yy - 4.6, bx + bw2, yy - 4.6);
-      doc.setFont('helvetica', last ? 'bold' : 'normal').setFontSize(9.5);
+    lines.forEach(([l, v, strong], i) => {
+      const yy = 53 + i * 7;
+      if (strong) doc.setLineWidth(0.4).line(bx, yy - 4.6, bx + bw2, yy - 4.6);
+      doc.setFont('helvetica', strong ? 'bold' : 'normal').setFontSize(9.5);
       cellText(doc, l, bx, bw2 - 24, yy, 'left', 0);
       cellText(doc, v, bx + bw2 - 24, 24, yy, 'right', 0);
     });
     doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
-    const explain = [travel ? 'Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats.' : '', ...notes].filter(Boolean);
+    const explain = [travel ? 'Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats.' : '',
+      specials.length ? 'Sonderleistungen/Sonderausgaben (Sachleistungen, Vorschüsse) wurden bereits erhalten und sind vom Gesamtverdienst abgezogen.' : '', ...notes].filter(Boolean);
     explain.forEach((line, i) => doc.text(fit(doc, line, mw), mx, y + 14 + i * 4.4));
     doc.setTextColor(0);
     signatures(doc, mx, mx + mw, H - 26, d);
@@ -733,7 +742,10 @@ export function yearTablePDF(jsPDF, d) {
   doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 2.2, W - mx, y + 2.2);
   y += 2.2;
   for (const m of s.months) {
-    const rh = 8.2;
+    // Bemerkung vollständig: wird umgebrochen, die Zeile wird so hoch wie nötig
+    doc.setFont('helvetica', 'normal').setFontSize(8.5);
+    const noteL = m.note ? doc.splitTextToSize(m.note, cols[c0 + 4][1] - 3.2) : [];
+    const rh = Math.max(8.2, 8.2 + (noteL.length - 1) * 3.6);
     const base = y + 5.4;
     x = mx;
     doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(m.worked || m.closed ? 0 : 150);
@@ -753,7 +765,8 @@ export function yearTablePDF(jsPDF, d) {
       doc.setTextColor(0);
     }
     doc.setFontSize(8.5);
-    cellText(doc, m.note, x, cols[c0 + 4][1], base, 'left');
+    doc.__span?.(x, cols[c0 + 4][1], base);
+    noteL.forEach((t, k) => doc.text(t, x + 1.6, base + k * 3.6));
     y += rh;
     doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, W - mx, y).setDrawColor(0);
   }
@@ -768,7 +781,8 @@ export function yearTablePDF(jsPDF, d) {
   totalRow('Stunden', [h(t.worked), h(t.paid), signed(t.overtime)], true, 10.5);
   totalRow('in Euro', [L.euro(t.workedCents), L.euro(t.paidCents), L.euro(t.overtimeCents)], true, 10.5);
 
-  // Kennzahlen zum Überstundenkonto
+  // Kennzahlen zum Überstundenkonto (bei sehr langen Bemerkungen auf der nächsten Seite)
+  if (y + 70 > 250) { doc.addPage(); y = 12; }
   y += 8;
   const carry = L.carryValue(s);
   const boxes = [[`Überstunden aus ${d.year - 1}`, L.hours(s.carryIn)], [`Überstunden ${d.year}`, (t.overtime + s.corrections > 0 ? '+' : '') + L.hours(t.overtime + s.corrections)],
@@ -792,6 +806,7 @@ export function yearTablePDF(jsPDF, d) {
   ].filter(Boolean);
   notes.forEach(line => { doc.splitTextToSize(line, W - 2 * mx).forEach(l => { doc.text(l, mx, y); y += 4.2; }); });
   doc.setTextColor(0);
+  if (y > 250) doc.addPage(); // Unterschriften nicht überdecken
   signatures(doc, mx, W - mx, 272, d);
   footer(doc, `${d.employer.name} · ${texts.title} ${d.year}`);
   return doc;
