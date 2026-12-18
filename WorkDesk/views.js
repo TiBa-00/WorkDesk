@@ -317,8 +317,7 @@ export function viewYearReport(S, year) {
   html += `<div class="sum-boxes">
     ${box('Gearbeitet', `${dh(total('worked'))} h`, L.euro(total('workedCents')))}
     ${box('Ausgezahlt', `${dh(total('paidMin'))} h`, L.euro(total('paidCents')))}
-    ${box('Überstunden', `${dh(total('otMin'))} h`, `≈ ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}
-    ${total('km') ? box('Kilometer', `${L.kmText(total('km'))} km`, L.euro(total('travel'))) : ''}</div>`;
+    ${box('Aktuelle Überstunden', `${dh(total('otMin'))} h`, `entspricht ≈ ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}</div>`;
   for (const r of rows) {
     html += section(r.e.name,
       row('Gearbeitet', `${dh(r.worked)} h`)
@@ -327,11 +326,10 @@ export function viewYearReport(S, year) {
       + (r.owed ? row('Abgerechnet, noch nicht bezahlt', `≈ ${L.euro(r.owed)}`) : '')
       + (r.travel ? row('Fahrtkosten', L.euro(r.travel)) : '')
       + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
-      + (r.balance !== null && r.carryIn ? row(`Aus ${year - 1} übernommen`, L.hours(r.carryIn)) : '')
-      + (r.balance !== null ? `<div class="row"><span>Übertrag ins Jahr ${year + 1}${r.e.payLater ? ' <small class="muted">(noch nicht bezahlt)</small>' : ' <small class="muted">(Überstunden)</small>'}</span>
-          <b class="${r.balance < 0 ? 'negative' : ''}">${L.hours(r.balance)}${r.carry.wage && r.balance ? `<small class="muted block">≈ ${L.euro(r.carry.cents)}</small>` : ''}</b></div>` : ''));
+      + (r.e.template !== 'yearly' ? `<div class="row"><span>Aktuelle Überstunden${r.e.payLater ? ' <small class="muted">(noch nicht bezahlt)</small>' : ''}</span>
+          <b class="${r.otMin < 0 ? 'negative' : ''}">${L.hours(r.otMin)}${r.otCents ? `<small class="muted block">entspricht ≈ ${L.euro(r.otCents)}</small>` : ''}</b></div>` : ''));
   }
-  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. Der Eurowert beim Übertrag ist mit dem letzten Stundenlohn des Jahres gerechnet. Oben bei „Überstunden“: alle noch nicht ausgezahlten Stunden (Konto inkl. Übertrag aus dem Vorjahr und noch nicht abgerechnete Monate).</p>`;
+  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
   return html;
 }
 
