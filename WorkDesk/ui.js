@@ -1,4 +1,5 @@
 // Allgemeine Bausteine der Oberfläche: Formularteile, Meldungen, Vorschau, Teilen, Unterschrift.
+import { trackModal } from './nav.js';
 // Ohne Zugriff auf den App-Zustand.
 import * as L from './logic.js';
 
@@ -93,6 +94,7 @@ export function openSheet({ title, body, submitLabel, danger = false, onSubmit }
     }
   };
   dialog.showModal();
+  trackModal(dialog);
   return form;
 }
 
@@ -465,7 +467,8 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     const y = (cell.top + cell.bottom) / 2 + size * 0.3528 * 0.35;
     editAdded({ id: nextId++, page, x: cell.left + 1.6, y, size, text: '', cell });
   });
-  v.querySelector('[data-viewer-close]').onclick = () => { v.close(); resetZoom(); };
+  v.querySelector('[data-viewer-close]').onclick = () => v.close();
+  v.addEventListener('close', resetZoom, { once: true }); // auch beim Zurückwischen
   button.onclick = action ? () => action.onClick(current, overrides) : share;
   v.querySelector('[data-viewer-edit]')?.addEventListener('click', ev => {
     editing = !editing;
@@ -480,6 +483,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     rebuild();
   });
   v.showModal();
+  trackModal(v);
   if (sheets) body.innerHTML = sheetsHtml(sheets);
   else renderPdf(current.blob, body);
   return {

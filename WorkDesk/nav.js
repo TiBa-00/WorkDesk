@@ -35,8 +35,40 @@ const write = (list, replaceFirst) => list.forEach((h, i) => (i === 0 && replace
 
 const scrolls = new Map(); // Scroll-Position je Seite, für den Weg zurück
 
+// ---------- Fenster (PDF-Vorschau, Eingabe) ----------
+// Jedes offene Fenster bekommt einen eigenen Eintrag im Verlauf (gleiche Adresse).
+// Zurückwischen schließt so zuerst das Fenster – wie „Schließen“ – und erst danach die Seite.
+const modals = [];     // offene Fenster mit Verlaufseintrag, das oberste zuletzt
+let entries = 0;       // so viele Fenster-Einträge liegen im Verlauf über der Seite
+let ignore = 0;        // eigene Zurück-Schritte, auf die nicht reagiert werden soll
+let pendingBack = null;
+let reopen = [];       // Fenster, die einen Seitenwechsel überdauern
+
+export function trackModal(d) {
+  if (pendingBack) { clearTimeout(pendingBack); pendingBack = null; } // Eintrag des eben geschlossenen Fensters weiterverwenden
+  else { history.pushState({ modal: true }, '', location.hash || '#/'); entries++; }
+  modals.push(d);
+  d.addEventListener('close', () => {
+    const i = modals.indexOf(d);
+    if (i < 0) return; // schon per Wischen geschlossen
+    modals.splice(i, 1);
+    // per Knopf geschlossen: Fenster-Eintrag aus dem Verlauf nehmen (kurz warten, falls gleich das nächste Fenster aufgeht)
+    pendingBack = setTimeout(() => {
+      pendingBack = null;
+      entries = Math.max(0, entries - 1);
+      if (history.state?.modal) { ignore++; history.back(); } // nur, wenn der Fenster-Eintrag noch obenauf liegt
+    }, 40);
+  }, { once: true });
+}
+
+function retrack() {
+  const r = reopen; reopen = [];
+  r.forEach(d => { if (d.open) trackModal(d); });
+}
+
 function arrived() {
   const prev = last;
+  entries = 0; // neue Seite: es liegen keine Fenster-Einträge darüber (offene Fenster werden unten neu eingetragen)
   scrolls.set(key(prev), window.scrollY);
   last = location.hash || '#/';
   stack = chainOf(last);
@@ -45,6 +77,7 @@ function arrived() {
   // hinauf (zurück): an derselben Stelle weiterlesen wie vorher
   const y = scrolls.get(key(last));
   if (y && chainOf(prev).some(h => key(h) === key(last)) && !last.split('#')[2]) window.scrollTo(0, y);
+  retrack();
 }
 
 export function initNav(handler) {
@@ -60,10 +93,25 @@ export function initNav(handler) {
     save();
   }
   // Zurück-/Vorwischen, history.back/go und direkt geänderte Adressen
+  if (history.state?.modal) history.replaceState(null, '', location.hash || '#/');
   window.addEventListener('popstate', () => {
     seq++;
+    if (ignore) {
+      ignore--;
+      if ((location.hash || '#/') === last) return; // eigener Schritt: nur der Fenster-Eintrag ist weg
+      ignore = 0; // inzwischen woanders hin navigiert: ganz normal behandeln
+    }
+    while (modals.length && !modals.at(-1).open) modals.pop(); // gerade per Knopf geschlossen
+    const same = (location.hash || '#/') === last;
+    if (!same && modals.length) reopen = modals.splice(0).filter(d => d.open); // anderswohin navigiert: Fenster bleiben offen
+    if (modals.length && !pending && same) { // Zurückwischen bei offenem Fenster: Fenster schließen, Seite bleibt
+      const d = modals.pop();
+      entries = Math.max(0, entries - 1);
+      d.close();
+      return;
+    }
     if (pending) { const p = pending; pending = null; write(p, true); }
-    if ((location.hash || '#/') !== last) arrived();
+    if ((location.hash || '#/') !== last) arrived(); else retrack();
   });
 }
 
@@ -75,7 +123,12 @@ export function go(target) {
   const cur = stack.length ? stack : chainOf(location.hash);
   let k = 0;
   while (k < c.length && k < cur.length && key(c[k]) === key(cur[k])) k++;
-  const back = cur.length - k, add = c.slice(k);
+  // offene Fenster: ihre Verlaufseinträge zählen mit; die Fenster selbst bleiben offen und bekommen danach neue Einträge
+  if (pendingBack) { clearTimeout(pendingBack); pendingBack = null; }
+  const extra = entries;
+  entries = 0;
+  reopen = modals.splice(0).filter(d => d.open);
+  const back = cur.length - k + extra, add = c.slice(k);
   if (!back && !add.length) { // dieselbe Seite (evtl. andere Sprungmarke)
     if (target !== location.hash) history.replaceState(null, '', target);
     arrived();
