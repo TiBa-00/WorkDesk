@@ -19,7 +19,7 @@ const evsOf = (st, e) => (st.events || []).filter(x => x.employerId === e.id);
 const byNewest = (st, a, b) => L.eventInfo(st, b).first.localeCompare(L.eventInfo(st, a).first);
 const span = i => (i.first && i.last && i.first !== i.last ? `${fmtDate(i.first)} – ${fmtDate(i.last)}` : i.first ? fmtDate(i.first) : 'noch keine Zeiten');
 const perHour = cents => (cents === null ? '–' : `${L.euro(cents)}/h`);
-// läuft → (abgeschlossen) Geld offen / bezahlt → „Auszahlung abgeschlossen“ = erledigt (Archiv)
+// läuft → (abgeschlossen) Geld offen / bezahlt → „Auszahlung abgeschlossen“ = erledigt
 const status = i => (i.ev.settled ? 'erledigt' : !i.ev.closed ? 'läuft' : i.paid ? 'bezahlt' : 'Geld offen');
 const statusCls = i => (i.ev.settled || (i.ev.closed && i.paid) ? 'ok' : 'warn'); // läuft und Geld offen: orange
 
@@ -56,12 +56,12 @@ export function docEmployer(S, e, stamp, r) {
   const year = new Date().getFullYear();
   const shown = evsOf(st, e).filter(x => !x.settled).map(x => L.eventInfo(st, x))
     .sort((a, b) => Number(a.ev.closed) - Number(b.ev.closed) || b.first.localeCompare(a.first));
-  const archived = evsOf(st, e).filter(x => x.settled).length;
+  const all = evsOf(st, e).length;
   html += section('Laufende und offene Events', (shown.map(i => eventRow(e, i)).join('') || '<p class="row-text muted">Keine laufenden oder offenen Events.</p>')
     + `<button class="list-row plain accent" data-action="event-new" data-id="${e.id}">+ Neues Event</button>
        <button class="list-row plain accent" data-action="event-pay" data-id="${e.id}">€ Geld bekommen …</button>
-       <a class="list-row" href="#/a/${e.id}/archiv"><span class="grow">🗄 Event-Archiv${archived ? ` <small class="muted">(${archived})</small>` : ''}</span><span class="chev">›</span></a>`,
-  'Laufende Events oben. Ist das Geld vollständig da, tippst du im Event auf „Auszahlung abgeschlossen“ – dann wandert es ins Archiv.');
+       <a class="list-row" href="#/a/${e.id}/alle"><span class="grow">📋 Alle Events anzeigen${all ? ` <small class="muted">(${all})</small>` : ''}</span><span class="chev">›</span></a>`,
+  'Laufende Events oben. Ist das Geld vollständig da, tippst du im Event auf „Auszahlung abgeschlossen“ – dann steht es nur noch unter „Alle Events“.');
   const y = L.eventsYear(st, e, year);
   html += section(`Jahr ${year}`, `<div class="row"><span>Stunden</span><b>${L.hours(y.minutes)}</b></div>
       <div class="row"><span>Geld bekommen</span><b>${L.euro(y.paid)}</b></div>
@@ -78,28 +78,40 @@ function eventRow(e, i, base = `#/a/${e.id}/event`) {
 
 /** Seiten: /event/<id> (ein Event) und /events/<Jahr> (Jahresübersicht). */
 export function eventPage(S, e, sub, arg) {
-  // Ein Event kann aus der Jahresübersicht (/events/<Jahr>/<id>) oder dem Archiv (/archiv/<id>) geöffnet sein:
+  // Ein Event kann aus der Jahresübersicht (/events/<Jahr>/<id>) oder aus „Alle Events“ (/alle/<id>) geöffnet sein:
   // dann führen „‹“ und Zurückwischen genau dorthin zurück.
   const id = location.hash.slice(1).split('#')[0].split('/')[5];
-  if (sub === 'archiv') return arg ? eventView(S, e, arg, { href: `#/a/${e.id}/archiv`, label: 'Event-Archiv' }) : archiveView(S, e);
+  if (sub === 'alle') return arg ? eventView(S, e, arg, { href: `#/a/${e.id}/alle`, label: 'Alle Events' }) : allView(S, e);
   if (sub === 'events' && id) return eventView(S, e, id, { href: `#/a/${e.id}/events/${arg}`, label: `Jahr ${arg}` });
   return sub === 'events' ? yearView(S, e, Number(arg) || new Date().getFullYear()) : eventView(S, e, arg);
 }
 
-/** Archiv: erledigte Events (Auszahlung abgeschlossen), nach Jahren auf- und zuklappbar, neuestes Jahr offen. */
-function archiveView(S, e) {
+/** Alle Events (laufend, Geld offen, erledigt), nach Jahren auf- und zuklappbar, neuestes Jahr offen. */
+function allView(S, e) {
   const st = S.state;
-  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Event-Archiv' });
-  const all = evsOf(st, e).filter(x => x.settled).map(x => L.eventInfo(st, x));
-  if (!all.length) return html + '<p class="row-text muted">Noch keine Events im Archiv. Ein Event kommt hierher, wenn du bei ihm „Auszahlung abgeschlossen“ tippst.</p>';
-  const years = [...new Set(all.map(i => L.eventYear(i) || new Date().getFullYear()))].sort((a, b) => b - a);
+  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Alle Events' });
+  const all = evsOf(st, e).map(x => L.eventInfo(st, x));
+  if (!all.length) return html + '<p class="row-text muted">Noch keine Events. Lege eins auf der Arbeitgeberseite an („+ Neues Event“).</p>';
+  const yr = i => L.eventYear(i) || new Date().getFullYear();
+  const years = [...new Set(all.map(yr))].sort((a, b) => b - a);
   for (const y of years) {
-    const list = all.filter(i => (L.eventYear(i) || new Date().getFullYear()) === y).sort((a, b) => b.first.localeCompare(a.first));
-    const min = list.reduce((s, i) => s + i.minutes, 0), paid = list.reduce((s, i) => s + i.paid, 0);
-    html += `<details class="year-fold" ${y === years[0] ? 'open' : ''}><summary><b>${y}</b><span class="muted">${list.length} · ${L.hours(min)} · ${L.euro(paid)}</span></summary>
-      <div class="card">${list.map(i => eventRow(e, i, `#/a/${e.id}/archiv`)).join('')}</div></details>`;
+    const list = all.filter(i => yr(i) === y).sort((a, b) => b.first.localeCompare(a.first));
+    const open = list.filter(i => !i.ev.settled).length;
+    html += `<details class="year-fold" ${y === years[0] ? 'open' : ''}><summary><b>${y}</b><span class="muted">${list.length} ${list.length === 1 ? 'Event' : 'Events'}${open ? ` · <span class="warn">${open} offen</span>` : ''}</span></summary>
+      <div class="card ev-list">${list.map(i => foldRow(e, i, `#/a/${e.id}/alle/${i.ev.id}`)).join('')}</div></details>`;
   }
-  return html + `<p class="card-foot">Alle Events eines Jahres – auch laufende – stehen in der <a href="#/a/${e.id}/events/${years[0]}">Jahresübersicht</a>.</p>`;
+  return html + `<p class="card-foot">Tippe ein Event an für Stunden, Geld und Notizen. Summen je Jahr stehen in der <a href="#/a/${e.id}/events/${years[0]}">Jahresübersicht</a>.</p>`;
+}
+
+/** Aufklappbare Zeile: zugeklappt Name, Zeitraum, Status – aufgeklappt Stunden, Geld, €/h, Notizen. */
+function foldRow(e, i, href) {
+  const days = i.list.filter(x => x.note);
+  return `<details class="ev-fold"><summary><span class="grow"><b>${esc(i.ev.name)}</b><small class="muted block">${span(i)}</small></span><span class="chip-s ${statusCls(i)}">${status(i)}</span></summary>
+    <div class="ev-more"><div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
+    <div class="row"><span>Geld bekommen</span><b>${L.euro(i.paid)}</b></div>
+    <div class="row"><span>Pro Stunde</span><b>${perHour(i.perHour)}</b></div>
+    ${i.ev.note ? `<p class="row-text"><b>Notiz:</b> ${esc(i.ev.note)}</p>` : ''}${days.length ? `<p class="row-text note-days">${days.map(x => `<span class="block"><b>${fmtDate(x.date)}:</b> ${esc(x.note)}</span>`).join('')}</p>` : ''}
+    <a class="list-row plain accent" href="${href}"><span class="grow">Event öffnen</span><span class="chev">›</span></a></div></details>`;
 }
 
 function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
@@ -120,9 +132,9 @@ function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
   html += section('Geld bekommen', i.payments.map(p => `<div class="row"><button class="del" data-action="event-pay-del" data-event="${ev.id}" data-pay="${p.id}" aria-label="Zahlung löschen">−</button>
       <span class="grow">${fmtDate(p.date)}${p.note ? `<small class="muted block">${esc(p.note)}</small>` : ''}</span><b>${L.euro(p.amountCents)}</b></div>`).join('')
     + `<button class="list-row plain accent" data-action="event-pay" data-id="${e.id}" data-event="${ev.id}">€ Geld bekommen …</button>`);
-  html += ev.closed && !ev.settled ? `<button class="btn primary" data-action="event-settle" data-event="${ev.id}">✓ Auszahlung abgeschlossen (ins Archiv)</button>` : '';
-  html += ev.settled ? `<p class="card-foot">Im Archiv – Auszahlung abgeschlossen${ev.settledAt ? ` am ${fmtDate(ev.settledAt.slice(0, 10))}` : ''}.</p>` : '';
-  html += `<div class="btn-row">${ev.settled ? `<button class="btn" data-action="event-unsettle" data-event="${ev.id}">Aus dem Archiv holen</button>` : ev.closed ? `<button class="btn" data-action="event-reopen" data-event="${ev.id}">Wieder öffnen</button>` : `<button class="btn primary" data-action="event-close" data-event="${ev.id}">Event abschließen</button>`}
+  html += ev.closed && !ev.settled ? `<button class="btn primary" data-action="event-settle" data-event="${ev.id}">✓ Auszahlung abgeschlossen</button>` : '';
+  html += ev.settled ? `<p class="card-foot">Auszahlung abgeschlossen${ev.settledAt ? ` am ${fmtDate(ev.settledAt.slice(0, 10))}` : ''}.</p>` : '';
+  html += `<div class="btn-row">${ev.settled ? `<button class="btn" data-action="event-unsettle" data-event="${ev.id}">Auszahlung wieder öffnen</button>` : ev.closed ? `<button class="btn" data-action="event-reopen" data-event="${ev.id}">Wieder öffnen</button>` : `<button class="btn primary" data-action="event-close" data-event="${ev.id}">Event abschließen</button>`}
     <button class="btn" data-action="event-rename" data-id="${e.id}" data-event="${ev.id}">Bearbeiten</button></div>
     ${i.list.length ? `<button class="btn primary big-pdf" data-action="event-proof" data-id="${e.id}" data-event="${ev.id}">📄 Ganzes Event als PDF</button>` : ''}
     <button class="btn danger-text" data-action="event-del" data-event="${ev.id}">Event löschen</button>`;
@@ -135,16 +147,7 @@ function yearView(S, e, year) {
     title: `<a class="arrow" href="#/a/${e.id}/events/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/events/${year + 1}" aria-label="Nächstes Jahr">›</a>` });
   html += `<div class="stats card boxed"><div><b>${L.hours(y.minutes).replace(' h', '')}</b><small>Stunden</small></div>
     <div><b>${L.euro(y.paid)}</b><small>Geld bekommen</small></div><div><b>${y.perHour === null ? '–' : L.euro(y.perHour)}</b><small>Ø pro Stunde</small></div></div>`;
-  // Auf einen Blick: Name, Zeitraum, Status. Aufgeklappt: Stunden, Geld, €/h, Notizen.
-  const rows = y.events.map(i => {
-    const days = i.list.filter(x => x.note);
-    return `<details class="ev-fold"><summary><span class="grow"><b>${esc(i.ev.name)}</b><small class="muted block">${span(i)}</small></span><span class="chip-s ${statusCls(i)}">${status(i)}</span></summary>
-    <div class="ev-more"><div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
-    <div class="row"><span>Geld bekommen</span><b>${L.euro(i.paid)}</b></div>
-    <div class="row"><span>Pro Stunde</span><b>${perHour(i.perHour)}</b></div>
-    ${i.ev.note ? `<p class="row-text"><b>Notiz:</b> ${esc(i.ev.note)}</p>` : ''}${days.length ? `<p class="row-text note-days">${days.map(x => `<span class="block"><b>${fmtDate(x.date)}:</b> ${esc(x.note)}</span>`).join('')}</p>` : ''}
-    <a class="list-row plain accent" href="#/a/${e.id}/events/${year}/${i.ev.id}"><span class="grow">Event öffnen</span><span class="chev">›</span></a></div></details>`;
-  }).join('');
+  const rows = y.events.map(i => foldRow(e, i, `#/a/${e.id}/events/${year}/${i.ev.id}`)).join('');
   html += `<h2 class="card-title">Events ${year}</h2><div class="card ev-list">${rows || '<p class="row-text muted">Keine Events in diesem Jahr.</p>'}${y.loose.length ? `<div class="row"><span class="muted">Ohne Event</span><b>${L.hours(y.looseMinutes)}</b></div>` : ''}</div>
     <p class="card-foot">Ein Event zählt zu dem Jahr, in dem es stattfand – auch wenn das Geld erst im nächsten Jahr kommt. Ø pro Stunde = Geld ÷ Stunden der Events, für die schon Geld und Stunden eingetragen sind.${y.unpaid ? ` <b>${y.unpaid} abgeschlossene${y.unpaid === 1 ? 's Event' : ' Events'} ohne Geld.</b>` : ''}</p>
     ${yearNoteBox(e, year)}
@@ -235,7 +238,7 @@ function eventsPDF(jsPDF, st, e, year) {
     doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100).text(k, x + 3.5, 44.5);
     doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(0).text(v, x + 3.5, 51.5);
   });
-  const cols = [['Event', 64, 'left'], ['Zeitraum', 40, 'left'], ['Stunden', 20, 'right'], ['Geld', 24, 'right'], ['€/h', 16, 'right'], ['Status', 14, 'left']];
+  const cols = [['Event', 58, 'left'], ['Zeitraum', 38, 'left'], ['Stunden', 18, 'right'], ['Geld', 24, 'right'], ['€/h', 15, 'right'], ['Status', 25, 'left']];
   let y0 = 63;
   const head = () => {
     let x = mx;
@@ -246,17 +249,26 @@ function eventsPDF(jsPDF, st, e, year) {
     y0 += 7;
   };
   head();
-  const rows = [...y.events.map(i => [i.ev.name, span(i).replace(' – ', '–'), L.decimalHours(i.minutes), L.euro(i.paid), i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2), status(i)]),
+  const rows = [...y.events.map(i => [i.ev.name, span(i).replace(' – ', '–'), L.decimalHours(i.minutes), L.euro(i.paid), i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2), status(i), i.ev.note || '']),
     ...(y.loose.length ? [['Ohne Event', '', L.decimalHours(y.looseMinutes), '', '', '']] : [])];
   for (const r of rows) {
     doc.setFont('helvetica', 'normal').setFontSize(9.2);
     const nameL = doc.splitTextToSize(r[0], cols[0][1] - 3.2);
-    const rh = Math.max(7.4, nameL.length * 3.8 + 3.4);
+    // Event-Notiz direkt unter der Zeile, über die ganze Tabellenbreite
+    const noteL = r[6] ? doc.setFont('helvetica', 'italic').setFontSize(8.2).splitTextToSize(r[6], W - 2 * mx - 3.2) : [];
+    doc.setFont('helvetica', 'normal').setFontSize(9.2);
+    const off = 5 + nameL.length * 3.8 + 0.3; // erste Notizzeile unter dem (evtl. umgebrochenen) Namen
+    const rh = noteL.length ? off + (noteL.length - 1) * 3.5 + 2.8 : Math.max(7.4, nameL.length * 3.8 + 3.4);
     if (y0 + rh > 270) { doc.addPage(); y0 = 18; head(); doc.setFont('helvetica', 'normal').setFontSize(9.2); }
     let x = mx;
     nameL.forEach((t, k) => doc.text(t, x + 1.6, y0 + 5 + k * 3.8));
     x += cols[0][1];
     cols.slice(1).forEach(([, w, a], k) => { doc.setFontSize(k === 0 ? 8.2 : 9.2); cellAt(doc, r[k + 1], x, w, y0 + 5, a); x += w; });
+    if (noteL.length) {
+      doc.setFont('helvetica', 'italic').setFontSize(8.2).setTextColor(95);
+      noteL.forEach((t, k) => doc.text(t, mx + 1.6, y0 + off + k * 3.5));
+      doc.setFont('helvetica', 'normal').setTextColor(0);
+    }
     y0 += rh;
     doc.setLineWidth(0.15).setDrawColor(200).line(mx, y0, W - mx, y0).setDrawColor(0);
   }
@@ -269,8 +281,7 @@ function eventsPDF(jsPDF, st, e, year) {
   // Zahlungen je Event
   const pays = y.events.flatMap(i => i.payments.map(p => `${fmtDate(p.date)}: ${L.euro(p.amountCents)} für ${i.ev.name}${p.note ? ` (${p.note})` : ''}`));
   const yn = L.yearNotes(e, year).general;
-  const evNotes = y.events.filter(i => i.ev.note).map(i => `${i.ev.name}: ${i.ev.note}`);
-  const notes = [yn ? `Notiz: ${yn}` : '', ...evNotes.map(t => `Notiz zu ${t}`), pays.length ? `Geld bekommen: ${pays.join(' · ')}.` : '', y.unpaid ? `${y.unpaid} abgeschlossene${y.unpaid === 1 ? 's Event' : ' Events'} ohne Geld („Geld offen“).` : '',
+  const notes = [yn ? `Notiz: ${yn}` : '', pays.length ? `Geld bekommen: ${pays.join(' · ')}.` : '', y.unpaid ? `${y.unpaid} abgeschlossene${y.unpaid === 1 ? 's Event' : ' Events'} ohne Geld („Geld offen“).` : '',
     'Ein Event zählt zu dem Jahr, in dem es stattfand. €/h = erhaltenes Geld ÷ gearbeitete Stunden; Ø pro Stunde nur über Events, für die schon Geld und Stunden eingetragen sind. Kein fester Stundenlohn – reine Dokumentation.'].filter(Boolean);
   y0 += 7;
   doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(90);
@@ -288,7 +299,37 @@ function eventsPDF(jsPDF, st, e, year) {
  * Nachweis für den Chef (ohne Stundenlohn und ohne Geld): eine Buchung, alle Buchungen von heute oder ein ganzes Event.
  * Je Tag: Datum, Event, Von, Bis, Pause, Stunden, Bemerkung; Summe; Unterschriftszeile.
  */
-function proofPDF(jsPDF, st, e, entries, title, sub) {
+/** PDF ganzes Event: Status (fertig gemeldet, Zahlung abgeschlossen/offen), Zahlungen, Verdienst und errechneter Stundenlohn. */
+function moneyBlock(doc, i, mx, W, y) {
+  const ev = i.ev, d = iso => fmtDate(iso.slice(0, 10)), kx = mx + 40;
+  const state = [['Event', ev.closed ? `fertig gemeldet${ev.closedAt ? ` am ${d(ev.closedAt)}` : ''}` : 'läuft noch'],
+    ['Zahlung', ev.settled ? `abgeschlossen${ev.settledAt ? ` am ${d(ev.settledAt)}` : ''}` : `offen – ${i.paid ? `bisher ${L.euro(i.paid)} bekommen` : 'noch kein Geld bekommen'}`]];
+  if (y + 40 + i.payments.length * 5 > 262) { doc.addPage(); y = 22; }
+  doc.setFont('helvetica', 'bold').setFontSize(12).text('Stand und Verdienst', mx, y);
+  doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(110).text(`Stand ${fmtDate(today())}`, W - mx, y, { align: 'right' });
+  y += 7;
+  const label = (k, yy) => doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(110).text(k, mx, yy);
+  state.forEach(([k, v], n) => {
+    label(k, y);
+    doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...(n === 1 && !ev.settled ? [194, 65, 12] : [0, 0, 0])).text(v, kx, y);
+    y += 5.6;
+  });
+  doc.setTextColor(0); y += 1.5;
+  i.payments.forEach((p, n) => {
+    if (!n) label('Geld bekommen', y);
+    const txt = doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(0).splitTextToSize(`${fmtDate(p.date)}${p.note ? ` · ${p.note}` : ''}`, W - mx - kx - 32)[0];
+    doc.text(txt, kx, y); doc.text(L.euro(p.amountCents), W - mx, y, { align: 'right' }); y += 5;
+  });
+  doc.setLineWidth(0.3).line(kx, y - 2, W - mx, y - 2); y += 3.5;
+  doc.setFont('helvetica', 'bold').setFontSize(10.5).text('Verdienst', kx, y).text(L.euro(i.paid), W - mx, y, { align: 'right' }); y += 6;
+  doc.text('Stundenlohn (errechnet)', kx, y).text(i.perHour === null ? '–' : `${L.euro(i.perHour)}/h`, W - mx, y, { align: 'right' }); y += 4.6;
+  doc.setFont('helvetica', 'normal').setFontSize(8.3).setTextColor(100)
+    .text(i.perHour === null ? (i.minutes ? 'Wird berechnet, sobald Geld eingetragen ist.' : 'Noch keine Stunden gebucht.') : `= Verdienst ÷ ${L.decimalHours(i.minutes)} h${ev.settled ? '' : ' (vorläufig, solange die Zahlung offen ist)'}`, kx, y);
+  doc.setTextColor(0);
+  return y + 4;
+}
+
+function proofPDF(jsPDF, st, e, entries, title, sub, money = null) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const W = 210, mx = 16;
   const evName = id => (st.events || []).find(x => x.id === id)?.name || '–';
@@ -338,8 +379,9 @@ function proofPDF(jsPDF, st, e, entries, title, sub) {
   y += 7.6;
   doc.setLineWidth(0.6).line(mx, y, W - mx, y);
   doc.setFont('helvetica', 'normal').setFontSize(8.3).setTextColor(100)
-    .text(L.unit(e) === 15 ? 'Zeiten auf Viertelstunden gerundet. Stunden = Bis − Von − Pause.' : 'Stunden = Bis − Von − Pause.', mx, y + 6);
+    .text(L.unit(e) === 15 ? 'Zeiten auf Viertelstunden gerundet. Stunden = Bis – Von – Pause.' : 'Stunden = Bis – Von – Pause.', mx, y + 6);
   doc.setTextColor(0);
+  if (money) y = moneyBlock(doc, money, mx, W, y + 15);
   if (y > 250) doc.addPage();
   doc.setLineWidth(0.3).line(mx, 272, mx + 75, 272);
   doc.setFontSize(8).setTextColor(110).text('Datum, Unterschrift', mx, 276);
@@ -390,10 +432,10 @@ export function eventActions(ctx) {
     'event-reopen': b => { const ev = evById(b.dataset.event); ev.closed = false; ev.closedAt = null; ev.settled = false; ev.settledAt = null; ctx.commit(`Event „${ev.name}“ wieder geöffnet`); ctx.render(); },
     'event-settle': b => {
       const ev = evById(b.dataset.event);
-      if (!(ev.payments || []).length && !confirm(`Für „${ev.name}“ ist noch kein Geld eingetragen.\n\nTrotzdem als erledigt ins Archiv?`)) return;
-      ev.settled = true; ev.settledAt = new Date().toISOString(); ctx.commit(`„${ev.name}“ ins Archiv`); ctx.render(); toast(`„${ev.name}“ ist jetzt im Event-Archiv.`);
+      if (!(ev.payments || []).length && !confirm(`Für „${ev.name}“ ist noch kein Geld eingetragen.\n\nTrotzdem als erledigt markieren?`)) return;
+      ev.settled = true; ev.settledAt = new Date().toISOString(); ctx.commit(`„${ev.name}“: Auszahlung abgeschlossen`); ctx.render(); toast(`„${ev.name}“ ist erledigt – zu finden unter „Alle Events“.`);
     },
-    'event-unsettle': b => { const ev = evById(b.dataset.event); ev.settled = false; ev.settledAt = null; ctx.commit(`„${ev.name}“ aus dem Archiv`); ctx.render(); },
+    'event-unsettle': b => { const ev = evById(b.dataset.event); ev.settled = false; ev.settledAt = null; ctx.commit(`„${ev.name}“: Auszahlung wieder offen`); ctx.render(); },
     'event-pay-del': b => {
       const ev = evById(b.dataset.event);
       const p = (ev.payments || []).find(x => x.id === b.dataset.pay);
@@ -407,21 +449,21 @@ export function eventActions(ctx) {
       if (!confirm(`Event „${ev.name}“${(ev.payments || []).length ? ' mit seinen Zahlungen' : ''} löschen?`)) return;
       st().events = st().events.filter(x => x !== ev); ctx.commit('Event gelöscht'); history.back(); ctx.render();
     },
-    'event-proof': async b => { // Nachweis ohne Geld: eine Buchung, heute oder ganzes Event
+    'event-proof': async b => { // Nachweis: eine Buchung oder heute ohne Geld; ganzes Event mit Stand und Verdienst
       const e = empById(b.dataset.id), ev = evById(b.dataset.event);
-      let list, title, sub;
+      let list, title, sub, info = null; // info: nur beim ganzen Event – mit Stand und Verdienst
       if (b.dataset.entry) {
         const x = st().entries.find(z => z.id === b.dataset.entry);
         list = [x]; title = 'Arbeitsnachweis'; sub = `${evById(x.eventId)?.name || e.name} · ${fmtDate(x.date)}`;
       } else if (b.dataset.today) {
         list = st().entries.filter(x => x.employerId === e.id && x.date === today() && x.eventId); title = 'Arbeitsnachweis'; sub = `${e.name} · ${fmtDate(today())}`;
       } else {
-        list = st().entries.filter(x => x.eventId === ev.id); title = 'Einsatznachweis'; sub = `${ev.name}${ev.closed ? '' : ' · Zwischenstand'}`;
+        list = st().entries.filter(x => x.eventId === ev.id); title = 'Einsatznachweis'; sub = `${ev.name}${ev.closed ? '' : ' · Zwischenstand'}`; info = L.eventInfo(st(), ev);
       }
       if (!list.length) { toast('Keine Zeiten vorhanden.', true); return; }
       const file = L.safeFileName(`${e.name} ${title} ${b.dataset.entry || b.dataset.today ? list[0].date : ev.name}`);
       try {
-        const doc = proofPDF(await loadJsPDF(), st(), e, list, title, sub);
+        const doc = proofPDF(await loadJsPDF(), st(), e, list, title, sub, info);
         openViewer({ title, blob: new Blob([new Uint8Array(doc.output('arraybuffer'))], { type: 'application/pdf' }), fileName: `${file}.pdf` });
       } catch (err) { toast('Erstellen fehlgeschlagen: ' + err.message, true); }
     },
@@ -455,7 +497,7 @@ export function addSampleEvents(st) {
   const ev = (name, closed, note, payments, settled = false) => ({ id: L.uuid(), employerId: e.id, name, closed, closedAt: closed ? now : null, createdAt: now, note,
     settled, settledAt: settled ? now : null,
     payments: payments.map(([date, amountCents, pn]) => ({ id: L.uuid(), date, amountCents, note: pn || '' })) });
-  const brilon = ev('Schützenfest Brilon', true, 'Beispiel · Getränkewagen am Festzelt', [['2026-07-28', 25000, 'Abschlag bar'], ['2026-08-15', 16250, 'Rest per Überweisung']], true); // vollständig bezahlt → im Archiv
+  const brilon = ev('Schützenfest Brilon', true, 'Beispiel · Getränkewagen am Festzelt', [['2026-07-28', 25000, 'Abschlag bar'], ['2026-08-15', 16250, 'Rest per Überweisung']], true); // vollständig bezahlt → erledigt
   const olsberg = ev('Schützenfest Olsberg', true, 'Beispiel · Geld kommt laut Kassierer Ende des Jahres', []);
   const kirmes = ev('Kirmes Bestwig', false, 'Beispiel · läuft noch', []);
   const en = (x, date, start, end, breakMinutes, note) => ({ ...L.DEFAULT_ENTRY, id: L.uuid(), employerId: e.id, eventId: x.id, date, start, end, breakMinutes, note, createdAt: now, updatedAt: now });
@@ -471,7 +513,7 @@ export function addSampleEvents(st) {
   return true;
 }
 
-/** Startseite: laufende und offene Events aller Arbeitgeber im Event-Modus (noch nicht im Archiv). */
+/** Startseite: laufende und offene Events aller Arbeitgeber im Event-Modus (Auszahlung noch nicht abgeschlossen). */
 export function homeEvents(S) {
   const st = S.state;
   const emps = st.employers.filter(e => e.docOnly && !e.archived);
