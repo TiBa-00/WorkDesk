@@ -143,7 +143,8 @@ export function reportSheets(d) {
       name: 'Jahresübersicht', widths: s.wages.length > 1 ? [14, 12, 12, 12, 13, 50] : [14, 12, 12, 13, 50],
       rows: [
         [{ v: `${d.employer.name} – Jahresübersicht ${d.year}`, s: 'bold' }],
-        ['Stundenlohn', s.wages.length === 1 ? { v: s.wages[0] / 100, s: 'eur' } : 'je Monat verschieden (siehe Spalte)'], [],
+        ['Stundenlohn', s.wages.length === 1 ? { v: s.wages[0] / 100, s: 'eur' } : 'je Monat verschieden (siehe Spalte)'],
+        ...(s.generalNote ? [[{ v: 'Notiz', s: 'bold' }, s.generalNote]] : []), [],
         [...(pm ? ['Monat', 'Stundenlohn'] : ['Monat']), 'Gearbeitet', 'Ausgezahlt', 'Überstunden', 'Bemerkung'].map(v => ({ v, s: 'bold' })),
         ...s.months.map(m => [{ v: L.MONTH_NAMES[m.month - 1], s: 'bold' }, ...(pm ? [m.wage && (m.worked || m.closed) ? { v: m.wage / 100, s: 'eur' } : ''] : []), hrs(m.worked), m.closed ? hrs(m.paid) : 'offen', m.closed ? hrs(m.overtime) : 'offen', m.note]),
         [{ v: 'Stunden', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.worked / 60, s: 'numBold' }, { v: s.totals.paid / 60, s: 'numBold' }, { v: s.totals.overtime / 60, s: 'numBold' }],

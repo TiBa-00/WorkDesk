@@ -431,7 +431,7 @@ export function settleInfo(state, employer, monthPrefix, c, always = !!employer.
     .filter(r => r.special.date >= first || (r.openBefore ?? 0) > 0)
     .sort((a, b) => a.special.date.localeCompare(b.special.date));
   // ohne Sonderleistung nur bei späterer Auszahlung, und nur wenn Stunden offen sind oder bewegt wurden
-  if (!rows.length && !(always && (start.balance || end.balance || c.diff))) return null;
+  if (!rows.length && !always) return null; // spätere Auszahlung: Blatt immer (Chef sieht den Stand)
   const inMonth = t => t.employerId === employer.id && t.date >= first && t.date <= last && t.reportKey !== c.key;
   return {
     startBalance: start.balance, endBalance: end.balance, worked: c.diff, wage: c.wage, first, last, rows,
@@ -695,6 +695,9 @@ const sumBy = (list, f) => list.reduce((s, x) => s + f(x), 0);
  * Jahresübersicht wie die Numbers-Tabelle: je Monat gearbeitet, ausgezahlt (aus dem Abschluss),
  * Überstunden (gearbeitet − ausgezahlt) und Bemerkung; dazu Übertrag aus dem Vorjahr und Endstand.
  */
+/** Eigene Notizen für den Jahresabschluss: { general, months: { 1..12: Text } } – jederzeit im Jahr eintragbar. */
+export const yearNotes = (employer, year) => ({ general: '', months: {}, ...(employer.yearNotes?.[year] || {}) });
+
 export function yearSummary(state, employer, year) {
   const start = `${year}-01-01`, end = `${year}-12-31`;
   const ot = state.overtime.filter(t => t.employerId === employer.id);
@@ -711,7 +714,7 @@ export function yearSummary(state, employer, year) {
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
     const specialMinutes = sumBy(specials, x => x.minutes);
     const conv = inYear.filter(t => t.kind === 'wage' && t.date.startsWith(prefix));
-    const notes = [report?.note, ...conv.map(t => `Überstundenkonto zum ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}. umgerechnet: ${t.note.replace('Neuer Stundenlohn: ', '')}`),
+    const notes = [yearNotes(employer, year).months[month], report?.note, ...conv.map(t => `Überstundenkonto zum ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}. umgerechnet: ${t.note.replace('Neuer Stundenlohn: ', '')}`),
       ...ownList.map(x => `${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${x.note || 'Eintrag'}: ${decimalHours(entryMinutes(x))} h mit anderem Stundenlohn ${formatAmount(x.wageCents, 100, 2)} €${wage ? ` = ${decimalHours(equivMinutes(employer, x, wage))} h zu ${formatAmount(wage, 100, 2)} €` : ''}`), ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
     // „Geld erhalten“ (Spätere Auszahlung): zählt im Monat des Zahlungseingangs als ausgezahlt.
     const payments = inYear.filter(t => t.kind === 'payment' && t.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
@@ -729,7 +732,7 @@ export function yearSummary(state, employer, year) {
   }
   const closed = months.filter(m => m.closed);
   return {
-    year, months, carryIn,
+    year, months, carryIn, generalNote: yearNotes(employer, year).general || '',
     totals: {
       worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
       workedCents: sumBy(months, m => m.workedCents),
