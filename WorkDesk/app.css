@@ -463,3 +463,23 @@ table.grid td small.block { white-space: normal; min-width: 0; overflow-wrap: an
 .run-live span { color: var(--muted); }
 /* Sonderleistungen: Archiv der abgearbeiteten */
 .special-archive { opacity: .75; border-top: .5px solid var(--sep); }
+.row b.small { font-size: 14px; font-weight: 600; text-align: right; }
+#special-round:empty { display: none; } #special-round { padding: 0 0 10px; }
+.run-live .run-note { grid-column: 1 / -1; color: var(--muted); font-size: 13px; margin-top: 2px; }
+/* Sonderleistungen nach Jahren, aufklappbar */
+.year-fold { margin: 14px 0 0; }
+.year-fold > summary { list-style: none; display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--card-line); cursor: pointer; font-size: 17px; }
+.year-fold > summary::-webkit-details-marker { display: none; }
+.year-fold > summary::after { content: '›'; color: var(--muted); margin-left: 10px; transition: transform .2s; }
+.year-fold[open] > summary::after { transform: rotate(90deg); }
+.year-fold[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.year-fold > .card { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+.year-fold > summary .muted { margin-left: auto; font-size: 15px; }
+#pay-round:empty { display: none; } #pay-round { padding: 0 0 10px; }
+/* Nach der Abrechnung geändert */
+.warn-box { margin: 8px 0 4px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--warn, #f59e0b) 16%, var(--card)); color: inherit; font-size: 15px; }
+.hint-row.stale { background: color-mix(in srgb, var(--warn, #f59e0b) 14%, transparent); }
+button.redo-link { background: none; border: 0; width: 100%; font: inherit; cursor: pointer; }
+/* Standard-Tätigkeiten beim Buchen: gelber Rahmen und Stern */
+.chip.std { border-color: #e0a800; background: color-mix(in srgb, #f5c518 12%, transparent); }
+.chip.std .star { color: #e0a800; margin-right: -2px; }
