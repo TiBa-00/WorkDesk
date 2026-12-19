@@ -153,6 +153,10 @@ export function reportSheets(d) {
         ...(s.corrections ? [['Korrekturen', '', '', ...(pm ? [''] : []), { v: s.corrections / 60, s: 'num' }]] : []),
         [{ v: `Übertrag ins Jahr ${d.year + 1} (Std.)`, s: 'bold' }, '', '', ...(pm ? [''] : []), { v: s.endBalance / 60, s: 'numBold' }],
         [`Wert (${L.formatAmount(L.carryValue(s).wage, 100, 2)} €/h)`, '', '', ...(pm ? [''] : []), { v: L.carryValue(s).cents / 100, s: 'eur' }],
+        ...((d.yearSpecials || []).length ? [[], [{ v: `Sonderleistungen ${d.year}`, s: 'bold' }],
+          [{ v: 'Erhalten', s: 'bold' }, { v: 'Sonderleistung', s: 'bold' }, { v: 'Betrag', s: 'bold' }, { v: 'Stunden', s: 'bold' }, { v: `Stand Ende ${d.year}`, s: 'bold' }],
+          ...d.yearSpecials.map(r => [`${r.special.date.slice(8, 10)}.${r.special.date.slice(5, 7)}.${r.special.date.slice(0, 4)}`, r.special.description + (r.carried ? ' (Vorjahr)' : ''),
+            { v: r.special.amountCents / 100, s: 'eur' }, r.special.offset ? { v: r.special.minutes / 60, s: 'num' } : '', L.specialStatus(r)])] : []),
       ],
     };
     return [summarySheet, main];

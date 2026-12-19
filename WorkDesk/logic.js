@@ -10,7 +10,7 @@ export const DEFAULT_EMPLOYER = {
   name: '', street: '', postalCode: '', city: '',
   contactPerson: '', contractReference: '', costCenter: '',
   stateCode: 'NW', color: 'blue',
-  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '', quarterHours: true,
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '', quarterHours: true, suggestRecent: true, suggestCount: 10,
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
@@ -119,7 +119,9 @@ export function normalizeData(raw = {}) {
     overtime: list(raw.overtime)
       .filter(t => typeof t.employerId === 'string' && Number.isFinite(t.minutes))
       .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null,
-        kind: t.kind || 'correction', reportKey: t.reportKey || null, specialId: t.specialId || null })),
+        kind: t.kind || 'correction', reportKey: t.reportKey || null, specialId: t.specialId || null,
+        // „Geld erhalten“: Betrag und Stundenlohn behalten (sonst stünde nach dem Neuladen 0,00 € da)
+        ...(Number.isFinite(t.amountCents) ? { amountCents: t.amountCents } : {}), ...(Number.isFinite(t.wageCents) ? { wageCents: t.wageCents } : {}) })),
     reports: list(raw.reports).filter(r => typeof r.employerId === 'string' && Number.isInteger(r.year)).map(r => ({ ...r })),
     specials: list(raw.specials).filter(x => typeof x.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date))
       .map(x => ({ id: x.id || uuid(), employerId: x.employerId, date: x.date, description: x.description || '', amountCents: x.amountCents || 0,
@@ -290,6 +292,29 @@ export function specialLedger(state, employer, { extra = [], excludeKey = null, 
   return { items, balance: credit - queue.reduce((s, q) => s + q.remaining, 0) };
 }
 
+/**
+ * Jahresübersicht: alle Sonderleistungen des Jahres plus ältere, die zum Jahresbeginn noch offen waren,
+ * mit Stand zum Jahresende (abgearbeitet am … / noch offen).
+ */
+export function yearSpecialsReport(state, employer, year) {
+  if (employer.template === 'yearly') return [];
+  const first = `${year}-01-01`, last = `${year}-12-31`, prev = `${year - 1}-12-31`;
+  const extra = employer.payLater ? unbookedEvents(state, employer) : [];
+  const end = specialLedger(state, employer, { until: last, extra });
+  const start = specialLedger(state, employer, { until: prev, extra });
+  return state.specials
+    .filter(x => x.employerId === employer.id && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0)))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(x => ({ special: x, carried: x.date < first, ...(end.items.get(x.id) || { total: 0, remaining: 0, doneDate: null }) }));
+}
+
+/** Status-Text einer Sonderleistung in der Jahresübersicht. */
+export function specialStatus(r) {
+  if (!r.special.offset) return 'nicht verrechnet';
+  if (r.remaining) return `offen ${hours(r.remaining)} (${euro(payCents(r.remaining, r.special.wageCents))})`;
+  return r.doneDate ? `abgearbeitet ${r.doneDate.slice(8, 10)}.${r.doneDate.slice(5, 7)}.${r.doneDate.slice(0, 4)}` : 'abgearbeitet';
+}
+
 /** Noch nicht abgerechnete Arbeitstage als Buchungen (für den sofortigen Stand). */
 export function unbookedEvents(state, employer) {
   const done = new Set(state.reports.filter(r => r.employerId === employer.id).map(r => `${r.year}-${r.month}`));
@@ -298,11 +323,12 @@ export function unbookedEvents(state, employer) {
 }
 
 /**
- * Spätere Auszahlung: zweites Blatt „Verrechnung Sonderleistungen“ zum Monatsabschluss.
- * Nur, wenn im Monat eine Sonderleistung offen war, dazukam oder abgearbeitet wurde.
+ * Verrechnung zum Monatsabschluss: Stand des Überstundenkontos und chronologisch abgearbeitete Sonderleistungen.
+ * Spätere Auszahlung: eigenes zweites Blatt, sobald Stunden offen sind oder eine Sonderleistung betroffen ist.
+ * Sonst (always = false): nur die Sonderleistungs-Tabelle fürs Überstundenblatt, wenn eine betroffen ist.
  */
-export function settleInfo(state, employer, monthPrefix, c) {
-  if (!employer.payLater) return null;
+export function settleInfo(state, employer, monthPrefix, c, always = !!employer.payLater) {
+  if (employer.template === 'yearly') return null;
   const first = `${monthPrefix}-01`, last = `${monthPrefix}-${String(daysInMonth(Number(monthPrefix.slice(0, 4)), Number(monthPrefix.slice(5, 7)))).padStart(2, '0')}`;
   const dayBefore = (() => { const d = new Date(`${first}T12:00:00`); d.setDate(0); return dateKey(d); })();
   const opt = { excludeKey: c.key, extra: [{ date: last, minutes: c.diff }] };
@@ -312,7 +338,8 @@ export function settleInfo(state, employer, monthPrefix, c) {
     .map(x => ({ special: x, ...end.items.get(x.id), openBefore: start.items.get(x.id)?.remaining ?? null }))
     .filter(r => r.special.date >= first || (r.openBefore ?? 0) > 0)
     .sort((a, b) => a.special.date.localeCompare(b.special.date));
-  if (!rows.length) return null;
+  // ohne Sonderleistung nur bei späterer Auszahlung, und nur wenn Stunden offen sind oder bewegt wurden
+  if (!rows.length && !(always && (start.balance || end.balance || c.diff))) return null;
   const inMonth = t => t.employerId === employer.id && t.date >= first && t.date <= last && t.reportKey !== c.key;
   return {
     startBalance: start.balance, endBalance: end.balance, worked: c.diff, wage: c.wage, first, last, rows,
@@ -528,6 +555,27 @@ export function sheetEntries(entries, c) {
 /** Erhaltener Betrag → Minuten (auf die Minute gerundet). */
 export const paymentMinutes = (cents, wageCents) => (wageCents > 0 ? Math.round(cents * 60 / wageCents) : 0);
 
+/**
+ * Abgerechnete Monate, deren Einträge sich danach geändert haben (gelöscht, ergänzt, Zeiten geändert).
+ * Die Überstundenbuchung stammt dann noch aus der alten Abrechnung → neu abrechnen.
+ */
+export function staleMonths(state, employer) {
+  const keys = new Set(state.reports.filter(r => r.employerId === employer.id && r.month > 0).map(r => `${r.year}-${r.month}`));
+  return [...keys].map(k => {
+    const [year, month] = k.split('-').map(Number);
+    const r = reportsFor(state.reports, employer.id, year, month).at(-1);
+    const worked = sumBy(entriesInMonth(state.entries, employer.id, year, month), entryMinutes);
+    const specials = monthSpecialMinutes(state, employer.id, `${year}-${String(month).padStart(2, '0')}`);
+    const specialsChanged = Number.isFinite(r?.specialMinutes) && r.specialMinutes !== specials;
+    return r && (worked !== r.workedMinutes || specialsChanged) ? { year, month, booked: r.workedMinutes, worked, specialsChanged } : null;
+  }).filter(Boolean).sort((a, b) => a.year - b.year || a.month - b.month);
+}
+
+/** Summe der mit dem Konto verrechneten Sonderleistungen eines Monats (Minuten). */
+export function monthSpecialMinutes(state, employerId, monthPrefix) {
+  return sumBy((state.specials || []).filter(x => x.employerId === employerId && x.offset && x.date.startsWith(`${monthPrefix}-`)), x => x.minutes);
+}
+
 export function overtimeBalanceExcept(employer, overtime, reportKey) {
   return overtimeBalance(employer, overtime.filter(t => t.reportKey !== reportKey));
 }
@@ -709,4 +757,5 @@ export function splitUneven(total, count, lo, hi, random = Math.random) {
 export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', money: 'Geldzahlung / Vorschuss', other: 'Sonstiges' };
 
 /** Stundenwert einer Sonderleistung: Betrag ÷ Stundenlohn, auf volle Minuten gerundet. */
-export const specialMinutes = (amountCents, wageCents) => (wageCents > 0 ? Math.round(amountCents * 60 / wageCents) : null);
+/** Sonderleistung in Stunden: Betrag ÷ Stundenlohn, auf den Takt (Viertelstunde) abgerundet – also zu deinen Gunsten. */
+export const specialMinutes = (amountCents, wageCents, step = 15) => (wageCents > 0 ? Math.floor(Math.round(amountCents * 60 / wageCents * 1000) / 1000 / step) * step : null);
