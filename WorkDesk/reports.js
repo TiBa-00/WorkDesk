@@ -33,6 +33,16 @@ function footer(doc, label) {
 const noteLines = notes => String(notes || '').split('\n').map(s => s.trim()).filter(Boolean);
 
 /** Mehrere Einträge eines Tages zu einer Zeile zusammenfassen. */
+/** Stunden je Stundenlohn (Zettel-Einträge + Überstundenverrechnung zum Monatslohn); Monatslohn zuerst. */
+function wageGroups(d, allocMin = 0) {
+  const g = new Map();
+  const add = (w, m) => { if (m) g.set(w, (g.get(w) || 0) + m); };
+  for (const e of d.entries) add(e.ownWage ? e.wageCents : d.wageCents, L.entryMinutes(e));
+  add(d.wageCents, allocMin);
+  return [...g].sort((a, b) => (a[0] === d.wageCents ? -1 : b[0] === d.wageCents ? 1 : a[0] - b[0]))
+    .map(([w, m]) => ({ w, m, cents: L.payCents(m, w) }));
+}
+
 function byDay(entries) {
   const days = new Map();
   for (const e of [...entries].sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))) {
@@ -40,7 +50,7 @@ function byDay(entries) {
     const prev = days.get(d);
     const minutes = L.entryMinutes(e);
     // eigener Stundenlohn: hinter die Tätigkeit schreiben
-    const note = e.ownWage ? `${e.note || ''} (anderer Stundenlohn ${L.euro(e.wageCents)})`.trim() : e.note;
+    const note = e.ownWage ? `${e.note || ''} (${fmtWage(e.wageCents)})`.trim() : e.note;
     const cents = L.payCents(minutes, e.wageCents || 0);
     if (!prev) days.set(d, { notes: [note].filter(Boolean), start: e.start, end: e.end, breakMinutes: e.breakMinutes || 0, minutes, split: !!e.splitPart, cents, own: !!e.ownWage, ownMinutes: e.ownWage ? minutes : 0 });
     else {
@@ -277,7 +287,7 @@ export function addOvertimePage(doc, d) {
     for (const e of o.banked) {
       const p = L.parseDate(e.date);
       if (d.previewMarks) doc.setFillColor(...SPLIT_FILL).rect(mx, y, W - 2 * mx, rh, 'F'); // Vorschau: alle verschobenen Tage orange
-      const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, (e.ownWage ? `${e.note || ''} (anderer Stundenlohn ${L.euro(e.wageCents)})` : e.note || ''), L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))];
+      const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, (e.ownWage ? `${e.note || ''} (${fmtWage(e.wageCents)})` : e.note || ''), L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))];
       x = mx;
       cols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + rh - 1.8, a); x += w; });
       y += rh;
@@ -448,6 +458,10 @@ export function sauerwaldPDF(jsPDF, d) {
   const alloc = new Map((d.allocations || []).map(a => [L.parseDate(a.date).day, a]));
   const worked = [...days.values()].reduce((s, x) => s + x.minutes, 0);
   const total = worked + [...alloc.values()].reduce((s, a) => s + a.minutes, 0);
+  const groups = d.credited ? [] : wageGroups(d, total - worked);
+  const mixed = groups.length > 1;
+  // Mehrere Stundenlöhne: je Lohn eine Zeile untereinander, dafür Tabelle etwas niedriger (Unterschrift/Anm. bleiben frei)
+  const extra = mixed ? groups.length * 5.6 : 0;
 
   doc.setFont('helvetica', 'bold').setFontSize(11);
   doc.text(texts.title, 20, 18);
@@ -462,7 +476,7 @@ export function sauerwaldPDF(jsPDF, d) {
   doc.line(69, 41.5, 128, 41.5);
 
   const xs = [20, 30, 92, 110, 128, 147, 166, 187];
-  const top = 52, h = 6.2, rows = 31, bottom = top + rows * h;
+  const top = 52, rows = 31, h = 6.2 - extra / rows, bottom = top + rows * h;
   doc.setFontSize(10);
   doc.text('Tag', 21, top - 1.6);
   [['Von', 2], ['Bis', 3], ['Stunden', 4], ['8+?', 5], ['Nachtst.', 6]].forEach(([t, i]) => doc.text(t, xs[i] + 1.5, top - 1.6));
@@ -503,31 +517,47 @@ export function sauerwaldPDF(jsPDF, d) {
   doc.line(xs[4], bottom + 6.6, xs[7], bottom + 6.6);
   doc.line(xs[4], bottom + 7.4, xs[7], bottom + 7.4);
 
-  const mixed = [...days.values()].some(x => x.own);
-  const allocMin = total - worked;
-  const amount = d.credited ? 0 : mixed ? [...days.values()].reduce((s, x) => s + x.cents, 0) + L.payCents(allocMin, d.wageCents) : L.payCents(total, d.wageCents);
+  const amount = d.credited ? 0 : groups.reduce((s, g) => s + g.cents, 0);
   doc.setFontSize(11);
   doc.text('Summe:', 20, bottom + 17);
-  const left = d.credited ? `${L.decimalHours(worked)} h nicht ausgezahlt, ins Überstundenkonto  `
-    : mixed ? `${L.decimalHours(total)} h (einzelne Tage mit anderem Stundenlohn, sonst ${fmtWage(d.wageCents)}) = ` : `${L.decimalHours(total)} × ${fmtWage(d.wageCents)} = `;
   doc.setFontSize(12);
-  doc.text(left, 36, bottom + 17);
+  let sy = bottom + 17, colL = 0, colR = 0;
+  if (mixed) {
+    // je Stundenlohn: „11,00 × 15 €/h = 165,00 €“, darunter die Gesamtsumme
+    const lines = groups.map(g => [`${L.decimalHours(g.m)} × ${fmtWage(g.w)} =`, L.euro(g.cents)]);
+    const lw = Math.max(...lines.map(([l]) => doc.getTextWidth(l)));
+    const vw = Math.max(...lines.map(([, v]) => doc.getTextWidth(v)));
+    colL = 36 + lw; colR = colL + 2 + Math.max(vw, doc.setFont('helvetica', 'bold').getTextWidth(L.euro(groups.reduce((s, g) => s + g.cents, 0))));
+    doc.setFont('helvetica', 'normal');
+    lines.forEach(([l, v]) => { doc.text(l, colL, sy, { align: 'right' }); doc.text(v, colR, sy, { align: 'right' }); sy += 5.6; });
+  }
+  const left = d.credited ? `${L.decimalHours(worked)} h nicht ausgezahlt, ins Überstundenkonto  `
+    : mixed ? `${L.decimalHours(total)} h = ` : `${L.decimalHours(total)} × ${fmtWage(d.wageCents)} = `;
   const result = L.euro(amount);
-  const rx = 36 + doc.getTextWidth(left);
-  doc.setFont('helvetica', 'bold').text(result, rx, bottom + 17);
-  doc.setLineWidth(0.35).line(rx, bottom + 18.6, rx + doc.getTextWidth(result), bottom + 18.6);
+  let rx;
+  if (mixed) { // Gesamtsumme in derselben Spalte wie die Einzelbeträge
+    doc.text(left.trim(), colL, sy, { align: 'right' });
+    rx = colR - doc.setFont('helvetica', 'bold').getTextWidth(result);
+    doc.setLineWidth(0.25).line(36, sy - 4.3, colR, sy - 4.3);
+  } else {
+    doc.text(left, 36, sy);
+    rx = 36 + doc.getTextWidth(left);
+  }
+  doc.setFont('helvetica', 'bold').text(result, rx, sy);
+  doc.setLineWidth(0.35).line(rx, sy + 1.6, rx + doc.getTextWidth(result), sy + 1.6);
+  const sb = bottom + extra; // Unterschrift und Anmerkungen unter den Summenzeilen
 
   doc.setFont('helvetica', 'normal').setFontSize(11);
-  doc.text('Unters.:', 20, bottom + 29);
-  doc.setLineWidth(0.6).line(36, bottom + 30, 112, bottom + 30);
-  if (d.signature) drawSignature(doc, d.signature, 38, bottom + 30, 70, 13);
-  if (d.credited) legend(doc, 118, bottom + 25, [[CREDIT_FILL, 'Nicht ausgezahlt, dem Überstundenkonto gutgeschrieben']], 70);
+  doc.text('Unters.:', 20, sb + 29);
+  doc.setLineWidth(0.6).line(36, sb + 30, 112, sb + 30);
+  if (d.signature) drawSignature(doc, d.signature, 38, sb + 30, 70, mixed ? 9 : 13);
+  if (d.credited) legend(doc, 118, sb + 25, [[CREDIT_FILL, 'Nicht ausgezahlt, dem Überstundenkonto gutgeschrieben']], 70);
 
   const notes = noteLines(texts.notes);
   if (notes.length) {
     doc.setFontSize(10.5);
-    doc.text('Anm:', 20, bottom + 39);
-    notes.slice(0, 2).forEach((line, i) => doc.text(fit(doc, line, 140), 46, bottom + 39 + i * 6));
+    doc.text('Anm:', 20, sb + 39);
+    notes.slice(0, 2).forEach((line, i) => doc.text(fit(doc, line, 140), 46, sb + 39 + i * 6));
   }
   return doc;
 }
@@ -559,7 +589,14 @@ export function monthlyPDF(jsPDF, d) {
   doc.setLineWidth(0.5).line(mx, 35, W - mx, 35);
 
   const cols = [['Tag', 9, 'right'], ['', 9, 'left'], ['Tätigkeit / Bemerkung', 84, 'left'], ['Beginn', 17, 'center'], ['Ende', 17, 'center'], ['Pause', 14, 'center'], ['Stunden', 24, 'right']];
-  const top = 42, headH = 7, h = Math.min(6.3, (232 - top - headH) / n);
+  // Summenblock rechts unten: je Stundenlohn eine Zeile; Tabelle so hoch, dass er über der Unterschrift (268) endet
+  const groups = d.credited ? [] : wageGroups(d, allocTotal);
+  const sumRows = [['Arbeitstage', String(days.size)], ['Stunden gearbeitet', `${L.decimalHours(worked)} h`],
+    ...(allocTotal ? [['+ Überstundenverrechnung', `${L.decimalHours(allocTotal)} h`]] : []),
+    ...(d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']]
+      : groups.length > 1 ? groups.map(g => [`${L.decimalHours(g.m)} h × ${L.euro(g.w)}`, L.euro(g.cents)]) : [['× Stundenlohn', L.euro(d.wageCents)]])];
+  const tableEnd = Math.min(232, 268 - 12 - 8 - sumRows.length * 6 - 2);
+  const top = 42, headH = 7, h = Math.min(6.3, (tableEnd - top - headH) / n);
   let x = mx;
   doc.setFont('helvetica', 'bold').setFontSize(8.5);
   cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, top + 4.7, a); x += w; });
@@ -603,20 +640,14 @@ export function monthlyPDF(jsPDF, d) {
     doc.setTextColor(0);
   }
 
-  const ownMin = [...days.values()].reduce((s, x) => s + x.ownMinutes, 0);
-  const ownCents = [...days.values()].reduce((s, x) => s + (x.own ? x.cents - L.payCents(x.minutes - x.ownMinutes, d.wageCents) : 0), 0);
-  const rows = [['Arbeitstage', String(days.size)], ['Stunden gearbeitet', `${L.decimalHours(worked)} h`],
-    ...(allocTotal ? [['+ Überstundenverrechnung', `${L.decimalHours(allocTotal)} h`]] : []),
-    ...(d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']]
-      : ownMin ? [[`${L.decimalHours(total - ownMin)} h × ${L.euro(d.wageCents)}`, L.euro(L.payCents(total - ownMin, d.wageCents))], [`${L.decimalHours(ownMin)} h anderer Stundenlohn`, L.euro(ownCents)]]
-        : [['× Stundenlohn', L.euro(d.wageCents)]])];
+  const rows = sumRows;
   y += 8;
   doc.setFont('helvetica', 'normal').setFontSize(10);
   rows.forEach(([k, v]) => { doc.text(k, 125, y); doc.text(v, W - mx, y, { align: 'right' }); y += 6; });
   doc.setLineWidth(0.3).line(125, y - 3.6, W - mx, y - 3.6);
   doc.setFont('helvetica', 'bold').setFontSize(11.5);
   doc.text('Betrag', 125, y + 1.5);
-  doc.text(L.euro(d.credited ? 0 : L.payCents(total - ownMin, d.wageCents) + ownCents), W - mx, y + 1.5, { align: 'right' });
+  doc.text(L.euro(d.credited ? 0 : groups.length > 1 ? groups.reduce((s, g) => s + g.cents, 0) : L.payCents(total, d.wageCents)), W - mx, y + 1.5, { align: 'right' });
 
   signatures(doc, mx, W - mx, 268, d, Math.max(6, Math.min(11, 268 - (y + 4))));
   footer(doc, `${d.employer.name} · ${texts.title} ${L.MONTH_NAMES[d.month - 1]} ${d.year}`);
