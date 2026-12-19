@@ -323,19 +323,19 @@ function templateSheetWith(ctx, key, texts) {
 
 /** Notizen für den Jahresabschluss: allgemein (unten im PDF) und je Monat (Bemerkungsspalte). Jederzeit im Jahr. */
 export function yearNotesSheet(ctx, emp, year) {
-  const n = L.yearNotes(emp, year);
+  const n = L.yearNotes(emp, year), p = L.period(emp, year), w = `${p.word}abschluss`;
   openSheet({
-    title: `Notizen Jahresabschluss ${year}`, submitLabel: 'Sichern',
-    body: `<p class="card-foot">Wird beim Jahresabschluss ${year} berücksichtigt. Du kannst die Notizen jederzeit im Jahr eintragen und ändern.</p>
-      <h2 class="card-title">Allgemein (unten auf dem Jahresabschluss)</h2>
+    title: `Notizen ${w} ${p.label}`, submitLabel: 'Sichern',
+    body: `<p class="card-foot">Wird beim ${w} ${p.label} berücksichtigt. Du kannst die Notizen jederzeit eintragen und ändern.</p>
+      <h2 class="card-title">Allgemein (unten auf dem ${w})</h2>
       <div class="card"><textarea name="general" rows="4" class="note-area" placeholder="z. B. Urlaubsanspruch besprochen …">${esc(n.general)}</textarea></div>
       <h2 class="card-title">Zu einzelnen Monaten (Spalte „Bemerkung“)</h2>
-      <div class="card">${MONTHS.map((name, i) => `<label class="field stack"><span>${name}</span><textarea name="m${i + 1}" rows="1" class="note-area" placeholder="–">${esc(n.months[i + 1] || '')}</textarea></label>`).join('')}</div>`,
+      <div class="card">${p.months.map(({ year: y, month: i }) => `<label class="field stack"><span>${MONTHS[i - 1]}${L.isSeason(emp) ? ` ${y}` : ''}</span><textarea name="m${i}" rows="1" class="note-area" placeholder="–">${esc(n.months[i] || '')}</textarea></label>`).join('')}</div>`,
     onSubmit: f => {
       const months = {};
       for (let m = 1; m <= 12; m++) { const t = f.elements[`m${m}`].value.trim(); if (t) months[m] = t; }
       emp.yearNotes = { ...(emp.yearNotes || {}), [year]: { general: f.elements.general.value.trim(), months } };
-      ctx.commit('Notizen Jahresabschluss gesichert');
+      ctx.commit(`Notizen ${w} gesichert`);
       ctx.render();
     },
   });

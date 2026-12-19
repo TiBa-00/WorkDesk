@@ -24,8 +24,9 @@ export function reminderIcs(e, now = new Date()) {
     lines.push(...event('monat', `${y}${pad(mo)}${pad(L.daysInMonth(y, mo))}`, 'FREQ=MONTHLY;BYMONTHDAY=-1',
       `WorkDesk: Abrechnung ${e.name}`, `Monatsende: Abrechnung für ${e.name} erstellen. ${open}`));
   }
-  lines.push(...event('jahr', `${y}1231`, 'FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=31',
-    `WorkDesk: Jahresabschluss ${e.name}`, `Jahresende: Jahresabschluss für ${e.name} erstellen. ${open}`));
+  const endM = ((L.seasonStart(e) + 10) % 12) + 1, endD = L.daysInMonth(2025, endM), w = L.yearWord(e); // letzter Monat des Jahres/der Saison
+  lines.push(...event('jahr', `${endM < mo ? y + 1 : y}${pad(endM)}${pad(endD)}`, `FREQ=YEARLY;BYMONTH=${endM};BYMONTHDAY=${endD}`,
+    `WorkDesk: ${w}abschluss ${e.name}`, `${w === 'Jahres' ? 'Jahresende' : 'Saisonende'}: ${w}abschluss für ${e.name} erstellen. ${open}`));
   lines.push('END:VCALENDAR');
   return lines.join('\r\n') + '\r\n';
 }
@@ -54,10 +55,13 @@ export function homeHints(S, today = new Date()) {
         hints.push(`<a class="hint-row" href="#/a/${e.id}/abschluss/${monthKey(m)}"><span class="grow">${today2 ? 'Heute ist Monatsende: ' : ''}<b>${esc(e.name)}</b> · ${monthTitle(m)} ist noch nicht abgerechnet</span><span class="chev">›</span></a>`);
       }
     }
-    const lastYear = now.month === 12 && lastDay ? now.year : now.year - 1;
-    const yearHas = Array.from({ length: 12 }, (_, i) => i + 1).some(m => has(lastYear, m));
-    if (yearHas && now.year - lastYear <= 1 && (now.month <= 3 || lastYear === now.year) && !L.reportsFor(S.state.reports, e.id, lastYear, 0).length) {
-      hints.push(`<button class="hint-row" data-action="year-close" data-id="${e.id}" data-year="${lastYear}"><span class="grow"><b>${esc(e.name)}</b> · Jahresabschluss ${lastYear} ist noch offen</span><span class="chev">›</span></button>`);
+    // Jahr bzw. Saison: am letzten Tag und bis 3 Monate danach erinnern
+    const curKey = L.periodKeyOf(e, now.year, now.month), endToday = lastDay && L.period(e, curKey).months[11].month === now.month;
+    const lastYear = endToday ? curKey : curKey - 1, lp = L.period(e, lastYear), z = lp.months[11];
+    const since = now.year * 12 + now.month - (z.year * 12 + z.month);
+    const yearHas = lp.months.some(m => has(m.year, m.month));
+    if (yearHas && (endToday || (since >= 1 && since <= 3)) && !L.reportsFor(S.state.reports, e.id, lastYear, 0).length) {
+      hints.push(`<button class="hint-row" data-action="year-close" data-id="${e.id}" data-year="${lastYear}"><span class="grow"><b>${esc(e.name)}</b> · ${lp.word}abschluss ${lp.label} ist noch offen</span><span class="chev">›</span></button>`);
     }
   }
   return hints.length ? `<section><h2 class="card-title">Zu erledigen</h2><div class="card hints">${hints.join('')}</div></section>` : '';
@@ -66,13 +70,13 @@ export function homeHints(S, today = new Date()) {
 /** Jahresbox: grüner Hinweis, wenn abgeschlossen, und Knopf „Jahresabschluss erstellen“. */
 export function yearClosingInfo(S, e, year) {
   const last = L.reportsFor(S.state.reports, e.id, year, 0).at(-1);
-  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Jahresabschluss erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
+  return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ ${L.yearWord(e)}abschluss erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
     + yearNotesButton(e, year)
-    + `<button class="btn primary tint closing-btn" data-action="year-close" data-id="${e.id}" data-year="${year}" data-closed="${last ? 1 : ''}">Jahresabschluss erstellen</button>`;
+    + `<button class="btn primary tint closing-btn" data-action="year-close" data-id="${e.id}" data-year="${year}" data-closed="${last ? 1 : ''}">${L.yearWord(e)}abschluss erstellen</button>`;
 }
 
 /** Titel eines archivierten PDFs: Monat oder Jahr. */
-export const reportTitle = r => (r.month ? monthTitle(r) : `Jahresabschluss ${r.year}`);
+export const reportTitle = (r, e) => (r.month ? monthTitle(r) : e ? `${L.yearWord(e)}abschluss ${L.period(e, r.year).label}` : `Jahresabschluss ${r.year}`);
 
 /** Einstellungsabschnitt „Erinnerung“ im Arbeitgeber. */
 export function reminderSection(e, toggle, selectField, section) {
@@ -99,12 +103,13 @@ export function bankedInfo(c) {
 
 /** Startseite eines Arbeitgebers ohne Monatsabrechnung (z. B. ViBa): Jahreszahlen statt Monat. */
 export function yearCard(S, e, year) {
-  const list = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
+  const p = L.period(e, year);
+  const list = S.state.entries.filter(x => x.employerId === e.id && L.inPeriod(p, x.date));
   const r = L.earnings(e, list);
-  const sp = L.specialsIn(S.state, e.id, `${year}-`), po = L.payout(r.total, sp);
+  const sp = L.specialsIn(S.state, e.id, p), po = L.payout(r.total, sp);
   const box = (label, value) => `<div><span>${label}</span><b>${value}</b></div>`;
   return `<div class="year-card">
-    <div class="yc-total"><span>Gesamtverdienst ${year}</span><b>${L.euro(r.total)}</b></div>
+    <div class="yc-total"><span>Gesamtverdienst ${p.label}</span><b>${L.euro(r.total)}</b></div>
     <div class="yc-grid">${box('Stunden', `${L.decimalHours(r.minutes)} h`)}${box('Lohn für Stunden', L.euro(r.pay))}
       ${e.travelEnabled || r.km ? box('Kilometer', `${L.kmText(r.km)} km`) + box('Fahrtkosten', L.euro(r.travel)) : ''}
       ${sp.length ? box('Sonderleistungen', `- ${L.euro(po.deducted)}`) + box('Auszuzahlen', L.euro(po.due)) : ''}</div>
@@ -339,7 +344,6 @@ export function specialsView(S, e, header) {
   const st = S.state, now = new Date().getFullYear();
   const list = st.specials.filter(x => x.employerId === e.id).sort((a, b) => b.date.localeCompare(a.date));
   const items = specialStates(st, e);
-  const firstYear = Math.min(now, ...list.map(x => Number(x.date.slice(0, 4))), ...st.entries.filter(x => x.employerId === e.id).map(x => Number(x.date.slice(0, 4))));
   let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Sonderleistungen' });
   if (e.template !== 'yearly') {
     const open = list.filter(x => x.offset && items.get(x.id)?.remaining);
@@ -349,10 +353,13 @@ export function specialsView(S, e, header) {
       'Gearbeitete Stunden werden der Reihe nach mit der ältesten offenen Sonderleistung verrechnet. Ist das Überstundenkonto beim Erhalt im Plus, wird sofort verrechnet.');
   }
   html += `<button class="btn" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sachleistung</button>`;
-  for (let y = now; y >= firstYear; y--) {
-    const yl = list.filter(x => x.date.startsWith(`${y}-`));
+  const keyOf = d => L.periodKeyOf(e, Number(d.slice(0, 4)), Number(d.slice(5, 7)));
+  const nowKey = L.viewKey(e, now), firstKey = Math.min(nowKey, ...list.map(x => keyOf(x.date)), ...st.entries.filter(x => x.employerId === e.id).map(x => keyOf(x.date)));
+  for (let y = nowKey; y >= firstKey; y--) {
+    const p = L.period(e, y);
+    const yl = list.filter(x => L.inPeriod(p, x.date));
     const sum = yl.reduce((s, x) => s + x.amountCents, 0);
-    html += `<details class="year-fold" ${y === now ? 'open' : ''}><summary><b>${y}</b><span class="muted">${yl.length ? `${yl.length} · ${L.euro(sum)}` : 'keine'}</span></summary>
+    html += `<details class="year-fold" ${y === nowKey ? 'open' : ''}><summary><b>${L.isSeason(e) ? p.name : p.label}</b><span class="muted">${yl.length ? `${yl.length} · ${L.euro(sum)}` : 'keine'}</span></summary>
       <div class="card">${yl.length ? yl.map(x => specialRow(e, x, items)).join('') : '<p class="row-text muted">Keine Einträge.</p>'}</div></details>`;
   }
   return html;
@@ -389,5 +396,33 @@ export function wageHints(S) {
 /** Knopf „Notizen für den Jahresabschluss“ mit Anzahl. */
 export function yearNotesButton(e, year) {
   const n = L.yearNotes(e, year), count = Object.keys(n.months).length + (n.general ? 1 : 0);
-  return `<button class="list-row plain" data-action="year-notes" data-id="${e.id}" data-year="${year}"><span class="grow">✎ Notizen für den Jahresabschluss${count ? ` <small class="muted">(${count})</small>` : ''}</span><span class="chev">›</span></button>`;
+  return `<button class="list-row plain" data-action="year-notes" data-id="${e.id}" data-year="${year}"><span class="grow">✎ Notizen für den ${L.yearWord(e)}abschluss${count ? ` <small class="muted">(${count})</small>` : ''}</span><span class="chev">›</span></button>`;
+}
+
+/** Arbeitgeberseite: Überstundenkonto mit Geldwert darunter (Stunden × aktueller Stundenlohn, bei Minusstunden negativ). */
+export const otRow = (bal, wage) => `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage ? `<small class="muted block">= ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
+
+/**
+ * PDF eines noch nicht abgerechneten Monats (zwischendurch ansehen): Überstundenblatt als Zwischenstand –
+ * Übertrag, Buchungen des Monats, offene Sonderleistungen, Verlauf. Auszahlung steht erst bei der Abrechnung fest.
+ */
+export function previewOvertime(st, e, m, d) {
+  if (e.template === 'yearly') return;
+  const key = L.closingKey(e.id, m.year, m.month), prefix = monthKey(m);
+  const wage = L.settingsFor(e, m.year, m.month)?.hourlyWageCents || 0;
+  const monthEnd = `${prefix}-${pad(L.daysInMonth(m.year, m.month))}`;
+  const before = L.overtimeBalanceExcept(e, st.overtime.filter(t => !t.date || t.date <= monthEnd), key);
+  const worked = L.monthEquivMinutes(st, e, m.year, m.month);
+  const diff = e.payLater ? worked : 0; // spätere Auszahlung: gearbeitete Stunden zählen schon zum Konto
+  const c = { key, list: L.entriesInMonth(st.entries, e.id, m.year, m.month), worked, paid: e.payLater ? 0 : worked, diff, wage, banked: [], split: null };
+  const specials = st.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(prefix));
+  const { carryIn, history, period } = L.periodHistory(st, e, m, key, diff);
+  d.preview = true;
+  d.payLater = !!e.payLater;
+  d.settle = e.payLater ? L.settleInfo(st, e, prefix, c) : null;
+  d.overtime = {
+    before: before + specials.reduce((s, x) => s + x.minutes, 0), after: before + diff, worked, paid: c.paid, wageCents: wage, allocations: [], credited: false,
+    specials, carryIn, history, period, remark: '', banked: [], settle: L.settleInfo(st, e, prefix, c, false), paidCents: 0, date: monthEnd, preview: true,
+    conv: st.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(prefix)), moves: L.monthMoves(st, e, prefix, key),
+  };
 }
