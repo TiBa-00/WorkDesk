@@ -44,7 +44,7 @@ export function viewClosing(S, e, m) {
   if (!b.list.length) checks.push(['Keine Einträge in diesem Monat.', true]);
   if (!b.wage) checks.push([`Für ${monthTitle(m)} ist kein Stundenlohn hinterlegt. <a href="#/a/${e.id}/einstellungen">Eintragen</a>`, true]);
   if (!S.state.settings.personName) checks.push(['Dein Name fehlt noch. <a href="#/einstellungen">Eintragen</a>', true]);
-  if (S.state.running?.employerId === e.id && S.state.running.rawStart.startsWith(monthKey(m))) checks.push(['Du bist noch eingestempelt.', true]);
+  if (L.runFor(S.state, e.id)?.rawStart.startsWith(monthKey(m))) checks.push(['Du bist noch eingestempelt.', true]);
   if (b.list.some(x => !x.note)) checks.push(['Mindestens ein Eintrag hat keine Bemerkung.', true]);
   const sig = S.state.settings.signature;
   const dh = L.decimalHours;
