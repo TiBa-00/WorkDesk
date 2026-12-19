@@ -253,14 +253,17 @@ export function equivMinutes(employer, entry, monthWage, step = unit(employer)) 
  */
 export function closingCents(employer, list, c, wage) {
   if (!(c.paid > 0)) return 0; // nichts ausgezahlt (auch „Spätere Auszahlung“)
-  let cents = 0, kept = 0;
+  const groups = new Map(); // je Stundenlohn: Stunden × Lohn (wie auf dem Zettel)
+  const add = (w, m) => groups.set(w, (groups.get(w) || 0) + m);
+  let kept = 0;
   for (const x of list) {
     if (c.banked?.includes(x.date)) continue;
-    if (c.split?.date === x.date) { cents += payCents(c.split.keep, wage); kept += c.split.keep; continue; }
-    cents += payCents(entryMinutes(x), hasOwnWage(x) ? x.wageCents : wage);
+    if (c.split?.date === x.date) { add(wage, c.split.keep); kept += c.split.keep; continue; }
+    add(hasOwnWage(x) ? x.wageCents : wage, entryMinutes(x));
     kept += equivMinutes(employer, x, wage);
   }
-  return cents + payCents(Math.max(0, c.paid - kept), wage);
+  add(wage, Math.max(0, c.paid - kept));
+  return [...groups].reduce((s, [w, m]) => s + payCents(m, w), 0);
 }
 
 /** Monat: wertgleiche Minuten aller Einträge (Grundlage für Auszahlung, Grenze und Überstundenkonto). */

@@ -99,7 +99,7 @@ export function reportSheets(d) {
   const line = e => {
     const minutes = L.entryMinutes(e);
     const km = e.route?.kmTenths || 0;
-    return [L.shortDate(e.date) + e.date.slice(0, 4), e.ownWage ? `${e.note || ''} (anderer Stundenlohn ${L.euro(e.wageCents)})`.trim() : e.note, e.start, e.end, e.breakMinutes || 0, { v: minutes / 60, s: 'num' },
+    return [L.shortDate(e.date) + e.date.slice(0, 4), e.ownWage ? `${e.note || ''} (${L.euro(e.wageCents)}/h)`.trim() : e.note, e.start, e.end, e.breakMinutes || 0, { v: minutes / 60, s: 'num' },
       ...(travel ? [L.routeText(e.route), km ? { v: km / 10, s: 'num' } : '', km ? { v: L.travelCents(km, e.route.rateMillis) / 100, s: 'eur' } : ''] : [])];
   };
   let rows = [];
