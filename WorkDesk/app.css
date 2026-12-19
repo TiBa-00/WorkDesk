@@ -408,11 +408,11 @@ html, body { touch-action: manipulation; }
 .stats:has(> div:nth-child(4)) > div { border-left: 0 !important; }
 .stats:has(> div:nth-child(4)) > div:nth-child(even) { border-left: .5px solid var(--sep) !important; }
 /* Jahresauswertung: Gesamtkästen */
-.sum-boxes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0 4px; }
+.sum-boxes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin: 10px 0 4px; }
 .sum-box { background: var(--card); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .sum-box small { font-size: 13px; color: var(--muted); }
 .sum-box b { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.3px; }
-.sum-box span { white-space: nowrap; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sum-box span { white-space: normal; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .sum-boxes > .sum-box:nth-child(3):last-child { grid-column: 1 / -1; }
 /* Löschen: rot, kritischer Eingriff */
 .btn.danger { background: #d93025 !important; color: #fff !important; font-weight: 700; }
