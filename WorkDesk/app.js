@@ -28,13 +28,13 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsSection, toggleSpecialArchive } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.10';
+export const APP_VERSION = '1.11';
 
 let state;
 let loadFailed = false;
@@ -205,10 +205,8 @@ function viewEmployer(e) {
   const limit = L.monthLimitMinutes(e, now.year, now.month);
   let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`);
   const bal = L.overtimeBalance(e, state.overtime);
-  if (e.payLater) {
-    const wage = L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0;
-    stats += `<div class="row"><span>Konto (noch nicht bezahlt)</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal > 0 ? ` <small class="muted">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
-  } else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
+  if (e.payLater) stats += payLaterRow(e, bal, L.unbookedMinutes(state, e), L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0);
+  else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
   html += e.monthlyReportRequired ? section(monthTitle(now), stats) : section(`Jahr ${now.year}`, yearCard(S(), e, now.year) + stats.slice(stats.indexOf('<div class="row">') >= 0 ? stats.indexOf('<div class="row">') : stats.length));
 
   // Monat und Jahr
@@ -223,13 +221,7 @@ function viewEmployer(e) {
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   html += paymentsSection(S(), e, viewYear);
-  const specials = state.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${viewYear}-`)).sort((a, b) => a.date.localeCompare(b.date));
-  html += section(`Sonderleistungen ${viewYear}`,
-    specials.map(x => `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
-      <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${x.offset ? '' : ' · nicht verrechnet'}</small></span>
-      ${x.offset ? `<span class="negative nowrap">-${L.hours(x.minutes)}</span>` : ''}<span class="chev">›</span></button></div>`).join('')
-    + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sonderausgabe</button>`,
-    'Zum Beispiel ein Gerät, das der Arbeitgeber für dich gekauft hat und das mit dem Überstundenkonto verrechnet wird.');
+  html += specialsSection(S(), e, viewYear);
   return html;
 }
 
@@ -417,6 +409,7 @@ function closingData(e, m, c) {
   d.entries = kept;
   d.bankedDays = banked.filter(x => !x.splitPart).map(x => L.parseDate(x.date).day); // leere Zeilen in der Vorschau orange
   d.payLater = !!e.payLater;
+  d.settle = L.settleInfo(state, e, monthKey(m), c);
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
   // Verlauf des Jahres: Buchungen ohne den bisherigen Abschluss dieses Monats, dazu die neue Veränderung
@@ -969,6 +962,7 @@ const actions = {
     commit(`Sonderleistung „${x.description}“ gelöscht`);
     render();
   },
+  'special-archive': () => { toggleSpecialArchive(); render(); },
   'new-special': b => specialSheet(CTX, employerById(b.dataset.id), null, b.dataset.date),
   'edit-special': b => { const x = state.specials.find(s => s.id === b.dataset.id); specialSheet(CTX, employerById(x.employerId), x); },
   'closing-preview': () => previewClosing(),
