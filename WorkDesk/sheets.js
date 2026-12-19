@@ -56,7 +56,8 @@ export function specialSheet(ctx, e, existing, presetDate) {
     const min = cents && wage ? L.specialMinutes(cents, wage, L.unit(e)) : null, exact = cents && wage ? cents * 60 / wage : 0;
     out.textContent = min !== null ? `-${L.hours(min)} bei ${L.euro(wage)}/h` : '–';
     form.querySelector('#special-round').textContent = min !== null && Math.abs(exact - min) > 0.01
-      ? `Genau wären es ${L.formatAmount(Math.round(exact / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} abgerundet.` : '';
+      ? `Genau wären es ${L.formatAmount(Math.round(exact / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} abgerundet. `
+        + `Abgezogen werden ${L.hours(min)} × ${L.euro(wage)} = ${L.euro(L.payCents(min, wage))} – ${L.euro(cents - L.payCents(min, wage))} weniger, als die Sachleistung wert ist.` : '';
   };
   update();
   form.addEventListener('input', update);
@@ -257,7 +258,8 @@ export function paymentSheet(ctx, e) {
     const r = read();
     form.querySelector('#pay-result').textContent = typeof r === 'string' ? '–' : `${L.hours(r.minutes)}${mode === 'hours' ? ` · ${L.euro(r.cents)}` : ''}`;
     form.querySelector('#pay-round').textContent = typeof r !== 'string' && r.exact && Math.abs(r.exact - r.minutes) > 0.01
-      ? `Genau wären es ${L.formatAmount(Math.round(r.exact / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} abgerundet.` : '';
+      ? `Genau wären es ${L.formatAmount(Math.round(r.exact / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} abgerundet. `
+        + `${L.hours(r.minutes)} × ${L.euro(r.wage)} wären eigentlich nur ${L.euro(L.payCents(r.minutes, r.wage))} – du hast ${L.euro(r.cents - L.payCents(r.minutes, r.wage))} mehr bekommen.` : '';
   };
   form.querySelectorAll('[data-pay-all]').forEach(b => b.addEventListener('click', () => {
     form.querySelector('[data-pay-mode=euro]').click();

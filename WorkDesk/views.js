@@ -370,11 +370,11 @@ function entryCells(emp, x, travel) {
   const v = entryValues(emp, x);
   if (travel) {
     // Kompakt, damit auch Fahrt € und Gesamt € auf den iPhone-Bildschirm passen.
-    return `<td class="note">${esc(x.note)}${x.wageCents > 0 ? ` <small class="muted">(anderer Stundenlohn ${L.euro(x.wageCents)})</small>` : ''}${x.breakMinutes ? `<small class="muted block">${x.breakMinutes} min Pause</small>` : ''}</td>
+    return `<td class="note">${esc(x.note)}${x.wageCents > 0 ? ` <small class="muted">(${L.euro(x.wageCents)}/h)</small>` : ''}${x.breakMinutes ? `<small class="muted block">${x.breakMinutes} min Pause</small>` : ''}</td>
       <td class="time">${L.shortTime(x.start)}<br>${L.shortTime(x.end)}</td><td class="num">${L.decimalHours(v.minutes)}</td>
       <td class="num">${v.km ? L.formatAmount(v.km, 10, 1) : ''}</td><td class="num">${v.travel ? money(v.travel) : ''}</td><td class="num b">${money(v.total)}</td>`;
   }
-  return `<td class="note">${esc(x.note)}${x.wageCents > 0 ? ` <small class="muted">(anderer Stundenlohn ${L.euro(x.wageCents)})</small>` : ''}</td><td>${L.shortTime(x.start)}</td><td>${L.shortTime(x.end)}</td>
+  return `<td class="note">${esc(x.note)}${x.wageCents > 0 ? ` <small class="muted">(${L.euro(x.wageCents)}/h)</small>` : ''}</td><td>${L.shortTime(x.start)}</td><td>${L.shortTime(x.end)}</td>
     <td>${x.breakMinutes || ''}</td><td class="num">${L.decimalHours(v.minutes)}</td>`;
 }
 
