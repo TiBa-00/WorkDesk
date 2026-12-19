@@ -301,7 +301,9 @@ export function viewYearReport(S, year) {
   const rows = S.state.employers.filter(e => !e.archived || S.state.entries.some(x => x.employerId === e.id && x.date.startsWith(`${year}-`))).map(e => {
     if (e.docOnly) { // nur Dokumentation: Stunden und erhaltenes Geld der Events, kein Lohn, keine Überstunden
       const ey = L.eventsYear(S.state, e, year);
-      return { e, doc: ey, worked: ey.minutes, workedCents: 0, paidMin: 0, paidCents: ey.paid, otMin: 0, otCents: 0, km: 0, carryIn: 0, carry: { cents: 0, wage: 0 },
+      const paidEv = ey.events.filter(i => i.paid > 0 && i.minutes > 0); // ausgezahlte Stunden = Stunden der Events mit Geld
+      const rateMin = paidEv.reduce((t, i) => t + i.minutes, 0), rateCents = paidEv.reduce((t, i) => t + i.paid, 0);
+      return { e, doc: ey, worked: ey.minutes, workedCents: 0, paidMin: rateMin, paidCents: ey.paid, rateMin, rateCents, otMin: 0, otCents: 0, km: 0, carryIn: 0, carry: { cents: 0, wage: 0 },
         paid: ey.paid, open: 0, owed: 0, travel: 0, goods: 0, otValue: 0, balance: null };
     }
     const s = L.yearSummary(S.state, e, year, { cal: true }); // Gesamtübersicht: immer Kalenderjahr, auch bei Saison
@@ -334,7 +336,7 @@ export function viewYearReport(S, year) {
     const paidMin = yearlyOnly ? s.totals.worked : s.months.reduce((sum, m) => sum + (m.reportPaid || 0) + (m.paymentMinutes || 0), 0);
     const otMin = yearlyOnly ? 0 : s.endBalance + openMonths.reduce((sum, m) => sum + L.monthEquivMinutes(S.state, e, year, m.month), 0); // wertgleich wie beim Abrechnen
     const otCents = yearlyOnly ? 0 : carry.cents + openMonths.reduce((sum, m) => sum + monthCents(m), 0);
-    return { e, worked: s.totals.worked, workedCents, paidMin, paidCents: paid, otMin, otCents, km, carryIn: s.carryIn, carry, paid, open: open + owed, owed, travel, goods,
+    return { e, worked: s.totals.worked, workedCents, paidMin, paidCents: paid, rateMin: paidMin, rateCents: paid, otMin, otCents, km, carryIn: s.carryIn, carry, paid, open: open + owed, owed, travel, goods,
       otValue: !e.payLater && s.endBalance ? carry.cents : 0, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
   });
   const total = k => rows.reduce((sum, r) => sum + (r[k] || 0), 0);
@@ -342,11 +344,12 @@ export function viewYearReport(S, year) {
     back: { href: '#/', label: 'Übersicht' },
     title: `<a class="arrow" href="#/auswertung/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/auswertung/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
   });
-  const box = (label, big, sub, cls = '') => `<div class="sum-box"><small>${label}</small><b class="${cls}">${big}</b><span>${sub}</span></div>`;
+  const box = (label, big, sub, cls = '') => `<div class="sum-box"><small>${label}</small><b class="${cls}">${big}</b><span>${sub.replace(/ (€|h)(?!\w)/g, '\u00a0$1')}</span></div>`; // Betrag und Einheit nicht trennen
   html += `<div class="sum-boxes">
     ${box('Gearbeitet', `${dh(total('worked'))} h`, L.euro(total('workedCents')))}
     ${box('Ausgezahlt', `${dh(total('paidMin'))} h`, L.euro(total('paidCents')))}
-    ${box('Aktuelle Überstunden', `${dh(total('otMin'))} h`, `entspricht ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}</div>`;
+    ${box('Aktuelle Überstunden', `${dh(total('otMin'))} h`, `entspricht ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}
+    ${box('Ø Stundenlohn (alle)', total('rateMin') ? `${L.euro(Math.round(total('rateCents') * 60 / total('rateMin')))}` : '–', total('rateMin') ? `${L.euro(total('rateCents'))} ÷ ${dh(total('rateMin'))} h` : 'noch nichts ausgezahlt')}</div>`;
   for (const r of rows) {
     if (r.doc) {
       html += section(r.e.name, row('Gearbeitet', `${dh(r.worked)} h`) + `<div class="row"><b>Geld bekommen (Events)</b><b>${L.euro(r.paid)}</b></div>`
@@ -363,7 +366,8 @@ export function viewYearReport(S, year) {
       + (r.e.template !== 'yearly' ? `<div class="row"><span>Aktuelle Überstunden</span>
           <b class="${r.otMin < 0 ? 'negative' : ''}">${L.hours(r.otMin)}${r.otCents ? `<small class="muted block">entspricht ${L.euro(r.otCents)}</small>` : ''}</b></div>` : ''));
   }
-  html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
+  html += `<p class="card-foot">Ø Stundenlohn = ausgezahltes Geld ÷ ausgezahlte Stunden aller Arbeitgeber (bei Events: nur Events, für die schon Geld und Stunden eingetragen sind) – ohne Fahrtkosten, Sonderleistungen und noch nicht ausgezahlte Überstunden.</p>
+    <p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
   return html;
 }
 
