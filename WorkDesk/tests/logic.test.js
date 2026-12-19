@@ -193,3 +193,25 @@ test('Laufendes Stempeln: altes Einzelobjekt wird zur Liste, je Arbeitgeber höc
   const dup = L.normalizeState({ ...L.backupData(s), running: [{ employerId: 'a', rawStart: 'x' }, { employerId: 'a', rawStart: 'y' }, { employerId: 'b', rawStart: 'z' }, null] });
   assert.deepEqual(dup.running.map(x => x.rawStart), ['x', 'z']);
 });
+
+test('Sonderleistungen werden chronologisch abgearbeitet (älteste zuerst)', () => {
+  const e = { id: 'E', openingOvertimeMinutes: 0 };
+  const sp = (id, date, minutes) => ({ id, employerId: 'E', date, offset: true, minutes });
+  const ot = (date, minutes, specialId = null) => ({ employerId: 'E', date, minutes, specialId });
+  const st = { specials: [sp('tab', '2026-12-02', 2400), sp('pc', '2026-12-09', 1800)], overtime: [ot('2026-12-02', -2400, 'tab'), ot('2026-12-09', -1800, 'pc')], reports: [], entries: [] };
+  let r = L.specialLedger(st, e, { extra: [{ date: '2026-12-20', minutes: 3000 }] });
+  assert.deepEqual(r.items.get('tab'), { total: 2400, remaining: 0, doneDate: '2026-12-20' });
+  assert.equal(r.items.get('pc').remaining, 1200);
+  assert.equal(r.balance, -1200);
+  // Guthaben vorhanden: Sonderleistung sofort verrechnet, Konto wird nur kleiner
+  r = L.specialLedger({ ...st, overtime: [ot('2026-11-30', 30000), ...st.overtime] }, e);
+  assert.equal(r.items.get('tab').doneDate, '2026-12-02');
+  assert.equal(r.items.get('pc').doneDate, '2026-12-09');
+  assert.equal(r.balance, 30000 - 4200);
+  // teilweise Guthaben
+  r = L.specialLedger({ ...st, overtime: [ot('2026-11-30', 600), ...st.overtime] }, e);
+  assert.equal(r.items.get('tab').remaining, 1800);
+  assert.equal(r.items.get('pc').remaining, 1800);
+  // until: Stand an einem Datum
+  assert.equal(L.specialLedger(st, e, { until: '2026-12-05' }).balance, -2400);
+});

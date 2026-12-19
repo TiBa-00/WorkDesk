@@ -245,6 +245,83 @@ export function earnings(employer, entries) {
   return out;
 }
 
+/** Gearbeitete Minuten in Monaten, die noch nicht abgerechnet sind (für den sofortigen Kontostand bei späterer Auszahlung). */
+export function unbookedMinutes(state, employer) {
+  const done = new Set(state.reports.filter(r => r.employerId === employer.id).map(r => `${r.year}-${r.month}`));
+  return state.entries.filter(x => x.employerId === employer.id && !done.has(`${Number(x.date.slice(0, 4))}-${Number(x.date.slice(5, 7))}`))
+    .reduce((s, x) => s + entryMinutes(x), 0);
+}
+
+/**
+ * Sonderleistungen chronologisch abarbeiten (älteste zuerst).
+ * Plusstunden (gearbeitet, Gutschriften) zahlen zuerst offene Sonderleistungen ab, der Rest geht aufs Konto.
+ * Eine neue Sonderleistung wird sofort mit vorhandenem Guthaben verrechnet; was übrig bleibt, ist offen.
+ * extra: zusätzliche Buchungen [{date, minutes}] (z. B. noch nicht abgerechnete Stunden oder die neue Monatsbuchung),
+ * excludeKey: Buchung dieses Abschlusses weglassen, until: nur bis zu diesem Datum (JJJJ-MM-TT).
+ * Ergebnis: { items: Map(specialId → {total, remaining, doneDate}), balance }
+ */
+export function specialLedger(state, employer, { extra = [], excludeKey = null, until = '9999' } = {}) {
+  const specials = new Map(state.specials.filter(x => x.employerId === employer.id).map(x => [x.id, x]));
+  const events = [...state.overtime.filter(t => t.employerId === employer.id && (!excludeKey || t.reportKey !== excludeKey))
+    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId })), ...extra]
+    .filter(ev => ev.date <= until)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.minutes - b.minutes); // am selben Tag erst Abzüge, dann Plusstunden
+  const opening = employer.openingOvertimeMinutes || 0;
+  let credit = Math.max(0, opening);
+  const queue = opening < 0 ? [{ total: -opening, remaining: -opening, doneDate: null }] : [];
+  const items = new Map();
+  for (const ev of events) {
+    let m = Math.abs(ev.minutes);
+    if (ev.minutes >= 0) {
+      while (m > 0 && queue.length) {
+        const q = queue[0], use = Math.min(m, q.remaining);
+        q.remaining -= use; m -= use;
+        if (!q.remaining) { q.doneDate = ev.date; queue.shift(); }
+      }
+      credit += m;
+    } else {
+      const use = Math.min(credit, m);
+      credit -= use; m -= use;
+      const item = { total: Math.abs(ev.minutes), remaining: m, doneDate: m ? null : ev.date };
+      if (ev.specialId && specials.has(ev.specialId)) items.set(ev.specialId, item);
+      if (m) queue.push(item);
+    }
+  }
+  return { items, balance: credit - queue.reduce((s, q) => s + q.remaining, 0) };
+}
+
+/** Noch nicht abgerechnete Arbeitstage als Buchungen (für den sofortigen Stand). */
+export function unbookedEvents(state, employer) {
+  const done = new Set(state.reports.filter(r => r.employerId === employer.id).map(r => `${r.year}-${r.month}`));
+  return state.entries.filter(x => x.employerId === employer.id && !done.has(`${Number(x.date.slice(0, 4))}-${Number(x.date.slice(5, 7))}`))
+    .map(x => ({ date: x.date, minutes: entryMinutes(x) }));
+}
+
+/**
+ * Spätere Auszahlung: zweites Blatt „Verrechnung Sonderleistungen“ zum Monatsabschluss.
+ * Nur, wenn im Monat eine Sonderleistung offen war, dazukam oder abgearbeitet wurde.
+ */
+export function settleInfo(state, employer, monthPrefix, c) {
+  if (!employer.payLater) return null;
+  const first = `${monthPrefix}-01`, last = `${monthPrefix}-${String(daysInMonth(Number(monthPrefix.slice(0, 4)), Number(monthPrefix.slice(5, 7)))).padStart(2, '0')}`;
+  const dayBefore = (() => { const d = new Date(`${first}T12:00:00`); d.setDate(0); return dateKey(d); })();
+  const opt = { excludeKey: c.key, extra: [{ date: last, minutes: c.diff }] };
+  const start = specialLedger(state, employer, { ...opt, until: dayBefore });
+  const end = specialLedger(state, employer, { ...opt, until: last });
+  const rows = state.specials.filter(x => x.employerId === employer.id && x.offset && x.date <= last && end.items.has(x.id))
+    .map(x => ({ special: x, ...end.items.get(x.id), openBefore: start.items.get(x.id)?.remaining ?? null }))
+    .filter(r => r.special.date >= first || (r.openBefore ?? 0) > 0)
+    .sort((a, b) => a.special.date.localeCompare(b.special.date));
+  if (!rows.length) return null;
+  const inMonth = t => t.employerId === employer.id && t.date >= first && t.date <= last && t.reportKey !== c.key;
+  return {
+    startBalance: start.balance, endBalance: end.balance, worked: c.diff, wage: c.wage, first, last, rows,
+    received: rows.filter(r => r.special.date >= first),
+    payments: state.overtime.filter(t => inMonth(t) && t.kind === 'payment'),
+    others: state.overtime.filter(t => inMonth(t) && t.kind !== 'payment' && !t.specialId),
+  };
+}
+
 /** Laufende Stempelung eines Arbeitgebers oder null. */
 export const runFor = (state, employerId) => (state.running || []).find(x => x.employerId === employerId) || null;
 
