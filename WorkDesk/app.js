@@ -34,7 +34,7 @@ import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.9.5';
+export const APP_VERSION = '1.9.6';
 
 let state;
 let loadFailed = false;
@@ -748,7 +748,8 @@ function entrySheet(existing, stamp, preset = {}) {
       ${timeRow('start', 'Beginn', v.start, L.unit(emp0))}${timeRow('end', 'Ende', v.end, L.unit(emp0))}
       <label class="field"><span>Pause (Minuten)</span><input name="breakMinutes" inputmode="numeric" value="${v.breakMinutes || 0}"></label>
       <div class="chips small">${[0, 15, 30, 45, 60].map(m => `<button type="button" class="chip plain" data-pause="${m}">${m} min</button>`).join('')}</div>
-      <div class="row"><span>Arbeitszeit</span><b id="sheet-duration">–</b></div></div>
+      <div class="row"><span>Arbeitszeit</span><b id="sheet-duration">–</b></div>
+      <div class="row" id="sheet-pay-row" hidden><span>Verdienst</span><b id="sheet-pay">–</b></div></div>
     <h2 class="card-title">Bemerkung</h2><div class="card">
       <input name="note" class="note-input" placeholder="Was hast du gemacht?" value="${esc(v.note)}" autocomplete="off">
       ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain" data-note="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}</div>
@@ -809,9 +810,14 @@ function entrySheet(existing, stamp, preset = {}) {
     const el = form.elements;
     const start = el.start.value, end = el.end.value;
     const out = form.querySelector('#sheet-duration');
-    if (L.timeToMinutes(start) === null || L.timeToMinutes(end) === null) { out.textContent = '–'; return; }
+    if (L.timeToMinutes(start) === null || L.timeToMinutes(end) === null) { out.textContent = '–'; form.querySelector('#sheet-pay-row').hidden = true; return; }
     const minutes = L.entryMinutes({ start, end, breakMinutes: Number(el.breakMinutes.value) || 0 });
     out.textContent = `${L.decimalHours(minutes)} h${L.timeToMinutes(end) <= L.timeToMinutes(start) ? ' (über Mitternacht)' : ''}`;
+    // Verdienst = Stunden × Stundenlohn des Monats
+    const [y, mo] = (el.date.value || L.dateKey(new Date())).split('-').map(Number);
+    const wage = L.settingsFor(employerById(el.employerId?.value) || emp0, y, mo)?.hourlyWageCents || 0;
+    form.querySelector('#sheet-pay-row').hidden = !wage;
+    form.querySelector('#sheet-pay').innerHTML = `${L.euro(Math.round(minutes * wage / 60))} <small class="muted">(${L.euro(wage)}/h)</small>`;
   };
   updateDuration();
   wireTimePickers(form);
