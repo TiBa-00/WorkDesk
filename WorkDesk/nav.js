@@ -22,7 +22,7 @@ export function parentOf(h) {
   const base = `#/a/${s[1]}`;
   if (s[2] === 'monat' && s[4] === 'abschluss') return `${base}/abschluss/${s[3]}`;
   if (s[2] === 'events' && s[4]) return `${base}/events/${s[3]}`; // Event aus der Jahresübersicht
-  if (s[2] === 'archiv' && s[3]) return `${base}/archiv`;           // Event aus dem Archiv
+  if (s[2] === 'alle' && s[3]) return `${base}/alle`;               // Event aus „Alle Events“
   return base;
 }
 

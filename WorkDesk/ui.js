@@ -127,12 +127,27 @@ export async function shareFile(blob, name) {
 }
 
 let jsPDFPromise = null;
+/** Alle Texte im PDF über L.pdfSafe (nur druckbare Zeichen): jedes neue PDF-Dokument bekommt geschützte Text-Funktionen. */
+function safeText(JsPDF) {
+  if (JsPDF.safe) return JsPDF.safe;
+  const fix = t => (typeof t === 'string' ? L.pdfSafe(t) : Array.isArray(t) ? t.map(fix) : t);
+  JsPDF.safe = function (...args) {
+    const doc = new JsPDF(...args);
+    for (const m of ['text', 'splitTextToSize', 'getTextWidth']) {
+      const o = doc[m];
+      if (typeof o === 'function') doc[m] = function (t, ...r) { return o.call(this, fix(t), ...r); };
+    }
+    return doc;
+  };
+  return JsPDF.safe;
+}
+
 export function loadJsPDF() {
-  if (window.jspdf) return Promise.resolve(window.jspdf.jsPDF);
+  if (window.jspdf) return Promise.resolve(safeText(window.jspdf.jsPDF));
   jsPDFPromise ??= new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = 'vendor/jspdf.umd.min.js';
-    s.onload = () => resolve(window.jspdf.jsPDF);
+    s.onload = () => resolve(safeText(window.jspdf.jsPDF));
     s.onerror = () => { jsPDFPromise = null; reject(new Error('PDF-Modul konnte nicht geladen werden.')); };
     document.head.append(s);
   });
