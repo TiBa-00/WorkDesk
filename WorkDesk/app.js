@@ -31,10 +31,11 @@ import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidShee
 import { otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
+import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.18';
+export const APP_VERSION = '1.19';
 
 let state;
 let loadFailed = false;
@@ -153,7 +154,7 @@ function viewHome() {
       <span class="grow"><b>${esc(e.name || 'Ohne Namen')}</b><small class="muted">${MONTHS[now.month - 1]}: ${L.decimalHours(minutes)} h</small></span><span class="chev">›</span></a>`;
   }).join('');
   html += section('Arbeitgeber', (list || '<p class="row-text muted">Noch keiner angelegt.</p>')
-    + `<button class="list-row plain accent" data-action="new-employer">+ Arbeitgeber hinzufügen</button>`);
+    + `<button class="list-row plain accent" data-action="new-employer">+ Arbeitgeber hinzufügen</button>`) + homeEvents(S());
   html += `<a class="btn" href="#/auswertung/${now.year}">Jahresauswertung ${now.year}</a>`;
   html += backupSection();
   return html;
@@ -195,6 +196,7 @@ function viewEmployer(e) {
   if (todays.length) stamp += todays.map(x => `<button class="list-row plain today-row" data-action="edit-entry" data-id="${x.id}"><span class="grow">Heute: <b>${L.shortTime(x.start)}–${L.shortTime(x.end)}</b> ${esc(x.note || '')}</span><span class="chev">›</span></button>`).join('');
   stamp += `<button class="btn" data-action="new-entry" data-id="${e.id}">Manuell eintragen</button>`;
   if (e.payLater) stamp += `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>`;
+  if (e.docOnly) return html + docEmployer(S(), e, stamp, r); // nur Dokumentation: Events statt Abrechnung
   html += section('Zeiterfassung', `<div class="stamp-box">${stamp}</div>`);
 
   // Dieser Monat
@@ -557,7 +559,8 @@ function render() {
   else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
     viewYear = L.viewYearOf(e, Number(arg));
     html = viewYearTable(S(), e, Number(arg));
-  } else if (e) html = viewEmployer(e);
+  } else if (e && /^(events?|archiv)$/.test(sub)) html = eventPage(S(), e, sub, arg);
+  else if (e) html = viewEmployer(e);
   else if (page === 'einstellungen') html = viewSettings(S());
   else if (page === 'auswertung' && /^\d{4}$/.test(id || '')) html = viewYearReport(S(), Number(id));
   else html = viewHome();
@@ -720,13 +723,14 @@ function entrySheet(existing, stamp, preset = {}) {
   const v = existing ? { ...existing }
     : stamp ? { employerId: emp0.id, date: L.dateKey(stamp.rawStart), start: L.roundTime(L.timeOfDate(stamp.rawStart), emp0), end: L.roundTime(L.timeOfDate(stamp.rawEnd), emp0), breakMinutes: 0, note: '', route: null }
     : { employerId: emp0.id, date: preset.date || L.dateKey(new Date()), start: preset.start ?? (emp0.defaultStart || ''), end: preset.end || '', breakMinutes: 0, note: '', route: null };
+  if (!existing) v.eventId = stamp?.eventId || preset.eventId;
   const employers = state.employers.filter(e => !e.archived || e.id === v.employerId);
   const route = v.route || { from: 'Zuhause', stops: [], roundTrip: true, kmTenths: 0 };
   const suggestions = noteSuggestions(emp0);
 
   let body = `<div class="card">
       <label class="field"><span>Arbeitgeber</span><select name="employerId">${employers.map(e => `<option value="${e.id}" ${e.id === v.employerId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>
-      <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label></div>`;
+      <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label></div>${eventField(state, emp0, v)}`;
   if (stamp) {
     body += `<p class="card-foot">Gestempelt ${L.timeOfDate(stamp.rawStart)}–${L.timeOfDate(stamp.rawEnd)}, auf Viertelstunden gerundet. Mit −15 / +15 oder direkt in der Uhrzeit korrigieren.</p>`;
   } else if (existing?.rawStart) {
@@ -737,7 +741,7 @@ function entrySheet(existing, stamp, preset = {}) {
       <label class="field"><span>Pause (Minuten)</span><input name="breakMinutes" inputmode="numeric" value="${v.breakMinutes || 0}"></label>
       <div class="chips small">${[0, 15, 30, 45, 60].map(m => `<button type="button" class="chip plain" data-pause="${m}">${m} min</button>`).join('')}</div>
       <div class="row"><span>Arbeitszeit</span><b id="sheet-duration">–</b></div>
-      <div class="row" id="sheet-pay-row" hidden><span>Verdienst</span><b id="sheet-pay">–</b></div>${ownWageField(v)}</div>
+      <div class="row" id="sheet-pay-row" hidden><span>Verdienst</span><b id="sheet-pay">–</b></div>${emp0.docOnly ? '' : ownWageField(v)}</div>
     <h2 class="card-title">Bemerkung</h2><div class="card">
       <input name="note" class="note-input" placeholder="Was hast du gemacht?" value="${esc(v.note)}" autocomplete="off">
       ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain${s.std ? ' std' : ''}" data-note="${esc(s.t)}">${s.std ? '<span class="star">★</span>' : ''}${esc(s.t)}</button>`).join('')}</div>` : ''}</div>
@@ -764,8 +768,9 @@ function entrySheet(existing, stamp, preset = {}) {
       if (breakMinutes >= L.entryMinutes({ start, end })) return 'Die Pause ist so lang wie die Arbeitszeit oder länger.';
       const wageCents = ownWageOf(el);
       if (wageCents === null) return 'Bitte den anderen Stundenlohn als Betrag eintragen (z. B. 20,00) oder leer lassen.';
-      const note = el.note.value.trim();
-      if (!note) return 'Bitte eine kurze Bemerkung eintragen, was du gemacht hast.';
+      const note = el.note.value.trim(), eventId = eventOf(emp, el);
+      if (eventId === '') return 'Bitte zuerst ein Event anlegen und wählen.';
+      if (!note && !emp.docOnly) return 'Bitte eine kurze Bemerkung eintragen, was du gemacht hast.';
       let newRoute = null;
       if (emp.travelEnabled) {
         const kmTenths = L.parseAmount(el.km.value, 10);
@@ -776,7 +781,7 @@ function entrySheet(existing, stamp, preset = {}) {
         newRoute = existing.route; // Fahrtdaten bleiben erhalten, auch wenn Fahrtkosten später ausgeschaltet wurden
       }
       const now = new Date().toISOString();
-      const fields = { employerId, date, start, end, breakMinutes, note, route: newRoute, wageCents };
+      const fields = { employerId, date, start, end, breakMinutes, note, route: newRoute, wageCents, ...(eventId !== null ? { eventId } : {}) };
       if (existing) {
         const target = state.entries.find(x => x.id === existing.id);
         const before = { employerId: target.employerId, date: target.date, start: target.start, end: target.end, breakMinutes: target.breakMinutes, note: target.note, route: target.route, wageCents: target.wageCents || 0 };
@@ -858,6 +863,7 @@ function addActivity(host) {
 const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.employer) || pageEmployer();
 
 const actions = {
+  ...eventActions(CTX),
   'undo': () => undo(),
   'set-paid': b => {
     const { e, m } = closingPage();
@@ -975,20 +981,20 @@ const actions = {
     // schon woanders eingestempelt: kurz nachfragen (gleichzeitig ist erlaubt)
     const others = state.running.filter(x => x.employerId !== emp.id && employerById(x.employerId));
     if (others.length && !confirm(`Achtung: Du bist schon bei ${others.map(x => `${employerById(x.employerId).name} (seit ${L.timeOfDate(new Date(x.rawStart))})`).join(' und ')} eingestempelt.\n\nTrotzdem zusätzlich bei ${emp.name} einstempeln?`)) return;
-    state.running = [...state.running.filter(x => x.employerId !== emp.id), { employerId: emp.id, rawStart: new Date().toISOString() }];
+    state.running = [...state.running.filter(x => x.employerId !== emp.id), { employerId: emp.id, rawStart: new Date().toISOString(), eventId: document.getElementById('stamp-event')?.value }];
     commit('Kommen gestempelt');
     render();
     toast(`Kommen ${L.timeOfDate(new Date())} · ${emp.name}`);
   },
   'quick-out': b => { const e = employerById(b.dataset.id); entrySheet(null, null, { employerId: e.id, start: e.defaultStart, end: L.roundTime(L.timeOfDate(new Date()), e) }); },
-  'stamp-out': () => { const r = L.runFor(state, pageEmployer()?.id); if (r) entrySheet(null, { employerId: r.employerId, rawStart: new Date(r.rawStart), rawEnd: new Date() }); },
+  'stamp-out': () => { const r = L.runFor(state, pageEmployer()?.id); if (r) entrySheet(null, { employerId: r.employerId, rawStart: new Date(r.rawStart), rawEnd: new Date(), eventId: r.eventId }); },
   'stamp-cancel': () => {
     if (!confirm('Das laufende Stempeln verwerfen?')) return;
     state.running = state.running.filter(x => x.employerId !== pageEmployer()?.id);
     commit('Stempeln verworfen');
     render();
   },
-  'new-entry': b => entrySheet(null, null, { employerId: b.dataset.id, date: b.dataset.date }),
+  'new-entry': b => entrySheet(null, null, { employerId: b.dataset.id, date: b.dataset.date, eventId: b.dataset.event }),
   'edit-entry': b => entrySheet(state.entries.find(e => e.id === b.dataset.id), null),
   'toggle-select-mode': () => { selectMode = !selectMode; selected.clear(); render(); },
   'toggle-select': b => { const id = b.dataset.id; if (selected.has(id)) selected.delete(id); else selected.add(id); render(); },
@@ -1199,6 +1205,7 @@ async function init() {
   try {
     const saved = await store.get('state');
     state = saved ? L.normalizeState(saved) : L.seedState();
+    if (saved && addSampleEvents(state)) changed(); // einmalig: Beispiel-Arbeitgeber „Schützenfeste“
     undoInfo = (await store.get('beforeRestore')) || null;
     for (const r of state.reports) {
       const bytes = await store.get(`pdf:${r.id}`);
