@@ -16,6 +16,7 @@ export const DEFAULT_EMPLOYER = {
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
   allocationMaxMinutes: 480, allocationOnHolidays: false,
   monthSettings: [], activities: [], seasonStart: 1,
+  docOnly: false, // nur Dokumentation mit Events: kein Stundenlohn, keine Abrechnung, kein Überstundenkonto
 };
 
 /** Ein Arbeitseintrag. start/end sind die bestätigten Zeiten (HH:MM); beim Stempeln bleiben Roh- und gerundete Zeit erhalten. */
@@ -129,6 +130,13 @@ export function normalizeData(raw = {}) {
     specials: list(raw.specials).filter(x => typeof x.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date))
       .map(x => ({ id: x.id || uuid(), employerId: x.employerId, date: x.date, description: x.description || '', amountCents: x.amountCents || 0,
         kind: x.kind || 'goods', offset: x.offset !== false, minutes: x.minutes || 0, wageCents: x.wageCents || 0, note: x.note || '', createdAt: x.createdAt || null })),
+    // Dokumentation: Events mit Zahlungen (Geld bekommen); Einträge verweisen über eventId darauf
+    events: list(raw.events).filter(ev => typeof ev.employerId === 'string')
+      .map(ev => ({ id: ev.id || uuid(), employerId: ev.employerId, name: String(ev.name || 'Event'), closed: !!ev.closed, closedAt: ev.closedAt || null,
+        settled: !!ev.settled, settledAt: ev.settledAt || null, // „Auszahlung abgeschlossen“ → Archiv
+        createdAt: ev.createdAt || null, note: ev.note || '',
+        payments: list(ev.payments).filter(p => Number.isFinite(p.amountCents) && /^\d{4}-\d{2}-\d{2}$/.test(p.date || ''))
+          .map(p => ({ id: p.id || uuid(), date: p.date, amountCents: p.amountCents, note: p.note || '' })) })),
     // laufende Stempelungen: Liste, je Arbeitgeber höchstens eine (früher ein einzelnes Objekt)
     running: (Array.isArray(raw.running) ? raw.running : raw.running ? [raw.running] : [])
       .filter((x, i, a) => x && typeof x.employerId === 'string' && x.rawStart && a.findIndex(y => y?.employerId === x.employerId) === i).map(x => ({ ...x })),
@@ -155,6 +163,7 @@ export function normalizeState(raw) {
 export function backupData(state) {
   return JSON.parse(JSON.stringify({
     employers: state.employers, entries: state.entries, overtime: state.overtime, reports: state.reports, specials: state.specials, running: state.running, settings: state.settings,
+    events: state.events || [],
   }));
 }
 
@@ -914,3 +923,33 @@ export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', mon
 /** Stundenwert einer Sonderleistung: Betrag ÷ Stundenlohn, auf volle Minuten gerundet. */
 /** Sonderleistung in Stunden: Betrag ÷ Stundenlohn, auf den Takt (Viertelstunde) abgerundet – also zu deinen Gunsten. */
 export const specialMinutes = (amountCents, wageCents, step = 15) => (wageCents > 0 ? Math.floor(Math.round(amountCents * 60 / wageCents * 1000) / 1000 / step) * step : null);
+
+// ---------- Dokumentation mit Events (ohne Stundenlohn, ohne Abrechnung) ----------
+/** Einträge eines Events, nach Datum und Beginn. */
+export const eventEntries = (state, ev) => state.entries.filter(x => x.eventId === ev.id).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+
+/** Kennzahlen eines Events: Stunden, Tage, erhaltenes Geld, effektiver Stundenlohn, Zeitraum. */
+export function eventInfo(state, ev) {
+  const list = eventEntries(state, ev);
+  const minutes = sumBy(list, entryMinutes);
+  const paid = sumBy(ev.payments || [], p => p.amountCents);
+  const dates = list.map(x => x.date).sort();
+  const first = dates[0] || (ev.createdAt || '').slice(0, 10), last = dates.at(-1) || first;
+  return { ev, list, minutes, paid, first, last, days: new Set(dates).size, payments: [...(ev.payments || [])].sort((a, b) => a.date.localeCompare(b.date)),
+    perHour: minutes && paid ? Math.round(paid * 60 / minutes) : null, unpaid: ev.closed && !paid && !ev.settled };
+}
+/** Ein Event zählt zu dem Jahr, in dem es stattfand (erster Eintrag; ohne Einträge: angelegt am). */
+export const eventYear = info => Number((info.first || '').slice(0, 4)) || null;
+
+/** Jahresübersicht der Events (Kalenderjahr): je Event Stunden und Geld, Summen, Ø €/h über bezahlte Events. */
+export function eventsYear(state, employer, year) {
+  const events = (state.events || []).filter(ev => ev.employerId === employer.id).map(ev => eventInfo(state, ev))
+    .filter(i => eventYear(i) === year).sort((a, b) => a.first.localeCompare(b.first) || a.ev.name.localeCompare(b.ev.name));
+  const loose = state.entries.filter(x => x.employerId === employer.id && x.date.startsWith(`${year}-`) && !x.eventId);
+  const paidEvents = events.filter(i => i.paid > 0 && i.minutes > 0); // Ø nur über Events mit Geld und Stunden
+  const paidMinutes = sumBy(paidEvents, i => i.minutes);
+  const paid = sumBy(events, i => i.paid);
+  return { year, events, loose, looseMinutes: sumBy(loose, entryMinutes), minutes: sumBy(events, i => i.minutes) + sumBy(loose, entryMinutes), paid,
+    perHour: paidMinutes && paid ? Math.round(sumBy(paidEvents, i => i.paid) * 60 / paidMinutes) : null,
+    open: events.filter(i => !i.ev.closed).length, unpaid: events.filter(i => i.unpaid).length };
+}
