@@ -524,3 +524,4 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .note-days { font-size: 14px; color: var(--muted); }
 .btn.big-pdf { margin-top: 18px; font-size: 18px; padding: 16px; }
 .ev-list > .ev-fold > summary > .grow { flex: 1; min-width: 0; }
+.pre-line { white-space: pre-line; }
