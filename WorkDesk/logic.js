@@ -17,6 +17,7 @@ export const DEFAULT_EMPLOYER = {
   allocationMaxMinutes: 480, allocationOnHolidays: false,
   monthSettings: [], activities: [], seasonStart: 1,
   docOnly: false, // nur Dokumentation mit Events: kein Stundenlohn, keine Abrechnung, kein Überstundenkonto
+  payReminderWeeks: 4, // Event-Modus: erinnern, wenn ein fertiges Event so viele Wochen ohne abgeschlossene Auszahlung ist (0 = nie)
 };
 
 /** Ein Arbeitseintrag. start/end sind die bestätigten Zeiten (HH:MM); beim Stempeln bleiben Roh- und gerundete Zeit erhalten. */
@@ -102,6 +103,7 @@ function normalizeEmployer(e) {
   // Saison: Startmonat des Jahresberichts. Skiverleih/Liftstation einmalig auf November voreingestellt (Saison Nov–Okt).
   if (e.seasonStart === undefined && /ski|lift/i.test(e.name || '')) out.seasonStart = 11;
   out.seasonStart = Math.min(12, Math.max(1, Math.round(Number(out.seasonStart)) || 1));
+  out.payReminderWeeks = [0, 2, 4, 6, 8, 12].includes(Number(out.payReminderWeeks)) ? Number(out.payReminderWeeks) : 4;
   out.id = typeof e.id === 'string' && e.id ? e.id : uuid();
   out.monthSettings = (Array.isArray(e.monthSettings) ? e.monthSettings : [])
     .filter(m => m && Number.isInteger(m.year) && Number.isInteger(m.month) && m.month >= 1 && m.month <= 12)
@@ -942,16 +944,20 @@ export function eventInfo(state, ev) {
 export const eventYear = info => Number((info.first || '').slice(0, 4)) || null;
 
 /** Jahresübersicht der Events (Kalenderjahr): je Event Stunden und Geld, Summen, Ø €/h über bezahlte Events. */
-export function eventsYear(state, employer, year) {
-  const events = (state.events || []).filter(ev => ev.employerId === employer.id).map(ev => eventInfo(state, ev))
-    .filter(i => eventYear(i) === year).sort((a, b) => a.first.localeCompare(b.first) || a.ev.name.localeCompare(b.ev.name));
+export function eventsYear(state, employer, year, now = new Date()) {
+  const all = (state.events || []).filter(ev => ev.employerId === employer.id).map(ev => eventInfo(state, ev))
+    .sort((a, b) => a.first.localeCompare(b.first) || a.ev.name.localeCompare(b.ev.name));
+  const events = all.filter(i => eventYear(i) === year);
+  // Noch offen aus Vorjahren (läuft noch oder Auszahlung nicht abgeschlossen): wird in jedes folgende Jahr mitgenommen,
+  // bis die Auszahlung abgeschlossen ist – nur zum Anzeigen, die Summen zählen zum Jahr des Events (keine Doppelzählung).
+  const carried = year <= now.getFullYear() ? all.filter(i => (eventYear(i) || year) < year && !i.ev.settled) : [];
   const loose = state.entries.filter(x => x.employerId === employer.id && x.date.startsWith(`${year}-`) && !x.eventId);
   const paidEvents = events.filter(i => i.paid > 0 && i.minutes > 0); // Ø nur über Events mit Geld und Stunden
   const paidMinutes = sumBy(paidEvents, i => i.minutes);
   const paid = sumBy(events, i => i.paid);
   return { year, events, loose, looseMinutes: sumBy(loose, entryMinutes), minutes: sumBy(events, i => i.minutes) + sumBy(loose, entryMinutes), paid,
     perHour: paidMinutes && paid ? Math.round(sumBy(paidEvents, i => i.paid) * 60 / paidMinutes) : null,
-    open: events.filter(i => !i.ev.closed).length, unpaid: events.filter(i => i.unpaid).length };
+    open: events.filter(i => !i.ev.closed).length, unpaid: events.filter(i => i.unpaid).length, carried };
 }
 
 // ---------- Text für PDFs ----------
@@ -961,4 +967,17 @@ const WIN_ANSI = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š
 const PDF_MAP = { '→': '->', '←': '<-', '⇒': '=>', '↔': '<->', '−': '-', '‑': '-', '≈': '~', '≤': '<=', '≥': '>=', '✓': '', '✔': '', '\u2009': ' ', '\u202f': ' ', '\u2007': ' ' };
 export const pdfSafe = text => String(text).replace(/[^\u0000-\u00ff]/gu, ch => (WIN_ANSI.includes(ch) ? ch : ch in PDF_MAP ? PDF_MAP[ch]
   : ch.normalize('NFKD').replace(/[^\u0000-\u00ff]/gu, ''))); // z. B. ő → o, Emoji → weg
+
+/** Erinnerung „Geld fehlt“: fertig gemeldete Events ohne abgeschlossene Auszahlung, die seit mindestens payReminderWeeks Wochen fertig sind. */
+export function overdueEvents(state, employer, now = new Date()) {
+  const w = Number(employer.payReminderWeeks ?? 4);
+  if (!employer.docOnly || !w) return [];
+  return (state.events || []).filter(ev => ev.employerId === employer.id && ev.closed && !ev.settled && ev.closedAt)
+    .map(ev => ({ info: eventInfo(state, ev), weeks: Math.floor((now - new Date(ev.closedAt)) / 6048e5) }))
+    .filter(o => o.weeks >= w).sort((a, b) => b.weeks - a.weeks);
+}
+
+/** Schutz vor vergessenem Ausstempeln: ab mehr als 15 Stunden nachfragen. */
+export const LONG_RUN_MINUTES = 15 * 60;
+export const runMinutes = (rawStart, now = new Date()) => Math.floor((now - new Date(rawStart)) / 6e4);
 
