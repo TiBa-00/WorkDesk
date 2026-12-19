@@ -492,3 +492,8 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .hint-row.wage::before { content: "€"; background: #2f9e5b; }
 .hint-row.wage .chip { flex: none; }
 .warn-box.info { background: color-mix(in srgb, #2f9e5b 10%, var(--card)); border-color: color-mix(in srgb, #2f9e5b 40%, transparent); }
+/* 1.16: Notizen Jahresabschluss */
+.field.stack { flex-direction: column; align-items: stretch; gap: 4px; }
+.field.stack > span { flex: none; }
+.note-area { width: 100%; box-sizing: border-box; min-height: 38px; }
+.card > textarea.note-area { display: block; margin: 10px 0; }
