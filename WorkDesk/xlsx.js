@@ -118,7 +118,9 @@ export function reportSheets(d) {
   const pay = sorted.reduce((s, e) => s + L.payCents(L.entryMinutes(e), e.wageCents), 0);
   const kmT = sorted.reduce((s, e) => s + (e.route?.kmTenths || 0), 0);
   const travelC = sorted.reduce((s, e) => s + L.travelCents(e.route?.kmTenths || 0, e.route?.rateMillis || 0), 0);
-  const title = yearly ? `${d.employer.name} – Jahresübersicht ${d.year}` : `${d.employer.name} – Stundenzettel ${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
+  const per = d.period || L.period({}, d.year), season = per.months[0].month !== 1; // Jahr oder Saison
+  const mName = (y, m) => L.MONTH_NAMES[m - 1] + (season ? ` ${y}` : '');
+  const title = yearly ? `${d.employer.name} – ${per.word}übersicht ${per.label}` : `${d.employer.name} – Stundenzettel ${L.MONTH_NAMES[d.month - 1]} ${d.year}`;
   const main = {
     name: yearly ? `Einsätze ${d.year}` : `${L.MONTH_NAMES[d.month - 1]} ${d.year}`,
     widths: [14, 40, 9, 9, 11, 10, ...(travel ? [44, 9, 13] : [])],
@@ -140,31 +142,32 @@ export function reportSheets(d) {
     const hrs = m => ({ v: m / 60, s: 'num' });
     const pm = s.wages.length > 1; // Stundenlohn je Monat
     const summarySheet = {
-      name: 'Jahresübersicht', widths: s.wages.length > 1 ? [14, 12, 12, 12, 13, 50] : [14, 12, 12, 13, 50],
+      name: `${per.word}übersicht`, widths: s.wages.length > 1 ? [14, 12, 12, 12, 13, 50] : [14, 12, 12, 13, 50],
       rows: [
-        [{ v: `${d.employer.name} – Jahresübersicht ${d.year}`, s: 'bold' }],
+        [{ v: `${d.employer.name} – ${per.word}übersicht ${per.label}`, s: 'bold' }],
         ['Stundenlohn', s.wages.length === 1 ? { v: s.wages[0] / 100, s: 'eur' } : 'je Monat verschieden (siehe Spalte)'],
         ...(s.generalNote ? [[{ v: 'Notiz', s: 'bold' }, s.generalNote]] : []), [],
         [...(pm ? ['Monat', 'Stundenlohn'] : ['Monat']), 'Gearbeitet', 'Ausgezahlt', 'Überstunden', 'Bemerkung'].map(v => ({ v, s: 'bold' })),
-        ...s.months.map(m => [{ v: L.MONTH_NAMES[m.month - 1], s: 'bold' }, ...(pm ? [m.wage && (m.worked || m.closed) ? { v: m.wage / 100, s: 'eur' } : ''] : []), hrs(m.worked), m.closed ? hrs(m.paid) : 'offen', m.closed ? hrs(m.overtime) : 'offen', m.note]),
+        ...s.months.map(m => [{ v: mName(m.year, m.month), s: 'bold' }, ...(pm ? [m.wage && (m.worked || m.closed) ? { v: m.wage / 100, s: 'eur' } : ''] : []), hrs(m.worked), m.closed ? hrs(m.paid) : 'offen', m.closed ? hrs(m.overtime) : 'offen', m.note]),
         [{ v: 'Stunden', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.worked / 60, s: 'numBold' }, { v: s.totals.paid / 60, s: 'numBold' }, { v: s.totals.overtime / 60, s: 'numBold' }],
         [{ v: 'in Euro', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.workedCents / 100, s: 'eurBold' }, { v: s.totals.paidCents / 100, s: 'eurBold' }, { v: s.totals.overtimeCents / 100, s: 'eurBold' }],
         [],
-        [`Überstunden aus ${d.year - 1}`, '', '', ...(pm ? [''] : []), { v: s.carryIn / 60, s: 'num' }],
+        [`Überstunden aus ${per.prevLabel}`, '', '', ...(pm ? [''] : []), { v: s.carryIn / 60, s: 'num' }],
         ...(s.corrections ? [['Korrekturen', '', '', ...(pm ? [''] : []), { v: s.corrections / 60, s: 'num' }]] : []),
         ...s.conversions.map(c => [`Umrechnung neuer Stundenlohn ${c.date.slice(8, 10)}.${c.date.slice(5, 7)}.: ${L.decimalHours(c.before)} h zu ${L.formatAmount(c.oldWage, 100, 2)} € → ${L.decimalHours(c.after)} h zu ${L.formatAmount(c.newWage, 100, 2)} €`, '', '', ...(pm ? [''] : []), { v: c.minutes / 60, s: 'num' }]),
-        [{ v: `Übertrag ins Jahr ${d.year + 1} (Std.)`, s: 'bold' }, '', '', ...(pm ? [''] : []), { v: s.endBalance / 60, s: 'numBold' }],
+        [{ v: `Stand am ${per.last.split('-').reverse().join('.')} (Std.)`, s: 'bold' }, '', '', ...(pm ? [''] : []), { v: s.endBalance / 60, s: 'numBold' }],
         [`Wert (${L.formatAmount(L.carryValue(s).wage, 100, 2)} €/h)`, '', '', ...(pm ? [''] : []), { v: L.carryValue(s).cents / 100, s: 'eur' }],
-        ...((d.yearSpecials || []).length ? [[], [{ v: `Sonderleistungen ${d.year}`, s: 'bold' }],
-          [{ v: 'Erhalten', s: 'bold' }, { v: 'Sonderleistung', s: 'bold' }, { v: 'Betrag', s: 'bold' }, { v: 'Stunden', s: 'bold' }, { v: `Stand Ende ${d.year}`, s: 'bold' }],
+        ...((d.yearSpecials || []).length ? [[], [{ v: `Sonderleistungen ${per.label}`, s: 'bold' }],
+          [{ v: 'Erhalten', s: 'bold' }, { v: 'Sonderleistung', s: 'bold' }, { v: 'Betrag', s: 'bold' }, { v: 'Stunden', s: 'bold' }, { v: `Stand ${per.last.split('-').reverse().join('.')}`, s: 'bold' }],
           ...d.yearSpecials.map(r => [`${r.special.date.slice(8, 10)}.${r.special.date.slice(5, 7)}.${r.special.date.slice(0, 4)}`, r.special.description + (r.carried ? ' (Vorjahr)' : ''),
             { v: r.special.amountCents / 100, s: 'eur' }, r.special.offset ? { v: r.special.minutes / 60, s: 'num' } : '', L.specialStatus(r)])] : []),
       ],
     };
     return [summarySheet, main];
   }
-  const months = L.MONTH_NAMES.map((name, i) => {
-    const list = sorted.filter(e => L.parseDate(e.date).month === i + 1);
+  const months = per.months.map(({ year: py, month: pm2 }) => {
+    const name = mName(py, pm2);
+    const list = sorted.filter(e => L.parseDate(e.date).month === pm2 && L.parseDate(e.date).year === py);
     const m = list.reduce((s, e) => s + L.entryMinutes(e), 0);
     const p = list.reduce((s, e) => s + L.payCents(L.entryMinutes(e), e.wageCents), 0);
     const k = list.reduce((s, e) => s + (e.route?.kmTenths || 0), 0);
@@ -173,9 +176,9 @@ export function reportSheets(d) {
   });
   const monthSheet = {
     name: 'Monate', widths: [14, 10, 10, 13, 10, 13, 13],
-    rows: [[{ v: `${d.employer.name} – Monatsübersicht ${d.year}`, s: 'bold' }], [],
+    rows: [[{ v: `${d.employer.name} – Monatsübersicht ${per.label}`, s: 'bold' }], [],
       ['Monat', 'Einsätze', 'Stunden', 'Vergütung', 'km', 'Fahrtkosten', 'Gesamt'].map(v => ({ v, s: 'bold' })), ...months,
-      [{ v: `Jahr ${d.year}`, s: 'bold' }, { v: sorted.length, s: 'bold' }, { v: minutes / 60, s: 'numBold' }, { v: pay / 100, s: 'eurBold' },
+      [{ v: per.name, s: 'bold' }, { v: sorted.length, s: 'bold' }, { v: minutes / 60, s: 'numBold' }, { v: pay / 100, s: 'eurBold' },
         { v: kmT / 10, s: 'numBold' }, { v: travelC / 100, s: 'eurBold' }, { v: (pay + travelC) / 100, s: 'eurBold' }]],
   };
   return [main, monthSheet];
