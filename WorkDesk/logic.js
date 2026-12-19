@@ -953,3 +953,12 @@ export function eventsYear(state, employer, year) {
     perHour: paidMinutes && paid ? Math.round(sumBy(paidEvents, i => i.paid) * 60 / paidMinutes) : null,
     open: events.filter(i => !i.ev.closed).length, unpaid: events.filter(i => i.unpaid).length };
 }
+
+// ---------- Text für PDFs ----------
+// Die Standardschrift der PDFs kennt nur den Zeichensatz WinAnsi (Latin-1 + € „“ – … usw.).
+// Andere Zeichen würden als Zeichensalat gedruckt (z. B. → als „!'“). Darum: ersetzen oder weglassen.
+const WIN_ANSI = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
+const PDF_MAP = { '→': '->', '←': '<-', '⇒': '=>', '↔': '<->', '−': '-', '‑': '-', '≈': '~', '≤': '<=', '≥': '>=', '✓': '', '✔': '', '\u2009': ' ', '\u202f': ' ', '\u2007': ' ' };
+export const pdfSafe = text => String(text).replace(/[^\u0000-\u00ff]/gu, ch => (WIN_ANSI.includes(ch) ? ch : ch in PDF_MAP ? PDF_MAP[ch]
+  : ch.normalize('NFKD').replace(/[^\u0000-\u00ff]/gu, ''))); // z. B. ő → o, Emoji → weg
+
