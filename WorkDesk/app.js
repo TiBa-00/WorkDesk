@@ -28,13 +28,13 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.9.4';
+export const APP_VERSION = '1.9.5';
 
 let state;
 let loadFailed = false;
@@ -183,10 +183,7 @@ function viewEmployer(e) {
   const r = state.running;
   let stamp;
   if (r && r.employerId === e.id) {
-    const raw = new Date(r.rawStart);
-    const t = L.timeOfDate(raw);
-    stamp = `<p class="row-text">Eingestempelt seit <b>${t}</b> <span class="muted">${L.unit(e) === 15 ? `(gerundet ${L.roundTime(t)})` : ''}</span>
-      ${L.dateKey(raw) !== L.dateKey(new Date()) ? `<br><span class="warn">seit ${fmtDate(L.dateKey(raw))}</span>` : ''}</p>
+    stamp = `${runStartHtml(e, r)}
       <button class="btn primary big" data-action="stamp-out">Gehen</button>
       <button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`;
   } else if (r && employerById(r.employerId)) {
@@ -578,6 +575,7 @@ function render() {
   else if (page === 'auswertung' && /^\d{4}$/.test(id || '')) html = viewYearReport(S(), Number(id));
   else html = viewHome();
   main.innerHTML = html;
+  wireRunStart(CTX, toast);
   restoreClosingDraft();
   updateClosing();
 }
