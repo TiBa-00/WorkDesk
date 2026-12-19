@@ -1,6 +1,6 @@
 // Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
 import * as L from './logic.js';
-import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker } from './ui.js';
+import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section } from './ui.js';
 import * as store from './store.js';
 
 const pad = n => String(n).padStart(2, '0');
@@ -276,4 +276,49 @@ export function wireRunStart(ctx, toast) {
     ctx.commit(`Beginn auf ${L.timeOfDate(d)} geändert`);
     live();
   });
+}
+
+/** Spätere Auszahlung: Überstundenkonto sofort inkl. noch nicht abgerechneter Stunden (z. B. Minus nach Sonderleistung wird gleich kleiner). */
+export function payLaterRow(e, booked, unbooked, wage) {
+  const bal = booked + unbooked;
+  return `<div class="row"><span>Überstundenkonto${unbooked ? `<small class="muted block">inkl. ${L.decimalHours(unbooked)} h noch nicht abgerechnet</small>` : ''}</span>
+    <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal ? `<small class="muted block">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
+}
+
+let archiveOpen = false;
+export const toggleSpecialArchive = () => { archiveOpen = !archiveOpen; };
+
+/**
+ * Sonderleistungen auf der Arbeitgeberseite.
+ * Mit Überstundenkonto: oben nur die noch offenen (chronologisch abgearbeitet), abgearbeitete im Archiv.
+ * Jahresabrechnung (ViBa): wie bisher alle des Jahres.
+ */
+export function specialsSection(S, e, year) {
+  const st = S.state;
+  const rowHtml = (x, extra) => `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
+      <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${extra}</small></span>
+      ${x.offset ? `<span class="negative nowrap">-${L.hours(x.minutes)}</span>` : ''}<span class="chev">›</span></button></div>`;
+  const add = `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sonderausgabe</button>`;
+  if (e.template === 'yearly') {
+    const list = st.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`)).sort((a, b) => a.date.localeCompare(b.date));
+    return section(`Sonderleistungen ${year}`, list.map(x => rowHtml(x, '')).join('') + add, 'Werden in der Jahresabrechnung vom Verdienst abgezogen.');
+  }
+  // spätere Auszahlung: gearbeitete Stunden zählen sofort; sonst erst mit dem Monatsabschluss (Überstunden)
+  const led = L.specialLedger(st, e, { extra: e.payLater ? L.unbookedEvents(st, e) : [] });
+  const all = st.specials.filter(x => x.employerId === e.id).sort((a, b) => a.date.localeCompare(b.date));
+  const isOpen = x => x.offset && (led.items.get(x.id)?.remaining || 0) > 0;
+  const open = all.filter(isOpen), done = all.filter(x => !isOpen(x));
+  const status = x => {
+    const it = led.items.get(x.id);
+    if (!x.offset) return ' · nicht verrechnet';
+    if (!it) return '';
+    return it.remaining ? ` · noch offen ${L.hours(it.remaining)} von ${L.hours(it.total)}` : ` · abgearbeitet am ${fmtDate(it.doneDate)}`;
+  };
+  let body = open.map(x => rowHtml(x, status(x))).join('') || (all.length ? '<p class="row-text muted">Keine offenen Sonderleistungen – alles abgearbeitet.</p>' : '');
+  if (done.length) {
+    body += `<button class="list-row plain" data-action="special-archive"><span class="grow">${archiveOpen ? 'Archiv ausblenden' : `Archiv: ${done.length} abgearbeitet${done.length === 1 ? 'e' : ''} anzeigen`}</span><span class="chev">${archiveOpen ? '⌃' : '›'}</span></button>`;
+    if (archiveOpen) body += `<div class="special-archive">${done.slice().reverse().map(x => rowHtml(x, status(x))).join('')}</div>`;
+  }
+  return section('Sonderleistungen', body + add,
+    'Zum Beispiel ein Gerät, das der Arbeitgeber für dich gekauft hat. Es wird mit dem Überstundenkonto verrechnet – mehrere der Reihe nach, älteste zuerst.');
 }

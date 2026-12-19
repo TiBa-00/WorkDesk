@@ -68,12 +68,12 @@ export function viewClosing(S, e, m) {
     + `<div class="mini-facts">
         ${b.limit !== null ? `<span>Grenze ≙ ${L.euro(L.payCents(b.limit, b.wage))}</span>` : ''}
         <span>Stundenlohn ${L.euro(b.wage)}</span>
-        <span>${e.payLater ? 'Konto' : 'Überstundenkonto'} <b class="${b.before < 0 ? 'negative' : ''}">${L.hours(b.before)}</b></span></div>`);
+        <span>Überstundenkonto <b class="${b.before < 0 ? 'negative' : ''}">${L.hours(b.before)}</b></span></div>`);
 
   if (e.payLater) {
     html += section('Buchung',
       row('Gearbeitet', `${dh(b.worked)} h · ${L.euro(L.payCents(b.worked, b.wage))}`)
-      + `<div class="row"><span>Aufs Konto (noch nicht bezahlt)</span><b id="close-diff">–</b></div>
+      + `<div class="row"><span>Aufs Überstundenkonto</span><b id="close-diff">–</b></div>
          <div class="row"><b>Konto danach</b><b id="close-after">–</b></div>`,
       'Spätere Auszahlung: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
   } else html += section('Auszahlung',
@@ -326,7 +326,7 @@ export function viewYearReport(S, year) {
       + (r.owed ? row('Abgerechnet, noch nicht bezahlt', `≈ ${L.euro(r.owed)}`) : '')
       + (r.travel ? row('Fahrtkosten', L.euro(r.travel)) : '')
       + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
-      + (r.e.template !== 'yearly' ? `<div class="row"><span>Aktuelle Überstunden${r.e.payLater ? ' <small class="muted">(noch nicht bezahlt)</small>' : ''}</span>
+      + (r.e.template !== 'yearly' ? `<div class="row"><span>Aktuelle Überstunden</span>
           <b class="${r.otMin < 0 ? 'negative' : ''}">${L.hours(r.otMin)}${r.otCents ? `<small class="muted block">entspricht ≈ ${L.euro(r.otCents)}</small>` : ''}</b></div>` : ''));
   }
   html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
