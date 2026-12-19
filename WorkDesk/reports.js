@@ -39,12 +39,18 @@ function byDay(entries) {
     const d = L.parseDate(e.date).day;
     const prev = days.get(d);
     const minutes = L.entryMinutes(e);
-    if (!prev) days.set(d, { notes: [e.note].filter(Boolean), start: e.start, end: e.end, breakMinutes: e.breakMinutes || 0, minutes, split: !!e.splitPart });
+    // eigener Stundenlohn: hinter die Tätigkeit schreiben
+    const note = e.ownWage ? `${e.note || ''} (anderer Stundenlohn ${L.euro(e.wageCents)})`.trim() : e.note;
+    const cents = L.payCents(minutes, e.wageCents || 0);
+    if (!prev) days.set(d, { notes: [note].filter(Boolean), start: e.start, end: e.end, breakMinutes: e.breakMinutes || 0, minutes, split: !!e.splitPart, cents, own: !!e.ownWage, ownMinutes: e.ownWage ? minutes : 0 });
     else {
-      if (e.note) prev.notes.push(e.note);
+      if (note) prev.notes.push(note);
       prev.end = e.end;
       prev.breakMinutes += e.breakMinutes || 0;
       prev.minutes += minutes;
+      prev.cents += cents;
+      prev.own ||= !!e.ownWage;
+      if (e.ownWage) prev.ownMinutes += minutes;
     }
   }
   return days;
@@ -91,7 +97,8 @@ export function reportData(state, employer, year, month, yearly, template = empl
     .map(e => {
       const p = L.parseDate(e.date);
       const s = L.settingsFor(employer, p.year, p.month);
-      return { ...e, wageCents: s?.hourlyWageCents || 0, route: e.route ? { ...e.route, rateMillis: s?.kilometerRateMillis || 0 } : null };
+      // eigener Stundenlohn für diesen Eintrag bleibt erhalten (ownWage), sonst der des Monats
+      return { ...e, wageCents: e.wageCents > 0 ? e.wageCents : s?.hourlyWageCents || 0, ownWage: e.wageCents > 0, route: e.route ? { ...e.route, rateMillis: s?.kilometerRateMillis || 0 } : null };
     });
   return {
     person: state.settings.personName || '', year, month, yearly, employer, entries, template,
@@ -205,7 +212,10 @@ export function addOvertimePage(doc, d) {
   const W = 210, mx = 18;
   const monthName = L.MONTH_NAMES[d.month - 1];
   const prevName = L.MONTH_NAMES[(d.month + 10) % 12];
-  const change = o.after - o.before;
+  // Neuer Stundenlohn ab diesem Monat: Stand Ende Vormonat ohne Umrechnung zeigen, Umrechnung als eigene Zeile
+  const conv = o.conv || [];
+  const before = o.before - conv.reduce((s, t) => s + t.minutes, 0);
+  const change = o.after - before;
 
   doc.setFont('helvetica', 'bold').setFontSize(20).text('Überstundenkonto', mx, 22);
   doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
@@ -213,7 +223,7 @@ export function addOvertimePage(doc, d) {
   doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
 
   // Drei Kästen: vorher → Veränderung → neu
-  const boxes = [[`Stand Ende ${prevName}`, hm(o.before)], [`Veränderung ${monthName}`, change ? signedHm(change) : '±0,00 h'], [`Neuer Stand`, hm(o.after)]];
+  const boxes = [[`Stand Ende ${prevName}`, hm(before)], [`Veränderung ${monthName}`, change ? signedHm(change) : '±0,00 h'], [`Neuer Stand`, hm(o.after)]];
   const gap = 8, bw = (W - 2 * mx - 2 * gap) / 3;
   boxes.forEach(([k, v], i) => {
     const x = mx + i * (bw + gap);
@@ -234,8 +244,17 @@ export function addOvertimePage(doc, d) {
     doc.setTextColor(0);
     y += 6.6;
   };
-  line('Gearbeitet', hm(o.worked));
-  line('Ausgezahlt', `${hm(o.paid)}  (${L.euro(L.payCents(o.paid, o.wageCents))})`);
+  for (const t of conv) {
+    line(`Neuer Stundenlohn ab ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${hm(t.before)} zu ${L.euro(t.oldWage)} = ${hm(t.after)} zu ${L.euro(t.newWage)}`, signedHm(t.minutes));
+    if (Math.abs(t.exact - t.after) > 1e-6) line(`   gleicher Geldwert ${L.euro(L.payCents(t.before, t.oldWage))}; auf die Viertelstunde zu deinen Gunsten aufgerundet`, '', { muted: true });
+  }
+  const own = [...new Map([...(d.entries || []), ...(o.banked || [])].filter(x => x.ownWage).map(x => [x.id, x])).values()].sort((a, b) => a.date.localeCompare(b.date));
+  line(own.length ? `Gearbeitet (wertgleich zu ${L.euro(o.wageCents)})` : 'Gearbeitet', hm(o.worked));
+  for (const x of own) {
+    const eq = L.equivMinutes(d.employer, x, o.wageCents);
+    line(`   ${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${(x.note || '').slice(0, 38)}: ${hm(L.entryMinutes(x))} mit anderem Stundenlohn ${L.euro(x.wageCents)} = ${hm(eq)}`, '', { muted: true });
+  }
+  line('Ausgezahlt', `${hm(o.paid)}  (${L.euro(o.paidCents ?? L.payCents(o.paid, o.wageCents))})`);
   const diff = o.worked - o.paid;
   line(diff >= 0 ? 'Mehr gearbeitet als ausgezahlt, aufs Konto' : 'Mehr ausgezahlt als gearbeitet, vom Konto', signedHm(diff), { muted: !diff });
   for (const x of o.specials || []) line(`Verrechnet: ${x.description} (${L.euro(x.amountCents)})`, signedHm(-x.minutes));
@@ -258,7 +277,7 @@ export function addOvertimePage(doc, d) {
     for (const e of o.banked) {
       const p = L.parseDate(e.date);
       if (d.previewMarks) doc.setFillColor(...SPLIT_FILL).rect(mx, y, W - 2 * mx, rh, 'F'); // Vorschau: alle verschobenen Tage orange
-      const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, e.note || '', L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))];
+      const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, (e.ownWage ? `${e.note || ''} (anderer Stundenlohn ${L.euro(e.wageCents)})` : e.note || ''), L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))];
       x = mx;
       cols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + rh - 1.8, a); x += w; });
       y += rh;
@@ -484,10 +503,13 @@ export function sauerwaldPDF(jsPDF, d) {
   doc.line(xs[4], bottom + 6.6, xs[7], bottom + 6.6);
   doc.line(xs[4], bottom + 7.4, xs[7], bottom + 7.4);
 
-  const amount = d.credited ? 0 : L.payCents(total, d.wageCents);
+  const mixed = [...days.values()].some(x => x.own);
+  const allocMin = total - worked;
+  const amount = d.credited ? 0 : mixed ? [...days.values()].reduce((s, x) => s + x.cents, 0) + L.payCents(allocMin, d.wageCents) : L.payCents(total, d.wageCents);
   doc.setFontSize(11);
   doc.text('Summe:', 20, bottom + 17);
-  const left = d.credited ? `${L.decimalHours(worked)} h nicht ausgezahlt, ins Überstundenkonto  ` : `${L.decimalHours(total)} × ${fmtWage(d.wageCents)} = `;
+  const left = d.credited ? `${L.decimalHours(worked)} h nicht ausgezahlt, ins Überstundenkonto  `
+    : mixed ? `${L.decimalHours(total)} h (einzelne Tage mit anderem Stundenlohn, sonst ${fmtWage(d.wageCents)}) = ` : `${L.decimalHours(total)} × ${fmtWage(d.wageCents)} = `;
   doc.setFontSize(12);
   doc.text(left, 36, bottom + 17);
   const result = L.euro(amount);
@@ -581,16 +603,20 @@ export function monthlyPDF(jsPDF, d) {
     doc.setTextColor(0);
   }
 
+  const ownMin = [...days.values()].reduce((s, x) => s + x.ownMinutes, 0);
+  const ownCents = [...days.values()].reduce((s, x) => s + (x.own ? x.cents - L.payCents(x.minutes - x.ownMinutes, d.wageCents) : 0), 0);
   const rows = [['Arbeitstage', String(days.size)], ['Stunden gearbeitet', `${L.decimalHours(worked)} h`],
     ...(allocTotal ? [['+ Überstundenverrechnung', `${L.decimalHours(allocTotal)} h`]] : []),
-    ...(d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']] : [['× Stundenlohn', L.euro(d.wageCents)]])];
+    ...(d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']]
+      : ownMin ? [[`${L.decimalHours(total - ownMin)} h × ${L.euro(d.wageCents)}`, L.euro(L.payCents(total - ownMin, d.wageCents))], [`${L.decimalHours(ownMin)} h anderer Stundenlohn`, L.euro(ownCents)]]
+        : [['× Stundenlohn', L.euro(d.wageCents)]])];
   y += 8;
   doc.setFont('helvetica', 'normal').setFontSize(10);
   rows.forEach(([k, v]) => { doc.text(k, 125, y); doc.text(v, W - mx, y, { align: 'right' }); y += 6; });
   doc.setLineWidth(0.3).line(125, y - 3.6, W - mx, y - 3.6);
   doc.setFont('helvetica', 'bold').setFontSize(11.5);
   doc.text('Betrag', 125, y + 1.5);
-  doc.text(L.euro(d.credited ? 0 : L.payCents(total, d.wageCents)), W - mx, y + 1.5, { align: 'right' });
+  doc.text(L.euro(d.credited ? 0 : L.payCents(total - ownMin, d.wageCents) + ownCents), W - mx, y + 1.5, { align: 'right' });
 
   signatures(doc, mx, W - mx, 268, d, Math.max(6, Math.min(11, 268 - (y + 4))));
   footer(doc, `${d.employer.name} · ${texts.title} ${L.MONTH_NAMES[d.month - 1]} ${d.year}`);
@@ -859,7 +885,7 @@ export function yearTablePDF(jsPDF, d) {
   if (y + 70 > 250) { doc.addPage(); y = 12; }
   y += 8;
   const carry = L.carryValue(s);
-  const boxes = [[`Überstunden aus ${d.year - 1}`, L.hours(s.carryIn)], [`Überstunden ${d.year}`, (t.overtime + s.corrections > 0 ? '+' : '') + L.hours(t.overtime + s.corrections)],
+  const boxes = [[`Überstunden aus ${d.year - 1}`, L.hours(s.carryIn)], [`Überstunden ${d.year}`, (t.overtime + s.corrections + s.conversion > 0 ? '+' : '') + L.hours(t.overtime + s.corrections + s.conversion)],
     [`Übertrag ins Jahr ${d.year + 1}`, L.hours(s.endBalance), s.endBalance && carry.wage ? `Wert ${L.euro(carry.cents)} (${L.euro(carry.wage)}/h)` : '']];
   const gap = 5, bw = (W - 2 * mx - 2 * gap) / 3;
   boxes.forEach(([k, v, sub], i) => {
@@ -875,6 +901,8 @@ export function yearTablePDF(jsPDF, d) {
     'Überstunden = gearbeitete minus ausgezahlte Stunden des abgeschlossenen Monats. Negative Werte sind Ausgleich aus dem Überstundenkonto.',
     perMonth ? 'Der Stundenlohn hat sich im Jahr geändert. Die Euro-Werte sind mit dem Stundenlohn des jeweiligen Monats gerechnet.' : '',
     s.corrections ? `Manuelle Korrekturen am Überstundenkonto ${d.year}: ${(s.corrections > 0 ? '+' : '') + L.hours(s.corrections)}.` : '',
+    ...s.conversions.map(c => `Neuer Stundenlohn ab ${c.date.slice(8, 10)}.${c.date.slice(5, 7)}.${c.date.slice(0, 4)}: Überstundenkonto ${L.hours(c.before)} zu ${L.euro(c.oldWage)} (= ${L.euro(L.payCents(c.before, c.oldWage))}) wertgleich umgerechnet auf ${L.hours(c.after)} zu ${L.euro(c.newWage)}${Math.abs(c.exact - c.after) > 1e-6 ? ' (auf die Viertelstunde zu deinen Gunsten aufgerundet)' : ''}.`),
+    s.months.some(m => m.ownWage) ? 'Tage mit anderem Stundenlohn sind wertgleich in Stunden zum Monatslohn umgerechnet (siehe Bemerkungen).' : '',
     s.months.some(m => m.worked && !m.closed) ? '„offen“: Monat ist noch nicht abgeschlossen.' : '',
     ...noteLines(texts.notes),
   ].filter(Boolean);
