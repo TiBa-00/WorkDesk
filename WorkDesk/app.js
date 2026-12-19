@@ -28,13 +28,13 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
+import { otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.17';
+export const APP_VERSION = '1.18';
 
 let state;
 let loadFailed = false;
@@ -206,21 +206,22 @@ function viewEmployer(e) {
   let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`, list.reduce((s, x) => s + L.entryCents(e, x), 0));
   const bal = L.overtimeBalance(e, state.overtime);
   if (e.payLater) stats += payLaterRow(e, bal, L.unbookedMinutes(state, e), L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0);
-  else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
-  html += e.monthlyReportRequired ? section(monthTitle(now), stats) : section(`Jahr ${now.year}`, yearCard(S(), e, now.year) + stats.slice(stats.indexOf('<div class="row">') >= 0 ? stats.indexOf('<div class="row">') : stats.length));
+  else if (bal !== 0) stats += otRow(bal, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0);
+  html += e.monthlyReportRequired ? section(monthTitle(now), stats) : section(L.period(e, L.viewKey(e, now.year)).name, yearCard(S(), e, L.viewKey(e, now.year)) + stats.slice(stats.indexOf('<div class="row">') >= 0 ? stats.indexOf('<div class="row">') : stats.length));
 
   // Monat und Jahr
   const monthBox = section('Monat', `<div class="month-nav"><button data-action="month-prev" aria-label="Vormonat">‹</button><strong>${monthTitle(viewMonth)}</strong><button data-action="month-next" aria-label="Nächster Monat">›</button></div>
     <a class="btn table-btn" href="#/a/${e.id}/monat/${monthKey(viewMonth)}">${TABLE_ICON}Tabelle ${MONTHS[viewMonth.month - 1]}<span class="chev">›</span></a>
     ${docButtons('month')}
     ${closingInfo(e, viewMonth)}`);
-  const yearBox = section('Jahresabrechnung', `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${viewYear}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
-    <a class="btn table-btn" href="#/a/${e.id}/jahr/${viewYear}">${TABLE_ICON}Tabelle ${viewYear}<span class="chev">›</span></a>
+  const yk = L.viewKey(e, viewYear), yp = L.period(e, yk); // Jahr oder Saison (Startmonat)
+  const yearBox = section(`${yp.word}abrechnung`, `<div class="month-nav"><button data-action="year-prev" aria-label="Vorjahr">‹</button><strong>${yp.label}</strong><button data-action="year-next" aria-label="Nächstes Jahr">›</button></div>
+    <a class="btn table-btn" href="#/a/${e.id}/jahr/${yk}">${TABLE_ICON}Tabelle ${yp.label}<span class="chev">›</span></a>
     ${docButtons('year')}
-    ${yearClosingInfo(S(), e, viewYear)}`,
+    ${yearClosingInfo(S(), e, yk)}`,
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
-  html += paymentsSection(S(), e, viewYear);
+  html += paymentsSection(S(), e, yk);
   html += specialsLink(S(), e);
   return html;
 }
@@ -229,7 +230,7 @@ const docButtons = scope => `<div class="doc-row"><button class="btn doc-btn" da
   <button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="xlsx"><span class="doc-ico xls">XLS</span>Excel / Numbers</button></div>`;
 
 const closingInfo = (e, m) => closingLinks(e, m, L.reportsFor(state.reports, e.id, m.year, m.month).at(-1), undefined,
-  L.entriesInMonth(state.entries, e.id, m.year, m.month).reduce((s, x) => s + L.entryMinutes(x), 0), L.monthSpecialMinutes(state, e.id, monthKey(m)));
+  L.monthEquivMinutes(state, e, m.year, m.month), L.monthSpecialMinutes(state, e.id, monthKey(m))); // wertgleich, wie in der Abrechnung
 
 // ---------- Monatsabschluss ----------
 
@@ -413,21 +414,12 @@ function closingData(e, m, c) {
   d.settle = e.payLater ? L.settleInfo(state, e, monthKey(m), c) : null;
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
-  // Verlauf des Jahres: Buchungen ohne den bisherigen Abschluss dieses Monats, dazu die neue Veränderung
-  const others = state.overtime.filter(t => t.employerId === e.id && t.reportKey !== c.key);
-  const carryIn = (e.openingOvertimeMinutes || 0) + others.filter(t => t.date && t.date < `${m.year}-01-01`).reduce((s, t) => s + t.minutes, 0);
-  let balance = carryIn;
-  const history = [];
-  for (let month = 1; month <= m.month; month++) {
-    const prefix = `${m.year}-${String(month).padStart(2, '0')}-`;
-    const change = others.filter(t => t.date?.startsWith(prefix)).reduce((s, t) => s + t.minutes, 0) + (month === m.month ? c.diff : 0);
-    balance += change;
-    history.push({ month, change, balance });
-  }
+  const { carryIn, history, period } = L.periodHistory(state, e, m, c.key, c.diff); // Verlauf im Jahr bzw. in der Saison
   d.overtime = {
     before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
-    allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
+    allocations: c.allocations, credited: c.credited, specials, carryIn, history, period, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
     paidCents: L.closingCents(e, c.list, c, c.wage), conv: state.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(monthKey(m))),
+    moves: L.monthMoves(state, e, monthKey(m), c.key),
     date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
   };
   return d;
@@ -505,7 +497,7 @@ async function previewYearClosing(e, year) {
   const build = pdfBuilder(await loadJsPDF(), d);
   const first = build(null);
   const viewer = openViewer({
-    title: `Jahresabschluss ${year}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
+    title: `${L.yearWord(e)}abschluss ${L.period(e, year).label}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
     action: {
       label: 'Abschließen & senden',
       onClick: cur => {
@@ -514,10 +506,10 @@ async function previewYearClosing(e, year) {
           fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf') };
         pdfCache.set(report.id, cur.bytes);
         state.reports.push(report);
-        viewer.setShare(cur.blob, report.fileName, `Jahresabschluss ${year} · erstellt`);
+        viewer.setShare(cur.blob, report.fileName, `${L.yearWord(e)}abschluss ${L.period(e, year).label} · erstellt`);
         shareFile(cur.blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
-        viewYear = year;
-        commit(`Jahresabschluss ${year}`);
+        viewYear = L.viewYearOf(e, year);
+        commit(`${L.yearWord(e)}abschluss ${L.period(e, year).label}`);
         render();
         store.set(`pdf:${report.id}`, cur.bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
       },
@@ -531,7 +523,7 @@ function openArchived(id) {
   const report = state.reports.find(r => r.id === id);
   const bytes = pdfCache.get(id);
   if (!report || !bytes) return toast('Dieses PDF ist auf diesem Gerät nicht vorhanden.', true);
-  openViewer({ title: `${reportTitle(report)} · Version ${report.version}`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
+  openViewer({ title: `${reportTitle(report, employerById(report.employerId))} · Version ${report.version}`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
 }
 
 // ---------- Tabellen ----------
@@ -563,8 +555,8 @@ function render() {
     html = viewClosing(S(), e, { year: y, month: m });
   } else if (e && sub === 'sonderleistungen') html = specialsView(S(), e, header);
   else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
-    viewYear = Number(arg);
-    html = viewYearTable(S(), e, viewYear);
+    viewYear = L.viewYearOf(e, Number(arg));
+    html = viewYearTable(S(), e, Number(arg));
   } else if (e) html = viewEmployer(e);
   else if (page === 'einstellungen') html = viewSettings(S());
   else if (page === 'auswertung' && /^\d{4}$/.test(id || '')) html = viewYearReport(S(), Number(id));
@@ -596,15 +588,16 @@ function applyTheme() {
 /** Teilen-Fenster (iPhone) oder Download. Ohne vorheriges await, damit iOS das Teilen erlaubt. */
 async function openReport(e, scope, kind, period) {
   const yearly = scope === 'year';
-  const year = yearly ? (period?.year ?? viewYear) : (period?.year ?? viewMonth.year);
+  const year = yearly ? (period?.year ?? L.viewKey(e, viewYear)) : (period?.year ?? viewMonth.year);
   const month = yearly ? 12 : (period?.month ?? viewMonth.month);
   const data = R.reportData(state, e, year, month, yearly);
-  const title = yearly ? `Jahr ${year}` : monthTitle({ year, month });
+  const title = yearly ? L.period(e, year).name : monthTitle({ year, month });
   // Abgerechneter Monat: das archivierte Abrechnungs-PDF zeigen (mit Überstundenblatt auf Seite 2)
   const done = !yearly && kind === 'pdf' && L.reportsFor(state.reports, e.id, year, month).at(-1);
   if (done && pdfCache.has(done.id)) return openArchived(done.id);
   try {
     if (kind === 'pdf') {
+      if (!yearly && !done) previewOvertime(state, e, { year, month }, data); // Zwischenstand-Überstundenblatt
       const jsPDF = await loadJsPDF();
       const build = pdfBuilder(jsPDF, data);
       const first = build(null);
