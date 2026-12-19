@@ -119,6 +119,7 @@ export function buildPDF(jsPDF, d, overrides = null) {
     : d.yearly || d.template === 'yearly' ? overviewPDF(J, d)
     : d.template === 'sauerwald' ? sauerwaldPDF(J, d) : monthlyPDF(J, d);
   if (d.overtime && !d.payLater) addOvertimePage(doc, d);
+  if (d.settle) addSettlePage(doc, d); // spätere Auszahlung: Verrechnung der Sonderleistungen auf eigenem Blatt
   addFreeTexts(doc, overrides?.__added, texts);
   doc.__texts = texts;
   return doc;
@@ -343,6 +344,61 @@ export function addOvertimePage(doc, d) {
   }
   signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false }); // Überstundenblatt: nur Mitarbeiter-Unterschrift
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstundenkonto ${monthName} ${d.year}`, 14, 290);
+  doc.setTextColor(0);
+}
+
+/** Zweites Blatt bei späterer Auszahlung: Überstundenkonto mit chronologischer Verrechnung der Sonderleistungen. */
+export function addSettlePage(doc, d) {
+  const o = d.settle;
+  doc.addPage('a4', 'portrait');
+  const W = 210, mx = 18, monthName = L.MONTH_NAMES[d.month - 1];
+  const eur = (min, wage = o.wage) => `${min < 0 ? '-' : ''}${L.euro(L.payCents(Math.abs(min), wage))}`;
+  doc.setFont('helvetica', 'bold').setFontSize(20).text('Überstunden – Verrechnung', mx, 22);
+  doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
+  doc.text(`${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${monthName} ${d.year}`, mx, 29);
+  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
+
+  let y = 44;
+  doc.setFont('helvetica', 'bold').setFontSize(11.5).text('Überstundenkonto', mx, y); y += 7;
+  const line = (label, value, opts = {}) => {
+    doc.setFont('helvetica', opts.bold ? 'bold' : 'normal').setFontSize(10.5);
+    doc.text(fit(doc, label, 118), mx + 2, y);
+    doc.text(value, W - mx - 2, y, { align: 'right' });
+    y += 6.6;
+  };
+  line(`Stand am ${L.shortDate(o.first).replace(/^\S+ /, '')}${d.year}`, `${hm(o.startBalance)}  (ca. ${eur(o.startBalance)})`);
+  for (const r of o.received) line(`Sonderleistung erhalten ${L.shortDate(r.special.date)}: ${r.special.description} (${L.euro(r.special.amountCents)})`, signedHm(-r.special.minutes));
+  for (const t of o.payments) line(`Geld erhalten ${L.shortDate(t.date)}`, `${signedHm(t.minutes)}  (${eur(t.minutes)})`);
+  for (const t of o.others) line(t.note || 'Korrektur', signedHm(t.minutes));
+  line(`Gearbeitet im ${monthName}`, `${signedHm(o.worked)}  (${eur(o.worked)})`);
+  doc.setLineWidth(0.4).line(mx, y - 4.2, W - mx, y - 4.2);
+  line(`Stand am ${L.shortDate(o.last).replace(/^\S+ /, '')}${d.year}`, `${hm(o.endBalance)}  (ca. ${eur(o.endBalance)})`, { bold: true });
+
+  y += 8;
+  doc.setFont('helvetica', 'bold').setFontSize(11.5).text('Sonderleistungen (der Reihe nach abgearbeitet)', mx, y); y += 4;
+  const cols = [['Erhalten', 17, 'left'], ['Sonderleistung', 43, 'left'], ['Betrag', 21, 'right'], ['Stunden', 19, 'right'], ['Abgearbeitet', 24, 'right'], ['Offen', 19, 'right'], ['Status', 31, 'left']];
+  const row = (vals, bold) => {
+    let x = mx;
+    doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(9);
+    vals.forEach((v, i) => { cellText(doc, v, x, cols[i][1], y + 5, cols[i][2]); x += cols[i][1]; });
+    y += 7.2;
+    doc.setLineWidth(0.15).setDrawColor(200).line(mx, y, W - mx, y).setDrawColor(0);
+  };
+  row(cols.map(c => c[0]), true);
+  for (const r of o.rows) {
+    const done = !r.remaining;
+    row([L.shortDate(r.special.date).replace(/^\S+ /, ''), r.special.description, L.euro(r.special.amountCents), hm(r.total), hm(r.total - r.remaining),
+      done ? '–' : hm(r.remaining), done ? `erledigt ${L.shortDate(r.doneDate).replace(/^\S+ /, '')}` : 'offen']);
+  }
+  y += 6;
+  doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90);
+  ['Gearbeitete Stunden werden zuerst mit der ältesten noch offenen Sonderleistung verrechnet.',
+    'Ist das Überstundenkonto beim Erhalt einer Sonderleistung im Plus, wird sie sofort damit verrechnet.',
+    'Eurowerte: Stunden × Stundenlohn (Sonderleistungen zum Stundenlohn am Tag des Erhalts).']
+    .forEach(t => { doc.text(t, mx, y); y += 4.6; });
+  doc.setTextColor(0);
+  signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false });
+  doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstunden – Verrechnung ${monthName} ${d.year}`, 14, 290);
   doc.setTextColor(0);
 }
 
