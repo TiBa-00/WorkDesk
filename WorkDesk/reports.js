@@ -18,6 +18,28 @@ function cellText(doc, text, x, w, y, align, pad = 1.6) {
   else doc.text(s, x + pad, y);
 }
 
+/**
+ * Zelle mit fester Höhe (Sauerwald-Vorlage, Tabellen mit fester Zeilenhöhe): passt der Text nicht,
+ * erst kleinere Schrift, dann zweizeilig; nur wenn auch das nicht reicht, am Ende gekürzt.
+ */
+function shrinkCell(doc, text, x, w, yTop, h, size, pad = 1.6) {
+  const inner = w - 2 * pad;
+  text = String(text || '');
+  for (const s of [size, size - 1, size - 2]) {
+    doc.setFontSize(s);
+    if (doc.getTextWidth(text) <= inner) { cellText(doc, text, x, w, yTop + h - 1.9, 'left', pad); doc.setFontSize(size); return; }
+  }
+  let s2 = Math.min(7.5, size - 2), lh = s2 * 0.3528 * 1.08;
+  doc.setFontSize(s2);
+  let lines = doc.splitTextToSize(text, inner);
+  if (lines.length > 2) { s2 = 7; lh = s2 * 0.3528 * 1.08; doc.setFontSize(s2); lines = doc.splitTextToSize(text, inner); }
+  const max = Math.max(2, Math.floor((h - 0.8) / lh));
+  if (lines.length > max) lines = [...lines.slice(0, max - 1), fit(doc, lines.slice(max - 1).join(' '), inner)];
+  const b1 = yTop + (h - lines.length * lh) / 2 + lh * 0.78;
+  lines.forEach((t, i) => { doc.__span?.(x, w, b1 + i * lh); doc.text(t, x + pad, b1 + i * lh); });
+  doc.setFontSize(size);
+}
+
 function footer(doc, label) {
   const pages = doc.getNumberOfPages();
   const { width, height } = doc.internal.pageSize;
@@ -212,9 +234,69 @@ function legend(doc, x, y, items, width = 90) {
 const hm = L.hours; // Dezimalstunden wie überall: "15,25 h"
 const signedHm = m => (m > 0 ? '+' : '') + hm(m);
 
+const ddmm = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
+const pad2 = n => String(n).padStart(2, '0');
+
 /**
- * Überstundenkonto für den Chef (Konzept 8.4): eigene Seite, getrennt von der Arbeitszeit.
- * Stand vorher → Veränderung → neuer Stand, Zusammensetzung, Ausgleichstage, Sonderleistungen, Jahresverlauf.
+ * Tabelle mit umbrechender Textspalte (Spalte wrap) und Seitenumbruch (Kopf wird wiederholt).
+ * rows: { cells, bold, muted, fill, rule }. Gibt das neue y zurück.
+ */
+function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6.6, limit = 262 } = {}) {
+  const tw = cols.reduce((s, c) => s + c[1], 0);
+  const lh = size * 0.3528 * 1.15;
+  const head = () => {
+    let x = mx;
+    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
+    cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y + 4.5, a); x += w; });
+    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.5, mx + tw, y + 6.5);
+    y += 6.5;
+  };
+  head();
+  for (const r of rows) {
+    doc.setFont('helvetica', r.bold ? 'bold' : 'normal').setFontSize(size);
+    const lines = doc.splitTextToSize(String(r.cells[wrap] ?? ''), cols[wrap][1] - 3.2);
+    const rh = Math.max(base, lines.length * lh + 2.6);
+    if (y + rh > limit) { doc.addPage('a4', 'portrait'); y = 18; head(); doc.setFont('helvetica', r.bold ? 'bold' : 'normal').setFontSize(size); }
+    if (r.fill) doc.setFillColor(...r.fill).rect(mx, y, tw, rh, 'F');
+    const b = y + base - 1.9;
+    let x = mx;
+    doc.setTextColor(r.muted ? 120 : 0);
+    cols.forEach(([, w, a], i) => {
+      if (i === wrap) lines.forEach((t, k) => { doc.__span?.(x, w, b + k * lh); doc.text(t, x + 1.6, b + k * lh); });
+      else cellText(doc, r.cells[i] ?? '', x, w, b, a);
+      x += w;
+    });
+    doc.setTextColor(0);
+    y += rh;
+    doc.setLineWidth(r.rule || 0.15).setDrawColor(r.rule ? 0 : 200).line(mx, y, mx + tw, y).setDrawColor(0);
+  }
+  return y;
+}
+
+/** Kopf der Überstunden-Seiten: Titel links, rechts Stundenlohn und neuer Stand (klein). */
+function otHeader(doc, d, title, sub, right) {
+  const W = 210, mx = 18;
+  doc.setFont('helvetica', 'bold').setFontSize(20).setTextColor(0).text(title, mx, 22);
+  doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80).text(sub, mx, 29);
+  right.forEach(([k, v], i) => {
+    doc.setFontSize(8.5).setTextColor(110).text(k, W - mx - 62, 17 + i * 6);
+    doc.setFontSize(10).setTextColor(0).text(v, W - mx, 17 + i * 6, { align: 'right' });
+  });
+  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
+}
+
+/** Abschnittstitel; bei wenig Platz vorher neue Seite. Gibt y (Tabellenanfang) zurück. */
+function otSection(doc, text, y, need = 30) {
+  if (y + need > 258) { doc.addPage('a4', 'portrait'); y = 14; }
+  y += 9;
+  doc.setFont('helvetica', 'bold').setFontSize(11.5).setTextColor(0).text(text, 18, y);
+  return y + 2.5;
+}
+
+/**
+ * Überstundenkonto für den Chef: Kontoauszug des Monats (Übertrag → Buchungen → neuer Stand),
+ * dann nicht ausgezahlte Tage, Überstundenverrechnung, offene Sonderleistungen, Jahresverlauf, Bemerkung.
+ * Kommt bei jeder Monatsabrechnung, auch wenn sich nichts geändert hat.
  */
 export function addOvertimePage(doc, d) {
   const o = d.overtime;
@@ -222,165 +304,99 @@ export function addOvertimePage(doc, d) {
   const W = 210, mx = 18;
   const monthName = L.MONTH_NAMES[d.month - 1];
   const prevName = L.MONTH_NAMES[(d.month + 10) % 12];
-  // Neuer Stundenlohn ab diesem Monat: Stand Ende Vormonat ohne Umrechnung zeigen, Umrechnung als eigene Zeile
+  const last = `${d.year}-${pad2(d.month)}-${pad2(L.daysInMonth(d.year, d.month))}`;
+  const prevLast = d.month === 1 ? `${d.year - 1}-12-31` : `${d.year}-${pad2(d.month - 1)}-${pad2(L.daysInMonth(d.year, d.month - 1))}`;
   const conv = o.conv || [];
-  const before = o.before - conv.reduce((s, t) => s + t.minutes, 0);
+  const before = o.before - conv.reduce((s, t) => s + t.minutes, 0); // Stand Ende Vormonat (vor einer Lohn-Umrechnung)
   const change = o.after - before;
+  const paidCents = o.paidCents ?? L.payCents(o.paid, o.wageCents);
 
-  doc.setFont('helvetica', 'bold').setFontSize(20).text('Überstundenkonto', mx, 22);
-  doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
-  doc.text(`${d.employer.name}${d.person ? ' · ' + d.person : ''} · Abrechnung ${monthName} ${d.year}`, mx, 29);
-  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
+  otHeader(doc, d, 'Überstundenkonto', `${d.employer.name}${d.person ? ' · ' + d.person : ''} · Abrechnung ${monthName} ${d.year}`,
+    [['Stundenlohn', L.euro(o.wageCents)], ['Neuer Stand', hm(o.after)]]);
 
-  // Drei Kästen: vorher → Veränderung → neu
-  const boxes = [[`Stand Ende ${prevName}`, hm(before)], [`Veränderung ${monthName}`, change ? signedHm(change) : '±0,00 h'], [`Neuer Stand`, hm(o.after)]];
-  const gap = 8, bw = (W - 2 * mx - 2 * gap) / 3;
-  boxes.forEach(([k, v], i) => {
-    const x = mx + i * (bw + gap);
-    doc.setLineWidth(i === 2 ? 0.8 : 0.3).roundedRect(x, 40, bw, 24, 2.5, 2.5);
-    doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100).text(k, x + 4, 46.5);
-    doc.setFont('helvetica', 'bold').setFontSize(17).setTextColor(0).text(v, x + 4, 57.5);
-    if (i < 2) doc.setFont('helvetica', 'normal').setFontSize(14).setTextColor(150).text('›', x + bw + gap / 2, 54, { align: 'center' }).setTextColor(0);
-  });
-
-  // Zusammensetzung
-  let y = 76;
-  doc.setFont('helvetica', 'bold').setFontSize(11.5).text(`So setzt sich ${monthName} zusammen`, mx, y);
-  y += 7;
-  const line = (label, value, opts = {}) => {
-    doc.setFont('helvetica', opts.bold ? 'bold' : 'normal').setFontSize(10.5).setTextColor(opts.muted ? 110 : 0);
-    doc.text(label, mx + 2, y);
-    doc.text(value, W - mx - 2, y, { align: 'right' });
-    doc.setTextColor(0);
-    y += 6.6;
-  };
+  // Kontoauszug
+  let y = 44;
+  doc.setFont('helvetica', 'bold').setFontSize(11.5).text(`Kontoauszug ${monthName}`, mx, y);
+  y += 2.5;
+  let run = before;
+  const rows = [{ cells: [ddmm(prevLast), `Übertrag aus ${prevName}`, '', hm(before)], muted: true }];
   for (const t of conv) {
-    line(`Neuer Stundenlohn ab ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${hm(t.before)} zu ${L.euro(t.oldWage)} = ${hm(t.after)} zu ${L.euro(t.newWage)}`, signedHm(t.minutes));
-    if (Math.abs(t.exact - t.after) > 1e-6) line(`   gleicher Geldwert ${L.euro(L.payCents(t.before, t.oldWage))}; auf die Viertelstunde zu deinen Gunsten aufgerundet`, '', { muted: true });
+    run += t.minutes;
+    rows.push({ cells: [ddmm(t.date), `Neuer Stundenlohn: ${hm(t.before)} zu ${L.euro(t.oldWage)} = ${hm(t.after)} zu ${L.euro(t.newWage)} (gleicher Geldwert ${L.euro(L.payCents(t.before, t.oldWage))}${Math.abs(t.exact - t.after) > 1e-6 ? ', auf die Viertelstunde zu deinen Gunsten aufgerundet' : ''})`, signedHm(t.minutes), hm(run)] });
   }
-  const own = [...new Map([...(d.entries || []), ...(o.banked || [])].filter(x => x.ownWage).map(x => [x.id, x])).values()].sort((a, b) => a.date.localeCompare(b.date));
-  line(own.length ? `Gearbeitet (wertgleich zu ${L.euro(o.wageCents)})` : 'Gearbeitet', hm(o.worked));
-  for (const x of own) {
-    const eq = L.equivMinutes(d.employer, x, o.wageCents);
-    line(`   ${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${(x.note || '').slice(0, 38)}: ${hm(L.entryMinutes(x))} mit anderem Stundenlohn ${L.euro(x.wageCents)} = ${hm(eq)}`, '', { muted: true });
+  for (const x of [...(o.specials || [])].sort((a, b) => (a.date || '').localeCompare(b.date || ''))) {
+    run -= x.minutes;
+    rows.push({ cells: [ddmm(x.date || last), `Sonderleistung erhalten: ${x.description} (${L.euro(x.amountCents)} = ${hm(x.minutes)})`, signedHm(-x.minutes), hm(run)] });
   }
-  line('Ausgezahlt', `${hm(o.paid)}  (${L.euro(o.paidCents ?? L.payCents(o.paid, o.wageCents))})`);
   const diff = o.worked - o.paid;
-  line(diff >= 0 ? 'Mehr gearbeitet als ausgezahlt, aufs Konto' : 'Mehr ausgezahlt als gearbeitet, vom Konto', signedHm(diff), { muted: !diff });
-  for (const x of o.specials || []) line(`Verrechnet: ${x.description} (${L.euro(x.amountCents)})`, signedHm(-x.minutes));
-  doc.setLineWidth(0.4).line(mx, y - 4.2, W - mx, y - 4.2);
-  y += 1;
-  line(`Veränderung ${monthName}`, change ? signedHm(change) : '±0,00 h', { bold: true });
+  run += diff;
+  const own = [...new Map([...(d.entries || []), ...(o.banked || [])].filter(x => x.ownWage).map(x => [x.id, x])).values()].sort((a, b) => a.date.localeCompare(b.date));
+  const wq = own.length ? ' (wertgleich)' : '';
+  rows.push({ cells: [ddmm(last), o.credited ? `Gearbeitet ${hm(o.worked)}${wq}, nichts ausgezahlt – alles aufs Überstundenkonto`
+    : diff < 0 ? `Gearbeitet ${hm(o.worked)}${wq}, ausgezahlt ${hm(o.paid)} (${L.euro(paidCents)}) – Rest vom Überstundenkonto`
+      : `Gearbeitet ${hm(o.worked)}${wq}, ausgezahlt ${hm(o.paid)} (${L.euro(paidCents)})`, diff ? signedHm(diff) : '±0,00 h', hm(run)] });
+  rows.push({ cells: [ddmm(last), 'Neuer Stand', '', hm(o.after)], bold: true, fill: [244, 244, 244], rule: 0.5 });
+  y = flowTable(doc, [['Datum', 22, 'left'], ['Vorgang', 104, 'left'], ['Stunden', 24, 'right'], ['Stand', 24, 'right']], rows, y);
+
+  // Hinweise unter dem Kontoauszug (klein)
+  const hints = [
+    ...own.map(x => `${ddmm(x.date)} ${x.note || 'Eintrag'}: ${hm(L.entryMinutes(x))} mit anderem Stundenlohn ${fmtWage(x.wageCents)} = ${hm(L.equivMinutes(d.employer, x, o.wageCents))} zu ${fmtWage(o.wageCents)}`),
+    !change ? 'In diesem Monat hat sich am Überstundenkonto nichts geändert.' : '',
+    o.credited ? 'Im Stundenzettel sind die nicht ausgezahlten Tage gelb markiert.' : '',
+    o.wageCents && o.after ? `Wert des Kontos: ${L.euro(L.payCents(o.after, o.wageCents))} (${L.euro(o.wageCents)}/h).` : '',
+  ].filter(Boolean);
+  y += 4.5;
+  hints.forEach(t => { y = paragraph(doc, t, y, W, mx, { size: 8.5, lh: 4, color: 80 }); });
 
   if (o.banked?.length) {
-    y += 6;
-    doc.setFont('helvetica', 'bold').setFontSize(11.5).text('Gearbeitet, nicht ausgezahlt (aufs Überstundenkonto)', mx, y);
-    y += 3;
-    const cols = [['Datum', 24, 'left'], ['Tätigkeit / Bemerkung', 78, 'left'], ['Beginn', 18, 'center'], ['Ende', 18, 'center'], ['Pause', 14, 'center'], ['Stunden', 22, 'right']];
-    let x = mx;
-    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
-    cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y + 4.5, a); x += w; });
-    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.5, W - mx, y + 6.5);
-    y += 6.5;
-    doc.setFont('helvetica', 'normal').setFontSize(9.5);
-    const rh = Math.min(6.6, 95 / o.banked.length);
-    for (const e of o.banked) {
+    y = otSection(doc, 'Gearbeitet, nicht ausgezahlt (aufs Überstundenkonto)', y);
+    const brows = o.banked.map(e => {
       const p = L.parseDate(e.date);
-      if (d.previewMarks) doc.setFillColor(...SPLIT_FILL).rect(mx, y, W - 2 * mx, rh, 'F'); // Vorschau: alle verschobenen Tage orange
-      const vals = [`${L.WEEKDAYS_SHORT[p.weekday]} ${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.`, (e.ownWage ? `${e.note || ''} (${fmtWage(e.wageCents)})` : e.note || ''), L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))];
-      x = mx;
-      cols.forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y + rh - 1.8, a); x += w; });
-      y += rh;
-      doc.setLineWidth(0.15).setDrawColor(200).line(mx, y, W - mx, y).setDrawColor(0);
-    }
-    doc.setFont('helvetica', 'bold');
-    cellText(doc, 'Summe', mx, 60, y + 4.8, 'left');
-    cellText(doc, L.decimalHours(o.banked.reduce((s, e) => s + L.entryMinutes(e), 0)), W - mx - 22, 22, y + 4.8, 'right');
-    y += 9;
-    doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100);
-    doc.text('Tatsächlich gearbeitet. Diese Tage stehen nicht im Stundenzettel, sie wurden dem Überstundenkonto gutgeschrieben.', mx, y);
-    doc.setTextColor(0);
-    y += 3;
-  }
-
-  if (o.credited) {
-    y += 4;
-    doc.setFillColor(...CREDIT_FILL).roundedRect(mx, y - 4.5, W - 2 * mx, 13, 1.5, 1.5, 'F');
-    doc.setFont('helvetica', 'normal').setFontSize(9.5);
-    doc.splitTextToSize(`In diesem Monat wurde nichts ausgezahlt. Alle ${hm(o.worked)} gearbeiteten Stunden wurden dem Überstundenkonto gutgeschrieben (im Stundenzettel gelb markiert).`, W - 2 * mx - 6)
-      .forEach((t, i) => doc.text(t, mx + 3, y + i * 4.6));
-    y += 15;
+      return { cells: [`${L.WEEKDAYS_SHORT[p.weekday]} ${ddmm(e.date)}`, e.ownWage ? `${e.note || ''} (${fmtWage(e.wageCents)})` : e.note || '', L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(L.entryMinutes(e))], fill: d.previewMarks ? SPLIT_FILL : null };
+    });
+    brows.push({ cells: ['Summe', '', '', '', '', L.decimalHours(o.banked.reduce((s, e) => s + L.entryMinutes(e), 0))], bold: true });
+    y = flowTable(doc, [['Datum', 24, 'left'], ['Tätigkeit / Bemerkung', 78, 'left'], ['Beginn', 18, 'center'], ['Ende', 18, 'center'], ['Pause', 14, 'center'], ['Stunden', 22, 'right']], brows, y);
+    y = paragraph(doc, 'Tatsächlich gearbeitet. Diese Tage stehen nicht im Stundenzettel, sie wurden dem Überstundenkonto gutgeschrieben.', y + 4.5, W, mx, { size: 8, lh: 3.8, color: 100 });
   }
 
   if (o.allocations?.length) {
-    y += 6;
-    doc.setFont('helvetica', 'bold').setFontSize(11.5).text('Überstundenverrechnung (Stunden vom Konto ausgezahlt)', mx, y);
-    y += 3;
-    const cols = [['Datum', 40], ['Tag', 30], ['Stunden', 34]];
-    let x = mx;
-    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
-    cols.forEach(([t, w], i) => { cellText(doc, t, x, w, y + 4.5, i === 2 ? 'right' : 'left'); x += w; });
-    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.5, mx + 104, y + 6.5);
-    y += 6.5;
-    doc.setFont('helvetica', 'normal').setFontSize(10);
-    for (const a of o.allocations) {
-      const p = L.parseDate(a.date);
-      cellText(doc, a.date.split('-').reverse().join('.'), mx, 40, y + 4.9, 'left');
-      cellText(doc, ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'][p.weekday], mx + 40, 30, y + 4.9, 'left');
-      cellText(doc, hm(a.minutes), mx + 70, 34, y + 4.9, 'right');
-      y += 7;
-    }
-    doc.setFont('helvetica', 'bold');
-    cellText(doc, 'Summe', mx, 70, y + 4.5, 'left');
-    cellText(doc, hm(o.allocations.reduce((s, a) => s + a.minutes, 0)), mx + 70, 34, y + 4.5, 'right');
-    y += 9;
-    doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100);
-    doc.text('Diese Tage stehen im Stundenzettel als „Überstundenverrechnung“ (keine geleistete Arbeitszeit).', mx, y);
-    doc.setTextColor(0);
-    y += 4;
+    y = otSection(doc, 'Überstundenverrechnung (Stunden vom Konto ausgezahlt)', y);
+    const arows = o.allocations.map(a => ({ cells: [a.date.split('-').reverse().join('.'), ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'][L.parseDate(a.date).weekday], hm(a.minutes)] }));
+    arows.push({ cells: ['Summe', '', hm(o.allocations.reduce((s, a) => s + a.minutes, 0))], bold: true });
+    y = flowTable(doc, [['Datum', 40, 'left'], ['Tag', 30, 'left'], ['Stunden', 34, 'right']], arows, y);
+    y = paragraph(doc, 'Diese Tage stehen im Stundenzettel als „Überstundenverrechnung“ (keine geleistete Arbeitszeit).', y + 4.5, W, mx, { size: 8, lh: 3.8, color: 100 });
+  }
+
+  // Sonderleistungen: nur noch offene, in diesem Monat erhaltene oder in diesem Monat fertig abgearbeitete
+  if (o.settle?.rows.length) {
+    y = otSection(doc, '', y, 20 + o.settle.rows.length * 7.2 + 24) - 2.5;
+    y = specialsTable(doc, o.settle.rows, y, W, mx);
   }
 
   const history = (o.history || []).filter(h => h.change || h.month === d.month);
-  if (history.length && y > 200) { doc.addPage('a4', 'portrait'); y = 14; }
   if (history.length) {
-    y += 9;
-    doc.setFont('helvetica', 'bold').setFontSize(11.5).text(`Verlauf ${d.year}`, mx, y);
-    y += 3;
-    const cols = [['Monat', 40, 'left'], ['Veränderung', 34, 'right'], ['Stand', 34, 'right']];
-    let x = mx;
-    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
-    cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y + 4.5, a); x += w; });
-    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.5, mx + 108, y + 6.5);
-    y += 6.5;
-    const rowH = Math.min(6.4, (250 - y) / (history.length + 1));
-    doc.setFontSize(9.5);
-    cellText(doc, `Übertrag ${d.year - 1}`, mx, 40, y + rowH - 1.6, 'left');
-    cellText(doc, hm(o.carryIn), mx + 74, 34, y + rowH - 1.6, 'right');
-    y += rowH;
-    for (const h of history) {
-      doc.setFont('helvetica', h.month === d.month ? 'bold' : 'normal');
-      cellText(doc, L.MONTH_NAMES[h.month - 1], mx, 40, y + rowH - 1.6, 'left');
-      cellText(doc, h.change ? signedHm(h.change) : '–', mx + 40, 34, y + rowH - 1.6, 'right');
-      cellText(doc, hm(h.balance), mx + 74, 34, y + rowH - 1.6, 'right');
-      y += rowH;
-      doc.setLineWidth(0.15).setDrawColor(200).line(mx, y, mx + 108, y).setDrawColor(0);
-    }
+    y = otSection(doc, `Verlauf ${d.year}`, y, 14 + (history.length + 1) * 6.2);
+    y = flowTable(doc, [['Monat', 40, 'left'], ['Veränderung', 34, 'right'], ['Stand', 34, 'right']],
+      [{ cells: [`Übertrag ${d.year - 1}`, '', hm(o.carryIn)], muted: true }, ...history.map(h => ({ cells: [L.MONTH_NAMES[h.month - 1], h.change ? signedHm(h.change) : '–', hm(h.balance)], bold: h.month === d.month }))],
+      y, { wrap: 0, size: 9.2, base: 6.2 });
   }
 
-  if (o.remark) {
-    y += 8;
-    doc.setFont('helvetica', 'normal').setFontSize(10);
-    doc.splitTextToSize(`Bemerkung: ${o.remark}`, W - 2 * mx).slice(0, 3).forEach((t, i) => doc.text(t, mx, y + i * 4.8));
-  }
-  if (o.settle?.rows.length) { // Sonderleistungen chronologisch, wie bei späterer Auszahlung
-    y += o.remark ? 16 : 8;
-    const need = 20 + o.settle.rows.length * 7.2 + 20;
-    if (y + need > 255) { signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false }); doc.addPage('a4', 'portrait'); y = 20; }
-    specialsTable(doc, o.settle.rows, y, W, mx);
-  }
+  if (o.remark) y = paragraph(doc, `Bemerkung: ${o.remark}`, y + 9, W, mx);
+  if (y > 258) doc.addPage('a4', 'portrait');
   signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false }); // Überstundenblatt: nur Mitarbeiter-Unterschrift
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstundenkonto ${monthName} ${d.year}`, 14, 290);
   doc.setTextColor(0);
+}
+
+/** Absatz vollständig umbrechen; reicht der Platz bis zur Unterschrift (262) nicht, auf neuer Seite weiter. Gibt y zurück. */
+function paragraph(doc, text, y, W, mx, { size = 10, lh = 4.8, color = 0, bold = false, limit = 262 } = {}) {
+  doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size).setTextColor(color);
+  for (const t of doc.splitTextToSize(text, W - 2 * mx)) {
+    if (y > limit) { doc.addPage('a4', 'portrait'); y = 20; doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size).setTextColor(color); }
+    doc.text(t, mx, y); y += lh;
+  }
+  doc.setTextColor(0);
+  return y;
 }
 
 /** Tabelle: Sonderleistungen, chronologisch abgearbeitet (Erhalten, Betrag, Stunden, abgearbeitet, offen, Status). Gibt das neue y zurück. */
@@ -411,39 +427,40 @@ function specialsTable(doc, rows, y, W, mx) {
   return y;
 }
 
-/** Zweites Blatt bei späterer Auszahlung: Überstundenkonto mit chronologischer Verrechnung der Sonderleistungen. */
+/** Zweites Blatt bei späterer Auszahlung: Überstundenkonto als Kontoauszug, offene Sonderleistungen, Bemerkung. Immer dabei. */
 export function addSettlePage(doc, d) {
   const o = d.settle;
   doc.addPage('a4', 'portrait');
   const W = 210, mx = 18, monthName = L.MONTH_NAMES[d.month - 1];
   const eur = (min, wage = o.wage) => `${min < 0 ? '-' : ''}${L.euro(L.payCents(Math.abs(min), wage))}`;
-  doc.setFont('helvetica', 'bold').setFontSize(20).text('Überstunden – Verrechnung', mx, 22);
-  doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
-  doc.text(`${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${monthName} ${d.year}`, mx, 29);
-  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
+  const dayBefore = (() => { const t = new Date(`${o.first}T12:00:00`); t.setDate(0); return L.dateKey(t); })();
+  otHeader(doc, d, 'Überstunden – Verrechnung', `${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${monthName} ${d.year} · Auszahlung später`,
+    [['Stundenlohn', L.euro(o.wage)], ['Neuer Stand', hm(o.endBalance)]]);
 
   let y = 44;
-  doc.setFont('helvetica', 'bold').setFontSize(11.5).text('Überstundenkonto', mx, y); y += 7;
-  const line = (label, value, opts = {}) => {
-    doc.setFont('helvetica', opts.bold ? 'bold' : 'normal').setFontSize(10.5);
-    doc.text(fit(doc, label, 118), mx + 2, y);
-    doc.text(value, W - mx - 2, y, { align: 'right' });
-    y += 6.6;
-  };
-  line(`Stand am ${L.shortDate(o.first).replace(/^\S+ /, '')}${d.year}`, `${hm(o.startBalance)}  (${eur(o.startBalance)})`);
-  for (const r of o.received) line(`Sonderleistung erhalten ${L.shortDate(r.special.date)}: ${r.special.description} (${L.euro(r.special.amountCents)})`, signedHm(-r.special.minutes));
-  for (const t of o.payments) line(`Geld erhalten ${L.shortDate(t.date)}`, `${signedHm(t.minutes)}  (${eur(t.minutes)})`);
-  for (const t of o.others) line(t.note || 'Korrektur', signedHm(t.minutes));
-  line(`Gearbeitet im ${monthName}`, `${signedHm(o.worked)}  (${eur(o.worked)})`);
-  doc.setLineWidth(0.4).line(mx, y - 4.2, W - mx, y - 4.2);
-  line(`Stand am ${L.shortDate(o.last).replace(/^\S+ /, '')}${d.year}`, `${hm(o.endBalance)}  (${eur(o.endBalance)})`, { bold: true });
+  doc.setFont('helvetica', 'bold').setFontSize(11.5).text(`Kontoauszug ${monthName}`, mx, y);
+  y += 2.5;
+  const ev = [
+    ...o.received.map(r => ({ date: r.special.date, text: `Sonderleistung erhalten: ${r.special.description} (${L.euro(r.special.amountCents)} = ${hm(r.special.minutes)})`, min: -r.special.minutes })),
+    ...o.payments.map(t => ({ date: t.date, text: `Geld erhalten: ${L.euro(t.amountCents || L.payCents(-t.minutes, t.wageCents || o.wage))}`, min: t.minutes })),
+    ...o.others.map(t => ({ date: t.date || o.first, text: t.note || 'Korrektur', min: t.minutes, first: t.kind === 'wage' })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || (b.first ? 1 : 0) - (a.first ? 1 : 0));
+  ev.push({ date: o.last, text: `Gearbeitet im ${monthName} (wird später ausgezahlt)`, min: o.worked });
+  let run = o.startBalance;
+  const rows = [{ cells: [ddmm(dayBefore), 'Übertrag aus dem Vormonat', '', `${hm(o.startBalance)} (${eur(o.startBalance)})`], muted: true }];
+  for (const e of ev) { run += e.min; rows.push({ cells: [ddmm(e.date), e.text, e.min ? signedHm(e.min) : '±0,00 h', hm(run)] }); }
+  rows.push({ cells: [ddmm(o.last), 'Neuer Stand', '', `${hm(o.endBalance)} (${eur(o.endBalance)})`], bold: true, fill: [244, 244, 244], rule: 0.5 });
+  y = flowTable(doc, [['Datum', 20, 'left'], ['Vorgang', 92, 'left'], ['Stunden', 24, 'right'], ['Stand', 38, 'right']], rows, y);
+  y += 4.5;
+  if (o.endBalance === o.startBalance && !o.worked && !o.payments.length && !o.others.length && !o.received.length) y = paragraph(doc, 'In diesem Monat hat sich am Überstundenkonto nichts geändert.', y, W, mx, { size: 8.5, lh: 4, color: 80 });
+  y = paragraph(doc, `Offene Stunden werden später ausgezahlt. Eurowerte = Stunden × ${L.euro(o.wage)}.`, y, W, mx, { size: 8.5, lh: 4, color: 80 });
 
-  if (o.rows.length) y = specialsTable(doc, o.rows, y + 8, W, mx);
-  else {
-    y += 8;
-    doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90).text('Keine offenen Sonderleistungen. Offene Stunden werden später ausgezahlt.', mx, y);
-    doc.setTextColor(0);
+  if (o.rows.length) {
+    y = otSection(doc, '', y, 20 + o.rows.length * 7.2 + 24) - 2.5;
+    y = specialsTable(doc, o.rows, y, W, mx);
   }
+  if (d.overtime?.remark) y = paragraph(doc, `Bemerkung: ${d.overtime.remark}`, y + 9, W, mx);
+  if (y > 258) doc.addPage('a4', 'portrait');
   signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false });
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstunden – Verrechnung ${monthName} ${d.year}`, 14, 290);
   doc.setTextColor(0);
@@ -476,22 +493,35 @@ export function sauerwaldPDF(jsPDF, d) {
   doc.line(69, 41.5, 128, 41.5);
 
   const xs = [20, 30, 92, 110, 128, 147, 166, 187];
-  const top = 52, rows = 31, h = 6.2 - extra / rows, bottom = top + rows * h;
+  // Zeilenhöhen: normal 6,2 mm. Sehr lange Bemerkungen (mehr als 2 kleine Zeilen) bekommen eine höhere Zeile,
+  // dafür werden die übrigen etwas schmaler – die Seite bleibt gleich lang, kein Text wird abgeschnitten.
+  const top = 52, rows = 31, total0 = rows * 6.2 - extra, noteW = 62 - 3.2;
+  doc.setFont('helvetica', 'normal').setFontSize(7);
+  const need = Array.from({ length: rows }, (_, i) => {
+    const x = !alloc.has(i + 1) && days.get(i + 1);
+    const n = x ? doc.splitTextToSize(x.notes.join('; '), noteW).length : 0;
+    return n > 1 ? n * 2.67 + 1.6 : 0;
+  });
+  const big = need.filter(Boolean);
+  const h = Math.max(4.6, (total0 - big.reduce((s, v) => s + v, 0)) / (rows - big.length));
+  const rowH = need.map(v => Math.max(h, v));
+  const rowTop = rowH.reduce((a, v, i) => [...a, a[i] + v], [top]);
+  const bottom = rowTop[rows];
   doc.setFontSize(10);
   doc.text('Tag', 21, top - 1.6);
   [['Von', 2], ['Bis', 3], ['Stunden', 4], ['8+?', 5], ['Nachtst.', 6]].forEach(([t, i]) => doc.text(t, xs[i] + 1.5, top - 1.6));
   for (let day = 1; day <= rows; day++) {
     const fill = d.credited && days.has(day) ? CREDIT_FILL : d.previewMarks && alloc.has(day) ? ALLOC_FILL
       : d.previewMarks && (d.bankedDays?.includes(day) || d.entries.some(x => x.splitPart && L.parseDate(x.date).day === day)) ? SPLIT_FILL : null;
-    if (fill) doc.setFillColor(...fill).rect(xs[1], top + (day - 1) * h, xs[7] - xs[1], h, 'F');
+    if (fill) doc.setFillColor(...fill).rect(xs[1], rowTop[day - 1], xs[7] - xs[1], rowH[day - 1], 'F');
   }
   doc.setLineWidth(0.45);
-  doc.rect(xs[0], top, xs[7] - xs[0], rows * h);
+  doc.rect(xs[0], top, xs[7] - xs[0], bottom - top);
   xs.slice(1, -1).forEach(x => doc.line(x, top, x, bottom));
-  for (let r = 1; r < rows; r++) doc.line(xs[0], top + r * h, xs[7], top + r * h);
+  for (let r = 1; r < rows; r++) doc.line(xs[0], rowTop[r], xs[7], rowTop[r]);
 
   for (let day = 1; day <= rows; day++) {
-    const y = top + day * h - 1.9;
+    const y = rowTop[day] - Math.max(1.9, rowH[day - 1] / 2 - 1.3);
     doc.setFont('helvetica', 'normal').setFontSize(9.5);
     doc.text(String(day), xs[1] - 1.2, y, { align: 'right' });
     const a = alloc.get(day);
@@ -505,7 +535,7 @@ export function sauerwaldPDF(jsPDF, d) {
     const x = days.get(day);
     if (!x) continue;
     doc.setFontSize(10);
-    cellText(doc, x.notes.join('; '), xs[1], xs[2] - xs[1], y);
+    shrinkCell(doc, x.notes.join('; '), xs[1], xs[2] - xs[1], rowTop[day - 1], rowH[day - 1], 10); // lang: kleiner, notfalls mehrzeilig
     cellText(doc, L.shortTime(x.start), xs[2], xs[3] - xs[2], y);
     cellText(doc, L.shortTime(x.end), xs[3], xs[4] - xs[3], y);
     cellText(doc, L.decimalHours(x.minutes), xs[4], xs[5] - xs[4], y);
@@ -596,22 +626,39 @@ export function monthlyPDF(jsPDF, d) {
     ...(d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']]
       : groups.length > 1 ? groups.map(g => [`${L.decimalHours(g.m)} h × ${L.euro(g.w)}`, L.euro(g.cents)]) : [['× Stundenlohn', L.euro(d.wageCents)]])];
   const tableEnd = Math.min(232, 268 - 12 - 8 - sumRows.length * 6 - 2);
-  const top = 42, headH = 7, h = Math.min(6.3, (tableEnd - top - headH) / n);
+  const top = 42, headH = 7;
+  // Lange Bemerkungen: Zeile wird höher (Umbruch). Passt es nicht mehr auf die Seite, geht die Tabelle auf Seite 2 weiter.
+  doc.setFont('helvetica', 'normal').setFontSize(9);
+  const lineH = 3.6, noteW = cols[2][1] - 3.2;
+  const wrapped = Array.from({ length: n }, (_, i) => (days.has(i + 1) && !alloc.has(i + 1) ? doc.splitTextToSize(days.get(i + 1).notes.join('; '), noteW) : null));
+  const extraOf = base => wrapped.map(w => (w && w.length > 1 ? Math.max(base, w.length * lineH + 2.4) - base : 0));
+  let h = Math.min(6.3, (tableEnd - top - headH) / n);
+  const sumExtra = extraOf(h).reduce((s, v) => s + v, 0);
+  if (sumExtra) h = Math.max(4.8, Math.min(6.3, (tableEnd - top - headH - sumExtra) / n));
+  const rowH = extraOf(h).map(v => h + v);
   let x = mx;
-  doc.setFont('helvetica', 'bold').setFontSize(8.5);
-  cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, top + 4.7, a); x += w; });
-  doc.setLineWidth(0.5).line(mx, top + headH, W - mx, top + headH);
+  const tableHead = t => {
+    x = mx;
+    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(0);
+    cols.forEach(([c, w, a]) => { cellText(doc, c, x, w, t + 4.7, a); x += w; });
+    doc.setLineWidth(0.5).line(mx, t + headH, W - mx, t + headH);
+    return t + headH;
+  };
+  let yTop = tableHead(top);
 
   for (let day = 1; day <= n; day++) {
-    const yTop = top + headH + (day - 1) * h;
-    const y = yTop + h - 1.9;
+    const rh = rowH[day - 1];
+    if (yTop + rh > 284) { doc.addPage('a4', 'portrait'); yTop = tableHead(16); }
+    const multi = wrapped[day - 1]?.length > 1;
+    const y = multi ? yTop + 3.9 : yTop + rh - 1.9;
+    const hh = rh;
     const wd = new Date(d.year, d.month - 1, day).getDay();
     const weekend = wd === 0 || wd === 6;
     const e = days.get(day);
     const a = alloc.get(day);
-    if (d.credited && e) doc.setFillColor(...CREDIT_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
-    else if (d.previewMarks && a) doc.setFillColor(...ALLOC_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
-    else if (d.previewMarks && (e?.split || d.bankedDays?.includes(day))) doc.setFillColor(...SPLIT_FILL).rect(mx, yTop, W - 2 * mx, h, 'F');
+    if (d.credited && e) doc.setFillColor(...CREDIT_FILL).rect(mx, yTop, W - 2 * mx, hh, 'F');
+    else if (d.previewMarks && a) doc.setFillColor(...ALLOC_FILL).rect(mx, yTop, W - 2 * mx, hh, 'F');
+    else if (d.previewMarks && (e?.split || d.bankedDays?.includes(day))) doc.setFillColor(...SPLIT_FILL).rect(mx, yTop, W - 2 * mx, hh, 'F');
     doc.setFont('helvetica', e || a ? 'bold' : 'normal').setFontSize(9).setTextColor(weekend && !e && !a ? 140 : 0);
     x = mx;
     cellText(doc, String(day), x, cols[0][1], y, 'right'); x += cols[0][1];
@@ -623,13 +670,20 @@ export function monthlyPDF(jsPDF, d) {
       cols.slice(2).forEach(([, w, al], i) => { cellText(doc, vals[i], x, w, y, al); x += w; });
     } else if (e) {
       const vals = [e.notes.join('; '), L.shortTime(e.start), L.shortTime(e.end), e.breakMinutes ? `${e.breakMinutes} min` : '–', L.decimalHours(e.minutes)];
-      cols.slice(2).forEach(([, w, a], i) => { cellText(doc, vals[i], x, w, y, a); x += w; });
+      cols.slice(2).forEach(([, w, a], i) => {
+        if (i === 0 && multi) wrapped[day - 1].forEach((t, k) => { doc.__span?.(x, w, y + k * lineH); doc.text(t, x + 1.6, y + k * lineH); });
+        else cellText(doc, vals[i], x, w, y, a);
+        x += w;
+      });
     }
-    doc.setLineWidth(0.15).setDrawColor(190).line(mx, yTop + h, W - mx, yTop + h);
+    doc.setLineWidth(0.15).setDrawColor(190).line(mx, yTop + hh, W - mx, yTop + hh);
     doc.setDrawColor(0);
+    yTop += hh;
   }
-  let y = top + headH + n * h;
+  let y = yTop;
   doc.setLineWidth(0.5).line(mx, y, W - mx, y);
+  // Summenblock und Unterschrift brauchen Platz bis 268: sonst auf eine neue Seite
+  if (y + 8 + sumRows.length * 6 + 2 > 256.5) { doc.addPage('a4', 'portrait'); y = 20; } // gleiche Rechnung wie tableEnd
 
   const notes = noteLines(texts.notes);
   let ny = y + 8;
@@ -807,10 +861,23 @@ export function overviewPDF(jsPDF, d) {
       cellText(doc, l, bx, bw2 - 24, yy, 'left', 0);
       cellText(doc, v, bx + bw2 - 24, 24, yy, 'right', 0);
     });
-    doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
+    // Eigene Notizen zum Jahresabschluss (allgemein + je Monat), dann Erläuterungen – alles vollständig umgebrochen
+    const yn = L.yearNotes(d.employer, d.year);
+    const own = [yn.general ? `Notiz: ${yn.general}` : '', ...Object.entries(yn.months).map(([m, t]) => `${L.MONTH_NAMES[m - 1]}: ${t}`)].filter(Boolean);
     const explain = [travel ? 'Fahrtkosten = gefahrene Kilometer × Kilometersatz des jeweiligen Monats.' : '',
       specials.length ? 'Sonderleistungen/Sonderausgaben (Sachleistungen, Vorschüsse) wurden bereits erhalten und sind vom Gesamtverdienst abgezogen.' : '', ...notes].filter(Boolean);
-    explain.forEach((line, i) => doc.text(fit(doc, line, mw), mx, y + 14 + i * 4.4));
+    const wrapW = own.length ? W - 2 * mx : mw;
+    doc.setFontSize(9.5);
+    const ownL = own.flatMap(t => doc.splitTextToSize(t, wrapW));
+    doc.setFontSize(8.5);
+    const expL = explain.flatMap(t => doc.splitTextToSize(t, wrapW));
+    let ny = y + 14;
+    if (ny + ownL.length * 4.8 + expL.length * 4.4 > H - 36) { doc.addPage(); header(); ny = 44; }
+    doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(0);
+    ownL.forEach(t => { if (ny > H - 36) { doc.addPage(); header(); ny = 44; } doc.text(t, mx, ny); ny += 4.8; });
+    if (ownL.length) ny += 2;
+    doc.setFontSize(8.5).setTextColor(100);
+    expL.forEach(t => { if (ny > H - 36) { doc.addPage(); header(); ny = 44; } doc.text(t, mx, ny); ny += 4.4; });
     doc.setTextColor(0);
     signatures(doc, mx, mx + mw, H - 26, d);
   } else {
@@ -848,96 +915,95 @@ export function sampleData(template, employerName = 'Muster GmbH', person = 'Max
 export function yearTablePDF(jsPDF, d) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const texts = d.texts || L.templateTexts({}, 'yearly');
-  const s = d.summary;
+  const s = d.summary, t = s.totals;
   const W = 210, mx = 16;
   const h = m => L.decimalHours(m);
   const signed = m => (m > 0 ? '+' : m < 0 ? '-' : '') + L.decimalHours(Math.abs(m));
+  const carry = L.carryValue(s);
 
   doc.setFont('helvetica', 'bold').setFontSize(20).text(`${texts.title} ${d.year}`, mx, 22);
   doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80);
   doc.text(`${d.employer.name}${d.person ? ' · ' + d.person : ''}`, mx, 29);
-  const wageText = s.wages.length === 1 ? L.euro(s.wages[0]) : s.wages.length ? s.wages.map(w => L.euro(w)).join(' / ') : '–';
-  doc.setFontSize(8.5).setTextColor(110).text('Stundenlohn', W - mx, 18, { align: 'right' });
-  doc.setFontSize(12).setTextColor(0).setFont('helvetica', 'bold').text(wageText, W - mx, 24, { align: 'right' });
-  doc.setLineWidth(0.5).line(mx, 34, W - mx, 34);
+  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
 
-  // Wechselt der Stundenlohn im Jahr, steht er als eigene Spalte bei jedem Monat.
-  const perMonth = s.wages.length > 1;
-  const cols = perMonth
-    ? [['Monat', 28, 'left'], ['Stundenlohn', 22, 'right'], ['Gearbeitet', 24, 'right'], ['Ausgezahlt', 24, 'right'], ['Überstunden', 26, 'right'], ['Bemerkung', 54, 'left']]
-    : [['Monat', 30, 'left'], ['Gearbeitet', 26, 'right'], ['Ausgezahlt', 26, 'right'], ['Überstunden', 28, 'right'], ['Bemerkung', 68, 'left']];
-  const c0 = perMonth ? 1 : 0; // Versatz der Zahlenspalten
-  let y = 42, x = mx;
-  doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
-  cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y, a); x += w; });
-  doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 2.2, W - mx, y + 2.2);
-  y += 2.2;
-  for (const m of s.months) {
-    // Bemerkung vollständig: wird umgebrochen, die Zeile wird so hoch wie nötig
-    doc.setFont('helvetica', 'normal').setFontSize(8.5);
-    const noteL = m.note ? doc.splitTextToSize(m.note, cols[c0 + 4][1] - 3.2) : [];
-    const rh = Math.max(8.2, 8.2 + (noteL.length - 1) * 3.6);
-    const base = y + 5.4;
+  // Kennzahlen-Leiste: Gearbeitet, Ausgezahlt, Überstunden am Jahresende (Übertrag aus dem Vorjahr nur klein)
+  const tiles = [['Gearbeitet', L.hours(t.worked), L.euro(t.workedCents)], ['Ausgezahlt', L.hours(t.paid), L.euro(t.paidCents)],
+    [`Überstunden am 31.12.${d.year}`, L.hours(s.endBalance), [s.endBalance && carry.wage ? L.euro(carry.cents) : '', s.carryIn ? `davon ${L.hours(s.carryIn)} aus ${d.year - 1}` : ''].filter(Boolean).join(' · ')]];
+  const tw = (W - 2 * mx - 8) / 3;
+  tiles.forEach(([k, v, sub], i) => {
+    const x = mx + i * (tw + 4);
+    doc.setFillColor(...(i === 2 ? [236, 242, 252] : [246, 246, 246])).roundedRect(x, 39, tw, 19, 2, 2, 'F');
+    doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100).text(k, x + 3.5, 44.5);
+    doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(i === 2 && s.endBalance < 0 ? 180 : 0).text(v, x + 3.5, 51.5);
+    if (sub) doc.setFont('helvetica', 'normal').setFontSize(7.8).setTextColor(80).text(sub, x + 3.5, 56);
+  });
+  doc.setTextColor(0);
+
+  // Monatstabelle: Bemerkung wird umgebrochen, die Zeile so hoch wie nötig (notfalls weiter auf der nächsten Seite)
+  const cols = [['Monat', 25, 'left'], ['€/h', 16, 'right'], ['Gearbeitet', 22, 'right'], ['Ausgezahlt', 22, 'right'], ['Überstunden', 24, 'right'], ['Bemerkung', 69, 'left']];
+  let y = 65, x = mx;
+  const head = () => {
     x = mx;
-    doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(m.worked || m.closed ? 0 : 150);
+    doc.setFillColor(235, 235, 235).rect(mx, y, W - 2 * mx, 7, 'F');
+    doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(70);
+    cols.forEach(([c, w, a]) => { cellText(doc, c, x, w, y + 4.8, a); x += w; });
+    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 7, W - mx, y + 7);
+    y += 7;
+  };
+  head();
+  for (const m of s.months) {
+    doc.setFont('helvetica', 'normal').setFontSize(8.5);
+    const noteL = m.note ? doc.splitTextToSize(m.note, cols[5][1] - 3.2) : [];
+    const rh = Math.max(7.6, 7.6 + (noteL.length - 1) * 3.6);
+    if (y + rh > 278) { doc.addPage(); y = 18; head(); }
+    const base = y + 5.1;
+    x = mx;
+    doc.setFont('helvetica', 'normal').setFontSize(9.8).setTextColor(m.worked || m.closed ? 0 : 150);
     cellText(doc, L.MONTH_NAMES[m.month - 1], x, cols[0][1], base, 'left'); x += cols[0][1];
-    doc.setFont('helvetica', 'normal');
-    if (perMonth) { cellText(doc, (m.worked || m.closed) && m.wage ? L.euro(m.wage) : '–', x, cols[1][1], base, 'right'); x += cols[1][1]; }
-    cellText(doc, m.worked || m.closed ? h(m.worked) : '–', x, cols[c0 + 1][1], base, 'right'); x += cols[c0 + 1][1];
+    cellText(doc, (m.worked || m.closed) && m.wage ? L.formatAmount(m.wage, 100, 2) : '–', x, cols[1][1], base, 'right'); x += cols[1][1];
+    cellText(doc, m.worked || m.closed ? h(m.worked) : '–', x, cols[2][1], base, 'right'); x += cols[2][1];
     if (m.closed) {
-      cellText(doc, h(m.paid), x, cols[c0 + 2][1], base, 'right'); x += cols[c0 + 2][1];
-      doc.setFont('helvetica', 'bold');
-      cellText(doc, signed(m.overtime), x, cols[c0 + 3][1], base, 'right'); x += cols[c0 + 3][1];
-      doc.setFont('helvetica', 'normal');
+      cellText(doc, h(m.paid), x, cols[3][1], base, 'right'); x += cols[3][1];
+      cellText(doc, signed(m.overtime), x, cols[4][1], base, 'right'); x += cols[4][1];
     } else {
       doc.setTextColor(150);
-      cellText(doc, m.worked ? 'offen' : '–', x, cols[c0 + 2][1], base, 'right'); x += cols[c0 + 2][1];
-      cellText(doc, m.worked ? 'offen' : '–', x, cols[c0 + 3][1], base, 'right'); x += cols[c0 + 3][1];
-      doc.setTextColor(0);
+      cellText(doc, m.worked ? 'offen' : '–', x, cols[3][1], base, 'right'); x += cols[3][1];
+      cellText(doc, m.worked ? 'offen' : '–', x, cols[4][1], base, 'right'); x += cols[4][1];
     }
-    doc.setFontSize(8.5);
-    doc.__span?.(x, cols[c0 + 4][1], base);
-    noteL.forEach((t, k) => doc.text(t, x + 1.6, base + k * 3.6));
+    doc.setTextColor(0).setFontSize(8.5);
+    doc.__span?.(x, cols[5][1], base);
+    noteL.forEach((line, k) => doc.text(line, x + 1.6, base + k * 3.6));
     y += rh;
-    doc.setLineWidth(0.15).setDrawColor(190).line(mx, y, W - mx, y).setDrawColor(0);
+    doc.setLineWidth(0.15).setDrawColor(200).line(mx, y, W - mx, y).setDrawColor(0);
   }
-  const t = s.totals;
-  const totalRow = (label, vals, bold, size) => {
-    x = mx;
-    doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size);
-    [label, ...(perMonth ? [''] : []), ...vals].forEach((v, i) => { cellText(doc, v, x, cols[i][1], y + 5.6, cols[i][2]); x += cols[i][1]; });
-    y += 8.2;
-  };
+  // Summe
+  if (y + 30 > 278) { doc.addPage(); y = 18; }
+  x = mx;
+  doc.setFont('helvetica', 'bold').setFontSize(10);
+  ['Summe', '', h(t.worked), h(t.paid), signed(t.overtime), ''].forEach((v, i) => { cellText(doc, v, x, cols[i][1], y + 5.4, cols[i][2]); x += cols[i][1]; });
+  y += 7.6;
   doc.setLineWidth(0.6).line(mx, y, W - mx, y);
-  totalRow('Stunden', [h(t.worked), h(t.paid), signed(t.overtime)], true, 10.5);
-  totalRow('in Euro', [L.euro(t.workedCents), L.euro(t.paidCents), L.euro(t.overtimeCents)], true, 10.5);
 
-  // Kennzahlen zum Überstundenkonto (bei sehr langen Bemerkungen auf der nächsten Seite)
-  if (y + 70 > 250) { doc.addPage(); y = 12; }
-  y += 8;
-  const carry = L.carryValue(s);
-  const boxes = [[`Überstunden aus ${d.year - 1}`, L.hours(s.carryIn)], [`Überstunden ${d.year}`, (t.overtime + s.corrections + s.conversion > 0 ? '+' : '') + L.hours(t.overtime + s.corrections + s.conversion)],
-    [`Übertrag ins Jahr ${d.year + 1}`, L.hours(s.endBalance), s.endBalance && carry.wage ? `Wert ${L.euro(carry.cents)} (${L.euro(carry.wage)}/h)` : '']];
-  const gap = 5, bw = (W - 2 * mx - 2 * gap) / 3;
-  boxes.forEach(([k, v, sub], i) => {
-    const bx = mx + i * (bw + gap);
-    doc.setLineWidth(i === 2 ? 0.6 : 0.25).roundedRect(bx, y, bw, 22, 2, 2);
-    doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100).text(k, bx + 4, y + 5.8);
-    doc.setFont('helvetica', 'bold').setFontSize(14).setTextColor(0).text(v, bx + 4, y + 13.8);
-    if (sub) doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(60).text(sub, bx + 4, y + 19).setTextColor(0);
-  });
-  y += 30;
-  doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(100);
+  // Abstimmung des Überstundenkontos in einer Zeile
+  const parts = [`${L.hours(s.carryIn)} aus ${d.year - 1}`, `${signed(t.overtime)} h in ${d.year}`,
+    ...(s.corrections ? [`${signed(s.corrections)} h Korrekturen`] : []),
+    ...s.conversions.map(c => `${signed(c.minutes)} h Umrechnung neuer Lohn (${c.date.slice(8, 10)}.${c.date.slice(5, 7)}.)`)];
+  y = paragraph(doc, `Überstundenkonto: ${parts.join('   ')}   =   ${L.hours(s.endBalance)} am 31.12.${d.year}${carry.wage && s.endBalance ? ` (${L.euro(carry.cents)})` : ''}`, y + 6, W, mx, { size: 8.8, lh: 4.2, color: 60, limit: 278 });
+
   const notes = [
-    'Überstunden = gearbeitete minus ausgezahlte Stunden des abgeschlossenen Monats. Negative Werte sind Ausgleich aus dem Überstundenkonto.',
-    perMonth ? 'Der Stundenlohn hat sich im Jahr geändert. Die Euro-Werte sind mit dem Stundenlohn des jeweiligen Monats gerechnet.' : '',
-    s.corrections ? `Manuelle Korrekturen am Überstundenkonto ${d.year}: ${(s.corrections > 0 ? '+' : '') + L.hours(s.corrections)}.` : '',
+    s.generalNote ? `Notiz: ${s.generalNote}` : '',
+    'Überstunden = gearbeitete minus ausgezahlte Stunden des abgeschlossenen Monats, abzüglich verrechneter Sonderleistungen. Negative Werte sind Ausgleich aus dem Überstundenkonto.',
     ...s.conversions.map(c => `Neuer Stundenlohn ab ${c.date.slice(8, 10)}.${c.date.slice(5, 7)}.${c.date.slice(0, 4)}: Überstundenkonto ${L.hours(c.before)} zu ${L.euro(c.oldWage)} (= ${L.euro(L.payCents(c.before, c.oldWage))}) wertgleich umgerechnet auf ${L.hours(c.after)} zu ${L.euro(c.newWage)}${Math.abs(c.exact - c.after) > 1e-6 ? ' (auf die Viertelstunde zu deinen Gunsten aufgerundet)' : ''}.`),
     s.months.some(m => m.ownWage) ? 'Tage mit anderem Stundenlohn sind wertgleich in Stunden zum Monatslohn umgerechnet (siehe Bemerkungen).' : '',
     s.months.some(m => m.worked && !m.closed) ? '„offen“: Monat ist noch nicht abgeschlossen.' : '',
     ...noteLines(texts.notes),
   ].filter(Boolean);
-  notes.forEach(line => { doc.splitTextToSize(line, W - 2 * mx).forEach(l => { doc.text(l, mx, y); y += 4.2; }); });
+  y += 4;
+  notes.forEach((line, i) => { // Notiz (falls vorhanden) zuerst und dunkler, alles vollständig, notfalls auf neuer Seite
+    const big = i === 0 && !!s.generalNote;
+    y = paragraph(doc, line, y, W, mx, { size: big ? 10 : 8.3, lh: big ? 4.8 : 4, color: big ? 0 : 100, limit: 278 });
+    if (big) y += 3;
+  });
   doc.setTextColor(0);
   // Sonderleistungen des Jahres mit Stand zum Jahresende
   const ys = d.yearSpecials || [];
