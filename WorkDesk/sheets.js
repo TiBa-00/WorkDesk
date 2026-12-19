@@ -22,8 +22,7 @@ export function specialSheet(ctx, e, existing, presetDate) {
         <label class="field"><span>Beschreibung</span><input name="description" value="${esc(v.description)}" placeholder="z. B. Tablet gekauft" autocomplete="off"></label>
         <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(v.amountCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
         <label class="field"><span>Art</span><select name="kind">${Object.entries(L.SPECIAL_KINDS).map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-        ${yearlyOnly ? '<div class="row"><span>Verrechnung</span><b>wird vom Jahresverdienst abgezogen</b></div>' : `<label class="row"><span>Mit Überstundenkonto verrechnen</span><input type="checkbox" class="switch" name="offset" ${v.offset ? 'checked' : ''}></label>
-        <div class="row"><span>Entspricht</span><b id="special-hours">–</b></div>`}
+        ${yearlyOnly ? '<div class="row"><span>Verrechnung</span><b>wird vom Jahresverdienst abgezogen</b></div>' : `<div class="row"><span>Mit Überstundenkonto verrechnet</span><b id="special-hours">–</b></div><p class="row-text small muted" id="special-round"></p>`}
         <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="optional" autocomplete="off"></label></div>
       <p class="card-foot">Stundenwert = Betrag ÷ Stundenlohn des Monats. Ob eine Sachleistung steuerlich anders zu behandeln ist, prüft WorkDesk nicht.</p>
       ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Sonderleistung löschen</button>' : ''}`,
@@ -36,10 +35,10 @@ export function specialSheet(ctx, e, existing, presetDate) {
       if (!amountCents) return 'Bitte einen Betrag größer 0 eintragen.';
       const p = L.parseDate(el.date.value);
       const wage = L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0;
-      const offset = !yearlyOnly && el.offset.checked;
+      const offset = !yearlyOnly; // Sonderleistungen werden immer mit dem Überstundenkonto verrechnet
       if (offset && !wage) return `Für ${MONTHS[p.month - 1]} ${p.year} ist kein Stundenlohn hinterlegt.`;
       const item = existing ? ctx.state.specials.find(x => x.id === existing.id) : { id: L.uuid(), employerId: e.id, createdAt: new Date().toISOString() };
-      Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? L.specialMinutes(amountCents, wage) : 0, note: el.note.value.trim() });
+      Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? L.specialMinutes(amountCents, wage, L.unit(e)) : 0, note: el.note.value.trim() });
       if (!existing) ctx.state.specials.push(item);
       ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== item.id);
       if (offset) ctx.state.overtime.push({ id: L.uuid(), employerId: e.id, date: item.date, minutes: -item.minutes, kind: 'special', specialId: item.id, reportKey: null, note: `Sonderleistung: ${description}`, createdAt: new Date().toISOString() });
@@ -54,7 +53,10 @@ export function specialSheet(ctx, e, existing, presetDate) {
     const wage = p ? L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0 : 0;
     const out = form.querySelector('#special-hours');
     if (!out) return; // Jahresabrechnung: kein Stundenwert
-    out.textContent = !el.offset.checked ? 'nicht verrechnet' : cents && wage ? `-${L.hours(L.specialMinutes(cents, wage))} bei ${L.euro(wage)}/h` : '–';
+    const min = cents && wage ? L.specialMinutes(cents, wage, L.unit(e)) : null, exact = cents && wage ? cents * 60 / wage : 0;
+    out.textContent = min !== null ? `-${L.hours(min)} bei ${L.euro(wage)}/h` : '–';
+    form.querySelector('#special-round').textContent = min !== null && Math.abs(exact - min) > 0.01
+      ? `Genau wären es ${L.formatAmount(Math.round(exact / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} abgerundet.` : '';
   };
   update();
   form.addEventListener('input', update);
@@ -210,16 +212,22 @@ export function paymentSheet(ctx, e) {
   const today = L.dateKey(new Date());
   const wageFor = date => { const p = L.parseDate(date); return L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0; };
   const bal = L.overtimeBalance(e, ctx.state.overtime);
+  const unbooked = L.unbookedMinutes(ctx.state, e);
+  // Schnellwahl: alle offenen Stunden auszahlen (Betrag wird eingetragen und bleibt änderbar)
+  const quick = [[bal, 'Alle abgerechneten Stunden'], [bal + unbooked, 'Alle Stunden inkl. laufender Monat']]
+    .filter(([m], i) => m > 0 && (i === 0 || unbooked > 0))
+    .map(([m, label]) => `<button type="button" class="chip plain" data-pay-all="${m}">${label}: ${L.hours(m)} = ${L.euro(L.payCents(m, wageFor(today)))}</button>`).join('');
   const form = openSheet({
     title: 'Geld erhalten', submitLabel: 'Buchen',
-    body: `<p class="card-foot">Konto jetzt: <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></p>
+    body: `<p class="card-foot">Überstundenkonto jetzt: <b class="${bal + unbooked < 0 ? 'negative' : ''}">${L.hours(bal + unbooked)}</b>${unbooked ? ` (davon ${L.hours(unbooked)} noch nicht abgerechnet)` : ''}</p>
       <div class="card">
       <label class="field"><span>Erhalten am</span><input type="date" name="date" value="${today}"></label>
       <div class="segmented"><button type="button" class="selected" data-pay-mode="euro">Betrag €</button><button type="button" data-pay-mode="hours">Stunden</button></div>
       <label class="field" data-pay-input="euro"><span>Betrag €</span><input name="amount" inputmode="decimal" placeholder="z. B. 450,00" autocomplete="off"></label>
+      ${quick ? `<div class="chips small pay-all">${quick}</div>` : ''}
       <label class="field" data-pay-input="hours" hidden><span>Stunden</span><input name="hours" inputmode="decimal" placeholder="z. B. 12,5" autocomplete="off"></label>
       <label class="field"><span>Stundenlohn €</span><input name="wage" inputmode="decimal" value="${L.formatAmount(wageFor(today), 100, 2)}"></label>
-      <div class="row"><span>Vom Konto abziehen</span><b id="pay-result">–</b></div>
+      <div class="row"><span>Vom Konto abziehen</span><b id="pay-result">–</b></div><p class="row-text small muted" id="pay-round"></p>
       <label class="field"><span>Notiz</span><input name="note" placeholder="optional, z. B. Überweisung Januar" autocomplete="off"></label></div>`,
     onSubmit: f => {
       const r = read();
@@ -239,7 +247,7 @@ export function paymentSheet(ctx, e) {
     if (mode === 'euro') {
       const cents = L.parseAmount(el.amount.value, 100);
       if (!cents || cents < 0) return 'Bitte den erhaltenen Betrag eintragen.';
-      return { cents, wage, minutes: L.paymentMinutes(cents, wage) };
+      return { cents, wage, minutes: L.specialMinutes(cents, wage, L.unit(e)), exact: cents * 60 / wage }; // abgerundet (zu deinen Gunsten)
     }
     const minutes = L.parseAmount(el.hours.value, 60);
     if (!minutes || minutes < 0) return 'Bitte die Stunden eintragen (z. B. 12,5).';
@@ -248,7 +256,15 @@ export function paymentSheet(ctx, e) {
   const update = () => {
     const r = read();
     form.querySelector('#pay-result').textContent = typeof r === 'string' ? '–' : `${L.hours(r.minutes)}${mode === 'hours' ? ` · ${L.euro(r.cents)}` : ''}`;
+    form.querySelector('#pay-round').textContent = typeof r !== 'string' && r.exact && Math.abs(r.exact - r.minutes) > 0.01
+      ? `Genau wären es ${L.formatAmount(Math.round(r.exact / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} abgerundet.` : '';
   };
+  form.querySelectorAll('[data-pay-all]').forEach(b => b.addEventListener('click', () => {
+    form.querySelector('[data-pay-mode=euro]').click();
+    const wage = L.parseAmount(el.wage.value, 100) || wageFor(el.date.value);
+    el.amount.value = L.formatAmount(L.payCents(Number(b.dataset.payAll), wage), 100, 2);
+    update();
+  }));
   form.querySelectorAll('[data-pay-mode]').forEach(b => b.addEventListener('click', () => {
     mode = b.dataset.payMode;
     form.querySelectorAll('[data-pay-mode]').forEach(x => x.classList.toggle('selected', x === b));

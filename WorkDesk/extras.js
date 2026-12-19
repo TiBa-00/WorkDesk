@@ -35,6 +35,13 @@ export function homeHints(S, today = new Date()) {
   const now = L.currentMonth(today);
   const lastDay = today.getDate() === L.daysInMonth(now.year, now.month);
   const hints = [];
+  // Wichtig fürs Geld: nach der Abrechnung geänderte Monate (immer, unabhängig von Erinnerungen)
+  for (const e of S.state.employers.filter(x => !x.archived)) {
+    for (const m of L.staleMonths(S.state, e)) {
+      const what = m.worked !== m.booked ? `abgerechnet ${L.hours(m.booked)}, jetzt ${L.hours(m.worked)}` : 'Sonderleistungen im Monat geändert';
+      hints.push(`<a class="hint-row stale" href="#/a/${e.id}/abschluss/${monthKey(m)}"><span class="grow">⚠︎ <b>${esc(e.name)}</b> · ${monthTitle(m)} wurde nach der Abrechnung geändert (${what}) – bitte neu abrechnen</span><span class="chev">›</span></a>`);
+    }
+  }
   for (const e of S.state.employers.filter(x => !x.archived && x.remindEnabled !== false)) {
     const has = (y, m) => L.entriesInMonth(S.state.entries, e.id, y, m).length > 0;
     if (e.monthlyReportRequired) {
@@ -158,8 +165,14 @@ export { MONTHS };
 
 /** Monat: noch offen → „Abrechnung erstellen“; abgerechnet → „Abrechnung ansehen“ (Stundenzettel + Überstundenblatt)
  *  und darunter klein, wann sie erstellt wurde – antippen = erneut erstellen. */
-export function closingLinks(e, m, last, cls = 'btn primary tint closing-btn') {
+export function closingLinks(e, m, last, cls = 'btn primary tint closing-btn', worked = null, specials = null) {
   const href = `#/a/${e.id}/abschluss/${monthKey(m)}`;
+  const spChanged = last && specials !== null && Number.isFinite(last.specialMinutes) && last.specialMinutes !== specials;
+  if (last && ((worked !== null && worked !== last.workedMinutes) || spChanged)) { // nach der Abrechnung geändert: neu abrechnen
+    return `<p class="warn-box">⚠︎ Seit der Abrechnung geändert: ${worked !== last.workedMinutes ? `abgerechnet ${L.hours(last.workedMinutes)}, jetzt ${L.hours(worked)}` : 'Sonderleistungen in diesem Monat'}. Das Überstundenblatt stimmt erst nach dem Neu-Abrechnen.</p>
+      <a class="${cls}" data-action="start-closing" data-closed="1" data-title="${monthTitle(m)}" href="${href}">Neu abrechnen</a>
+      <button class="redo-link" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Alte Abrechnung ansehen</button>`;
+  }
   if (!last) return `<a class="${cls}" data-action="start-closing" data-title="${monthTitle(m)}" href="${href}">Abrechnung erstellen</a>`;
   return `<button class="${cls}" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Abrechnung ansehen</button>
     <a class="redo-link" data-action="start-closing" data-closed="1" data-title="${monthTitle(m)}" href="${href}"><span class="ok">✓</span> Erstellt am ${fmtDate(L.dateKey(new Date(last.createdAt)))}${last.version > 1 ? ` · Version ${last.version}` : ''} · <u>erneut erstellen</u></a>`;
@@ -243,7 +256,9 @@ function runLive(e, r) {
   const days = Math.round((new Date(L.dateKey(now)) - new Date(L.dateKey(raw))) / 864e5);
   const minutes = Math.max(0, days * 1440 + end - start);
   const wage = L.settingsFor(e, now.getFullYear(), now.getMonth() + 1)?.hourlyWageCents || 0;
-  return `<span>Bisher gearbeitet</span><b>${L.decimalHours(minutes)} h</b>${wage ? `<span>Verdienst</span><b>${L.euro(Math.round(minutes * wage / 60))}</b>` : ''}`;
+  const range = `${L.minutesToTime(start)}–${L.minutesToTime(end)} Uhr`;
+  return `<span>Bisher gearbeitet</span><b>${L.decimalHours(minutes)} h</b>${wage ? `<span>Verdienst</span><b>${L.euro(Math.round(minutes * wage / 60))}</b>` : ''}
+    <small class="run-note">gerechnet ${range}${L.unit(e) === 15 ? ', wie beim „Gehen“ auf Viertelstunden gerundet' : ''}</small>`;
 }
 let liveTimer = null;
 
@@ -282,43 +297,60 @@ export function wireRunStart(ctx, toast) {
 export function payLaterRow(e, booked, unbooked, wage) {
   const bal = booked + unbooked;
   return `<div class="row"><span>Überstundenkonto${unbooked ? `<small class="muted block">inkl. ${L.decimalHours(unbooked)} h noch nicht abgerechnet</small>` : ''}</span>
-    <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal ? `<small class="muted block">≈ ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
+    <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal ? `<small class="muted block">= ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
 }
 
-let archiveOpen = false;
-export const toggleSpecialArchive = () => { archiveOpen = !archiveOpen; };
+/** Stand jeder Sonderleistung (chronologisch abgearbeitet); bei späterer Auszahlung inkl. noch nicht abgerechneter Stunden. */
+function specialStates(st, e) {
+  return L.specialLedger(st, e, { extra: e.payLater ? L.unbookedEvents(st, e) : [] }).items;
+}
 
-/**
- * Sonderleistungen auf der Arbeitgeberseite.
- * Mit Überstundenkonto: oben nur die noch offenen (chronologisch abgearbeitet), abgearbeitete im Archiv.
- * Jahresabrechnung (ViBa): wie bisher alle des Jahres.
- */
-export function specialsSection(S, e, year) {
-  const st = S.state;
-  const rowHtml = (x, extra) => `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
-      <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${extra}</small></span>
-      ${x.offset ? `<span class="negative nowrap">-${L.hours(x.minutes)}</span>` : ''}<span class="chev">›</span></button></div>`;
-  const add = `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sonderausgabe</button>`;
-  if (e.template === 'yearly') {
-    const list = st.specials.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`)).sort((a, b) => a.date.localeCompare(b.date));
-    return section(`Sonderleistungen ${year}`, list.map(x => rowHtml(x, '')).join('') + add, 'Werden in der Jahresabrechnung vom Verdienst abgezogen.');
+function specialStatusText(e, x, items) {
+  if (e.template === 'yearly') return `vom Jahresverdienst ${x.date.slice(0, 4)} abgezogen`;
+  if (!x.offset) return 'nicht verrechnet';
+  const it = items.get(x.id);
+  if (!it) return '';
+  return it.remaining ? `noch offen ${L.hours(it.remaining)} = ${L.euro(L.payCents(it.remaining, x.wageCents))}` : `abgearbeitet am ${fmtDate(it.doneDate)}`;
+}
+
+function specialRow(e, x, items) {
+  const it = items.get(x.id), open = e.template !== 'yearly' && x.offset && it?.remaining;
+  return `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
+    <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}
+      <small class="muted block">${L.euro(x.amountCents)}${x.offset && x.minutes ? ` = ${L.hours(x.minutes)}` : ''} · <span class="${open ? 'warn' : 'ok'}">${specialStatusText(e, x, items)}</span></small></span>
+    <span class="chev">›</span></button></div>`;
+}
+
+/** Arbeitgeberseite: nur ein Knopf zur Liste, mit kurzer Zusammenfassung. */
+export function specialsLink(S, e) {
+  const st = S.state, list = st.specials.filter(x => x.employerId === e.id);
+  const items = specialStates(st, e);
+  const open = e.template === 'yearly' ? [] : list.filter(x => x.offset && items.get(x.id)?.remaining);
+  const openMin = open.reduce((s, x) => s + items.get(x.id).remaining, 0);
+  const info = !list.length ? 'noch keine' : open.length ? `${open.length} offen · ${L.hours(openMin)}` : 'alle abgearbeitet';
+  return section('Sonderleistungen', `<a class="list-row plain" href="#/a/${e.id}/sonderleistungen"><span class="grow">Sonderleistungen &amp; Sachleistungen<small class="muted block">${info}</small></span><span class="chev">›</span></a>`);
+}
+
+/** Eigene Seite: alle Sonderleistungen nach Jahren, aufklappbar (aktuelles Jahr offen). */
+export function specialsView(S, e, header) {
+  const st = S.state, now = new Date().getFullYear();
+  const list = st.specials.filter(x => x.employerId === e.id).sort((a, b) => b.date.localeCompare(a.date));
+  const items = specialStates(st, e);
+  const firstYear = Math.min(now, ...list.map(x => Number(x.date.slice(0, 4))), ...st.entries.filter(x => x.employerId === e.id).map(x => Number(x.date.slice(0, 4))));
+  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Sonderleistungen' });
+  if (e.template !== 'yearly') {
+    const open = list.filter(x => x.offset && items.get(x.id)?.remaining);
+    const min = open.reduce((s, x) => s + items.get(x.id).remaining, 0);
+    const cents = open.reduce((s, x) => s + L.payCents(items.get(x.id).remaining, x.wageCents), 0);
+    html += section('Stand', `<div class="row"><span>Noch offen</span><b class="${min ? 'negative' : ''}">${min ? `${L.hours(min)} = ${L.euro(cents)}` : 'nichts – alles abgearbeitet'}</b></div>`,
+      'Gearbeitete Stunden werden der Reihe nach mit der ältesten offenen Sonderleistung verrechnet. Ist das Überstundenkonto beim Erhalt im Plus, wird sofort verrechnet.');
   }
-  // spätere Auszahlung: gearbeitete Stunden zählen sofort; sonst erst mit dem Monatsabschluss (Überstunden)
-  const led = L.specialLedger(st, e, { extra: e.payLater ? L.unbookedEvents(st, e) : [] });
-  const all = st.specials.filter(x => x.employerId === e.id).sort((a, b) => a.date.localeCompare(b.date));
-  const isOpen = x => x.offset && (led.items.get(x.id)?.remaining || 0) > 0;
-  const open = all.filter(isOpen), done = all.filter(x => !isOpen(x));
-  const status = x => {
-    const it = led.items.get(x.id);
-    if (!x.offset) return ' · nicht verrechnet';
-    if (!it) return '';
-    return it.remaining ? ` · noch offen ${L.hours(it.remaining)} von ${L.hours(it.total)}` : ` · abgearbeitet am ${fmtDate(it.doneDate)}`;
-  };
-  let body = open.map(x => rowHtml(x, status(x))).join('') || (all.length ? '<p class="row-text muted">Keine offenen Sonderleistungen – alles abgearbeitet.</p>' : '');
-  if (done.length) {
-    body += `<button class="list-row plain" data-action="special-archive"><span class="grow">${archiveOpen ? 'Archiv ausblenden' : `Archiv: ${done.length} abgearbeitet${done.length === 1 ? 'e' : ''} anzeigen`}</span><span class="chev">${archiveOpen ? '⌃' : '›'}</span></button>`;
-    if (archiveOpen) body += `<div class="special-archive">${done.slice().reverse().map(x => rowHtml(x, status(x))).join('')}</div>`;
+  html += `<button class="btn" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sachleistung</button>`;
+  for (let y = now; y >= firstYear; y--) {
+    const yl = list.filter(x => x.date.startsWith(`${y}-`));
+    const sum = yl.reduce((s, x) => s + x.amountCents, 0);
+    html += `<details class="year-fold" ${y === now ? 'open' : ''}><summary><b>${y}</b><span class="muted">${yl.length ? `${yl.length} · ${L.euro(sum)}` : 'keine'}</span></summary>
+      <div class="card">${yl.length ? yl.map(x => specialRow(e, x, items)).join('') : '<p class="row-text muted">Keine Einträge.</p>'}</div></details>`;
   }
-  return section('Sonderleistungen', body + add,
-    'Zum Beispiel ein Gerät, das der Arbeitgeber für dich gekauft hat. Es wird mit dem Überstundenkonto verrechnet – mehrere der Reihe nach, älteste zuerst.');
+  return html;
 }

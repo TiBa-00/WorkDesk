@@ -151,6 +151,9 @@ test('Ausgleichstage: Priorität Sa, Fr, Mo …, 2–13 h je Tag, Viertelstunden
   // 4 h: zwei gleiche 2-h-Tage wären nötig → lieber 1 Tag mit 4 h
   assert.deepEqual(L.allocateCompensation(e, entries, 2027, 2, 240).items.map(x => x.minutes), [240]);
   assert.equal(L.specialMinutes(136000, 1700), 4800);
+  assert.equal(L.specialMinutes(80000, 1700), 2820); // 47,06 h → 47,00 h (Viertelstunde, zu deinen Gunsten)
+  assert.equal(L.specialMinutes(80000, 1700, 1), 2823); // minutengenau abgerundet
+  assert.equal(L.specialMinutes(60000, 1500), 2400);
 });
 
 test('Ganze Tage für den Stundenzettel: möglichst nah ans Ziel, nie darüber, kein Tag geteilt', () => {
@@ -214,4 +217,41 @@ test('Sonderleistungen werden chronologisch abgearbeitet (älteste zuerst)', () 
   assert.equal(r.items.get('pc').remaining, 1800);
   // until: Stand an einem Datum
   assert.equal(L.specialLedger(st, e, { until: '2026-12-05' }).balance, -2400);
+});
+
+test('Geld erhalten: Betrag und Stundenlohn überstehen Speichern und Laden', () => {
+  const s = L.seedState();
+  s.overtime.push({ id: 'p1', employerId: s.employers[1].id, date: '2027-02-26', minutes: -1080, kind: 'payment', amountCents: 27000, wageCents: 1500, reportKey: null, specialId: null, note: 'Lohn erhalten', createdAt: null });
+  const back = L.parseBackup(JSON.stringify(L.makeBackup(s)));
+  const p = back.data.overtime.find(t => t.id === 'p1');
+  assert.equal(p.amountCents, 27000);
+  assert.equal(p.wageCents, 1500);
+  const y = L.yearSummary(back.data, back.data.employers[1], 2027);
+  assert.equal(y.months[1].paymentCents, 27000);
+});
+
+test('Verrechnung: Stand = Summe aller Buchungen, nie Guthaben und offene Sonderleistung zugleich (500 Zufallsfolgen)', () => {
+  let seed = 7;
+  const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  for (let run = 0; run < 500; run++) {
+    const e = { id: 'E', openingOvertimeMinutes: (rnd(3) - 1) * 15 * rnd(40) };
+    const specials = [], overtime = [];
+    for (let i = 0; i < 1 + rnd(15); i++) {
+      const date = `2026-${String(1 + rnd(12)).padStart(2, '0')}-${String(1 + rnd(28)).padStart(2, '0')}`;
+      const kind = rnd(4);
+      if (kind === 0) { const id = 's' + i, m = 15 * (1 + rnd(200)); specials.push({ id, employerId: 'E', date, offset: true, minutes: m }); overtime.push({ employerId: 'E', date, minutes: -m, specialId: id }); }
+      else if (kind === 1) overtime.push({ employerId: 'E', date, minutes: -15 * rnd(60), kind: 'payment' });
+      else overtime.push({ employerId: 'E', date, minutes: 15 * (rnd(120) - 20), kind: 'closing' });
+    }
+    const st = { specials, overtime, reports: [], entries: [] };
+    const r = L.specialLedger(st, e);
+    assert.equal(r.balance, L.overtimeBalance(e, overtime), `Lauf ${run}`);
+    const open = specials.filter(x => r.items.get(x.id).remaining > 0);
+    if (r.balance > 0) assert.equal(open.length, 0, `Lauf ${run}: Guthaben trotz offener Sonderleistung`);
+    for (const x of specials) { const it = r.items.get(x.id); assert.ok(it.remaining >= 0 && it.remaining <= it.total); assert.equal(!it.remaining, !!it.doneDate); }
+    // offene Sonderleistungen: immer die jüngsten (älteste wird zuerst abgearbeitet)
+    const sorted = specials.slice().sort((a, b) => a.date.localeCompare(b.date));
+    const firstOpen = sorted.findIndex(x => r.items.get(x.id).remaining > 0);
+    if (firstOpen >= 0) for (const x of sorted.slice(firstOpen + 1)) assert.ok(r.items.get(x.id).remaining > 0 || r.items.get(x.id).doneDate === x.date, `Lauf ${run}: Reihenfolge`);
+  }
 });
