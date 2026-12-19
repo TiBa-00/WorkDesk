@@ -232,12 +232,31 @@ export function runStartHtml(e, r) {
     <p class="row-text">Eingestempelt${other ? ` seit <span class="warn">${fmtDate(L.dateKey(raw))}</span>` : ''} – Beginn bei Bedarf korrigieren:</p>
     ${timeRow('runstart', 'Beginn', shown, L.unit(e))}
     ${shown !== t ? `<p class="row-text small muted" id="run-raw">gestempelt ${t} · gebucht wird ${shown}</p>` : ''}
+    <div class="run-live" id="run-live">${runLive(e, r)}</div>
   </form>`;
 }
 
+/** Bisher gearbeitet – so gerechnet, als würde jetzt „Gehen“ gestempelt (gleiche Rundung). */
+function runLive(e, r) {
+  const raw = new Date(r.rawStart), now = new Date();
+  const start = L.timeToMinutes(L.roundTime(L.timeOfDate(raw), e)), end = L.timeToMinutes(L.roundTime(L.timeOfDate(now), e));
+  const days = Math.round((new Date(L.dateKey(now)) - new Date(L.dateKey(raw))) / 864e5);
+  const minutes = Math.max(0, days * 1440 + end - start);
+  const wage = L.settingsFor(e, now.getFullYear(), now.getMonth() + 1)?.hourlyWageCents || 0;
+  return `<span>Bisher gearbeitet</span><b>${L.decimalHours(minutes)} h</b>${wage ? `<span>Verdienst</span><b>${L.euro(Math.round(minutes * wage / 60))}</b>` : ''}`;
+}
+let liveTimer = null;
+
 export function wireRunStart(ctx, toast) {
+  clearInterval(liveTimer);
   const form = document.getElementById('run-start');
   if (!form) return;
+  const live = () => {
+    const r = ctx.state.running, e = r && ctx.state.employers.find(x => x.id === r.employerId), box = document.getElementById('run-live');
+    if (!r || !e || !box || !document.body.contains(box)) { clearInterval(liveTimer); return; }
+    box.innerHTML = runLive(e, r);
+  };
+  liveTimer = setInterval(live, 20000); // läuft mit, solange die Seite offen ist
   wireTimePickers(form);
   form.addEventListener('click', ev => {
     const b = ev.target.closest('button[data-shift]');
@@ -255,5 +274,6 @@ export function wireRunStart(ctx, toast) {
     r.rawStart = d.toISOString();
     document.getElementById('run-raw')?.remove();
     ctx.commit(`Beginn auf ${L.timeOfDate(d)} geändert`);
+    live();
   });
 }

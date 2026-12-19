@@ -453,3 +453,11 @@ table.grid td small.block { white-space: normal; min-width: 0; overflow-wrap: an
 .run-start { margin-bottom: 12px; }
 .run-start .time-field { margin: 6px 0 2px; }
 #sheet-pay-row[hidden] { display: none; }
+/* Standard-Beginn: Kommen und Gehen nebeneinander */
+.stamp-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.stamp-pair .btn.big { padding: 22px 10px; font-size: 21px; }
+/* Eingestempelt: bisher gearbeitet und verdient */
+.run-live { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline; margin-top: 10px; padding: 12px 14px; border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
+.run-live b { font-size: 20px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
+.run-live span { color: var(--muted); }
