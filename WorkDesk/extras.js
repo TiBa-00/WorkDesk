@@ -1,6 +1,6 @@
 // Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
 import * as L from './logic.js';
-import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section } from './ui.js';
+import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section, openSheet } from './ui.js';
 import * as store from './store.js';
 
 const pad = n => String(n).padStart(2, '0');
@@ -426,4 +426,34 @@ export function previewOvertime(st, e, m, d) {
     specials, carryIn, history, period, remark: '', banked: [], settle: L.settleInfo(st, e, prefix, c, false), paidCents: 0, date: monthEnd, preview: true,
     conv: st.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(prefix)), moves: L.monthMoves(st, e, prefix, key),
   };
+}
+
+/** Ausgleichstage einer Abrechnung prüfen (Summe, im Monat, kein Arbeitstag, nicht doppelt). null = in Ordnung. */
+export function checkAllocations(c, m) {
+  if (!c.need) return null;
+  // Unter 2 h wird kein Tag erzeugt; ohne eigene Einträge ist das in Ordnung.
+  if (c.need < L.ALLOC_MIN && !c.allocations.length) return null;
+  const sum = c.allocations.reduce((s, a) => s + a.minutes, 0);
+  if (sum !== c.need) return `Die Ausgleichstage ergeben ${L.decimalHours(sum)} h, nötig sind ${L.decimalHours(c.need)} h.`;
+  const busy = new Set(c.list.map(x => x.date));
+  for (const a of c.allocations) {
+    if (!a.date.startsWith(monthKey(m))) return `Der Ausgleichstag ${fmtDate(a.date)} liegt nicht im ${MONTHS[m.month - 1]}.`;
+    if (busy.has(a.date)) return `Am ${fmtDate(a.date)} hast du gearbeitet. Bitte einen freien Tag wählen.`;
+  }
+  if (new Set(c.allocations.map(a => a.date)).size !== c.allocations.length) return 'Ein Ausgleichstag ist doppelt.';
+  return null;
+}
+
+/**
+ * Nach dem Abrechnen: sobald das Teilen-Fenster zu ist, „Jetzt Daten sichern?“ anbieten.
+ * (iOS öffnet ein zweites Teilen-Fenster nur nach einem Tipp – deshalb dieser eine Knopf.)
+ */
+export function offerBackup(ctx) {
+  if (!navigator.canShare) return; // nur wo es ein Teilen-Fenster gibt (iPhone, Mac, Handy); sonst wäre es ein Download
+  openSheet({
+    title: 'Daten sichern', submitLabel: 'Alle Daten sichern',
+    body: `<p class="row-text">Die Abrechnung ist gebucht. Jetzt gleich alle Daten sichern?</p>
+      <p class="card-foot">Im Teilen-Fenster „In Dateien sichern“ wählen, den Ordner WorkDesk in iCloud Drive öffnen und die alte Datei ersetzen. Mit „Abbrechen“ überspringst du das.</p>`,
+    onSubmit: () => { ctx.backup(); },
+  });
 }

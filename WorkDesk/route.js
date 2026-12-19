@@ -2,6 +2,7 @@
 // Photon (komoot) für die Adresssuche, OSRM für die Strecke. Kilometer bleiben jederzeit von Hand änderbar.
 import * as L from './logic.js';
 import { esc } from './ui.js';
+import { showRouteMap } from './map.js';
 
 const PHOTON = 'https://photon.komoot.io/api/';
 const OSRM = 'https://router.project-osrm.org/route/v1/driving/';
@@ -19,7 +20,9 @@ export function routeFields(route, settings) {
       <label class="row"><span>Hin- und Rückfahrt</span><input type="checkbox" class="switch" name="roundTrip" ${route.roundTrip !== false ? 'checked' : ''}></label>
       <button type="button" class="btn route-calc" data-route-calc>Kilometer berechnen</button>
       <p class="row-text small route-result" hidden></p>
-      <label class="field"><span>Kilometer</span><input name="km" inputmode="decimal" placeholder="z. B. 42,6" value="${route.kmTenths ? L.formatAmount(route.kmTenths, 10, 1) : ''}"></label></div>
+      <label class="field"><span>Kilometer</span><input name="km" inputmode="decimal" placeholder="z. B. 42,6" value="${route.kmTenths ? L.formatAmount(route.kmTenths, 10, 1) : ''}"></label>
+      <input type="hidden" name="routeLine" value="${esc(route.line || '')}">
+      <div class="route-map-wrap" hidden><div class="route-map"></div><button type="button" class="mini-btn map-reset" data-map-reset>⤢ Ganze Route</button><p class="row-text small muted map-note" hidden></p></div></div>
     <p class="card-foot">Beim Tippen erscheinen Adressvorschläge. „Kilometer berechnen“ rechnet die Strecke in der Reihenfolge der Ziele und rundet auf volle Kilometer auf${settings.homeAddress ? '' : ' (für „Zuhause“ bitte die Heimatadresse in den Einstellungen eintragen)'}. Dafür werden die Adressen an OpenStreetMap-Dienste geschickt (Photon von komoot, OSRM). Die Kilometer kannst du jederzeit selbst ändern.</p>`;
 }
 
@@ -27,6 +30,23 @@ function addrRow(kind, label, value, point, removable = false) {
   const geo = point ? `data-lat="${point.lat}" data-lon="${point.lon}"` : '';
   return `<div class="addr-row"><label class="field"><span>${label}</span><input ${kind === 'from' ? 'name="from"' : 'data-stop'} class="addr-input" value="${esc(value)}" ${geo} autocomplete="off" placeholder="Adresse oder Ort"></label>
     ${removable ? '<button type="button" class="addr-del" data-route-del aria-label="Ziel entfernen">×</button>' : ''}<div class="addr-suggest" hidden></div></div>`;
+}
+
+/** Strecke (OSRM-Polyline) der letzten Berechnung – für die Karte, wird mit der Fahrt gespeichert. */
+export const routeLine = form => form.elements.routeLine?.value || '';
+
+/** Karte zur Fahrt zeigen, wenn eine berechnete Strecke da ist (sonst ausblenden). */
+async function drawMap(form, card) {
+  const wrap = card.querySelector('.route-map-wrap');
+  const line = routeLine(form);
+  const inputs = [card.querySelector('[name=from]'), ...card.querySelectorAll('[data-stop]')].filter(i => i?.dataset.lat);
+  if (!line || !inputs.length) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  const note = wrap.querySelector('.map-note');
+  try {
+    await showRouteMap(wrap.querySelector('.route-map'), { line, points: inputs.map(i => ({ lat: Number(i.dataset.lat), lon: Number(i.dataset.lon), label: i.value.trim() })) });
+    note.hidden = true;
+  } catch (err) { note.textContent = err.message; note.hidden = false; }
 }
 
 /** Bekannte Koordinaten der Eingaben (für route.points beim Sichern). */
@@ -48,6 +68,7 @@ export function wireRoute(form, settings) {
     const input = ev.target.closest('.addr-input');
     if (!input) return;
     delete input.dataset.lat; delete input.dataset.lon;
+    form.elements.routeLine.value = ''; card.querySelector('.route-map-wrap').hidden = true; // Strecke neu berechnen
     sync();
     clearTimeout(timer);
     const q = input.value.trim();
@@ -72,12 +93,16 @@ export function wireRoute(form, settings) {
       } catch { box.hidden = true; }
     }, 350);
   });
+  form.elements.roundTrip.addEventListener('change', () => { form.elements.routeLine.value = ''; card.querySelector('.route-map-wrap').hidden = true; });
+  if (routeLine(form)) drawMap(form, card); // gespeicherte Fahrt: Karte gleich zeigen
   card.addEventListener('focusout', ev => {
     const row = ev.target.closest('.addr-row');
     setTimeout(() => { if (row && !row.contains(document.activeElement)) row.querySelector('.addr-suggest').hidden = true; }, 200);
   });
   card.addEventListener('click', async ev => {
-    if (ev.target.closest('[data-route-add]')) {
+    if (ev.target.closest('[data-map-reset]')) {
+      card.querySelector('.route-map')._fit?.();
+    } else if (ev.target.closest('[data-route-add]')) {
       const wrap = card.querySelector('.route-stops');
       wrap.insertAdjacentHTML('beforeend', addrRow('stop', 'Ziel', '', null, true));
       sync();
@@ -93,6 +118,8 @@ export function wireRoute(form, settings) {
       try {
         const r = await calculate(card, form.elements.roundTrip.checked, settings);
         form.elements.km.value = String(r.kmTenths / 10);
+        form.elements.routeLine.value = r.line || '';
+        drawMap(form, card);
         out.textContent = `${r.kmTenths / 10} km · ${r.names.join(' → ')}`;
         out.className = 'row-text small route-result ok-text';
         form.elements.km.dispatchEvent(new Event('input', { bubbles: true }));
@@ -149,10 +176,10 @@ async function calculate(card, roundTrip, settings) {
   for (const s of stops) pts.push(await locate(s, settings));
   if (!pts[0]) throw new Error('Bitte einen Start eintragen.');
   if (roundTrip) pts.push(pts[0]);
-  const data = await getJSON(`${OSRM}${pts.map(p => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(';')}?overview=false`);
+  const data = await getJSON(`${OSRM}${pts.map(p => `${p.lon.toFixed(6)},${p.lat.toFixed(6)}`).join(';')}?overview=simplified&geometries=polyline`);
   const meters = data.routes?.[0]?.distance;
   if (data.code !== 'Ok' || typeof meters !== 'number') throw new Error('Für diese Ziele wurde keine Strecke gefunden.');
   const short = i => i.value.trim().split(',')[0];
   const names = [short(from), ...stops.map(short), ...(roundTrip ? [short(from)] : [])];
-  return { kmTenths: Math.ceil(meters / 1000 - 1e-9) * 10, names }; // immer auf volle Kilometer aufrunden
+  return { kmTenths: Math.ceil(meters / 1000 - 1e-9) * 10, names, line: data.routes[0].geometry || '' }; // immer auf volle Kilometer aufrunden
 }
