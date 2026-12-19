@@ -333,3 +333,36 @@ test('Saison: Zeitraum, Bezeichnung, Zuordnung der Monate', () => {
   assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'Sauerwald' }] }).employers[0].seasonStart, 1);
   assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'X', seasonStart: '4' }] }).employers[0].seasonStart, 4);
 });
+
+test('Dokumentation mit Events: Stunden, Geld, €/h, Jahr, offen, Sicherung', () => {
+  const e = { ...L.DEFAULT_EMPLOYER, id: 'd', name: 'Doku', docOnly: true };
+  const en = (id, date, start, end, eventId, breakMinutes = 0) => ({ ...L.DEFAULT_ENTRY, id, employerId: 'd', date, start, end, breakMinutes, note: '', eventId });
+  const raw = {
+    employers: [e],
+    entries: [en('a', '2027-06-11', '16:00', '23:00', 'sf'), en('b', '2027-06-12', '10:00', '18:30', 'sf', 30), en('c', '2027-06-13', '11:00', '15:00', 'sf'),
+      en('d', '2027-08-01', '09:00', '17:00', 'mk'), en('x', '2027-09-03', '08:00', '10:00', undefined), en('z', '2026-12-31', '20:00', '23:00', 'sil')],
+    events: [
+      { id: 'sf', employerId: 'd', name: 'Schützenfest Brilon', closed: true, payments: [{ date: '2027-07-01', amountCents: 15000 }, { date: '2027-07-20', amountCents: 12000, note: 'Rest' }] },
+      { id: 'mk', employerId: 'd', name: 'Markt', closed: true, payments: [] },
+      { id: 'sil', employerId: 'd', name: 'Silvester', closed: true, payments: [{ date: '2027-01-15', amountCents: 9000 }] },
+      { id: 'nn', employerId: 'd', name: 'Kirmes', closed: false, createdAt: '2027-10-01T10:00:00Z', payments: [{ date: '2027-09-30', amountCents: 5000 }] },
+    ],
+  };
+  const st = L.normalizeData(JSON.parse(JSON.stringify(L.backupData(L.normalizeData(raw))))); // durch Sicherung und Laden
+  const y = L.eventsYear(st, st.employers[0], 2027);
+  assert.deepEqual(y.events.map(i => i.ev.name), ['Schützenfest Brilon', 'Markt', 'Kirmes']); // Silvester zählt zu 2026 (stattgefunden), Geld im Januar egal
+  const sf = y.events[0];
+  assert.equal(sf.minutes, 7 * 60 + 8 * 60 + 4 * 60); // 7 h + (8,5 h − 30 min) + 4 h = 19 h
+  assert.equal(sf.paid, 27000); assert.equal(sf.days, 3); assert.equal(sf.perHour, Math.round(27000 * 60 / 1140)); // 270 € / 19 h = 14,21 €/h
+  assert.equal(y.events[1].unpaid, true); // Markt: abgeschlossen, kein Geld
+  assert.equal(y.events[2].ev.closed, false); assert.equal(y.events[2].paid, 5000); // Geld auch vor Abschluss
+  assert.equal(y.loose.length, 1); assert.equal(y.looseMinutes, 120); // Eintrag ohne Event
+  assert.equal(y.minutes, 1140 + 480 + 0 + 120);
+  assert.equal(y.paid, 27000 + 5000);
+  assert.equal(y.unpaid, 1); assert.equal(y.open, 1);
+  assert.equal(y.perHour, Math.round(27000 * 60 / 1140)); // Ø nur über Events mit Geld UND Stunden (Kirmes: Geld, aber noch 0 h → nicht im Ø)
+  assert.deepEqual(L.eventsYear(st, st.employers[0], 2026).events.map(i => i.ev.name), ['Silvester']);
+  assert.equal(st.employers[0].docOnly, true);
+  // Abrechnung unberührt: kein Überstundenkonto, keine Zahlungen im Konto
+  assert.equal(L.overtimeBalance(st.employers[0], st.overtime), 0);
+});
