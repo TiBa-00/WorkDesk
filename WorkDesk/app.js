@@ -28,14 +28,14 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { checkAllocations, offerBackup, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
+import { checkAllocations, longCheck, longRunNote, offerBackup, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.23';
+export const APP_VERSION = '1.24';
 
 let state;
 let loadFailed = false;
@@ -718,7 +718,7 @@ function entrySheet(existing, stamp, preset = {}) {
       <label class="field"><span>Arbeitgeber</span><select name="employerId">${employers.map(e => `<option value="${e.id}" ${e.id === v.employerId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>
       <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label></div>${eventField(state, emp0, v)}`;
   if (stamp) {
-    body += `<p class="card-foot">Gestempelt ${L.timeOfDate(stamp.rawStart)}–${L.timeOfDate(stamp.rawEnd)}, auf Viertelstunden gerundet. Mit −15 / +15 oder direkt in der Uhrzeit korrigieren.</p>`;
+    body += longRunNote(stamp.rawStart, stamp.rawEnd) + `<p class="card-foot">Gestempelt ${L.timeOfDate(stamp.rawStart)}–${L.timeOfDate(stamp.rawEnd)}, auf Viertelstunden gerundet. Mit −15 / +15 oder direkt in der Uhrzeit korrigieren.</p>`;
   } else if (existing?.rawStart) {
     body += `<p class="card-foot">Ursprünglich gestempelt ${L.timeOfDate(new Date(existing.rawStart))}–${existing.rawEnd ? L.timeOfDate(new Date(existing.rawEnd)) : '?'}.</p>`;
   }
@@ -752,6 +752,8 @@ function entrySheet(existing, stamp, preset = {}) {
       const breakMinutes = breakText === '' ? 0 : Number(breakText);
       if (!Number.isInteger(breakMinutes) || breakMinutes < 0) return 'Bitte die Pause in ganzen Minuten eintragen.';
       if (breakMinutes >= L.entryMinutes({ start, end })) return 'Die Pause ist so lang wie die Arbeitszeit oder länger.';
+      const long = longCheck(f, L.entryMinutes({ start, end }) - breakMinutes);
+      if (long) return long;
       const wageCents = ownWageOf(el);
       if (wageCents === null) return 'Bitte den anderen Stundenlohn als Betrag eintragen (z. B. 20,00) oder leer lassen.';
       const note = el.note.value.trim(), eventId = eventOf(emp, el);
@@ -1146,7 +1148,7 @@ document.addEventListener('change', ev => {
   } else if (t.id === 'logo-input') {
     handleLogoFile(CTX, t, host && employerById(host.dataset.employer), toast);
   } else if (host && t.dataset.field && (t.type === 'checkbox' || t.tagName === 'SELECT')) {
-    employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : ['allocationMaxMinutes', 'suggestCount'].includes(t.dataset.field) ? Number(t.value) : t.value;
+    employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : ['allocationMaxMinutes', 'suggestCount', 'payReminderWeeks'].includes(t.dataset.field) ? Number(t.value) : t.value;
     commit(t.dataset.label || 'Einstellung');
     if ('rerender' in t.dataset) render();
   } else {
