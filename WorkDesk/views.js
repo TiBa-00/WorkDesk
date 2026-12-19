@@ -129,21 +129,22 @@ export function yearSummaryTable(S, e, year) {
   const dh = L.decimalHours;
   const signed = m => (m > 0 ? '+' : m < 0 ? '-' : '') + dh(Math.abs(m));
   const perMonth = s.wages.length > 1; // Lohn wechselt im Jahr: eigene Spalte
-  const rows = s.months.map(m => `<tr><td class="b"><a href="#/a/${e.id}/monat/${year}-${String(m.month).padStart(2, '0')}">${MONTHS[m.month - 1]}</a>${m.note ? `<small class="muted block">${esc(m.note)}</small>` : ''}</td>
+  const p = s.period, season = L.isSeason(e);
+  const rows = s.months.map(m => `<tr><td class="b"><a href="#/a/${e.id}/monat/${m.year}-${String(m.month).padStart(2, '0')}">${MONTHS[m.month - 1]}${season ? ` ${m.year}` : ''}</a>${m.note ? `<small class="muted block">${esc(m.note)}</small>` : ''}</td>
     ${perMonth ? `<td class="num">${(m.worked || m.closed) && m.wage ? L.formatAmount(m.wage, 100, 2) : '–'}</td>` : ''}
     <td class="num">${m.worked || m.closed ? dh(m.worked) : '–'}</td>
     <td class="num ${m.closed ? '' : 'muted'}">${m.closed ? dh(m.paid) : m.worked ? 'offen' : '–'}</td>
     <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) : m.worked ? 'offen' : '–'}</td></tr>`).join('');
-  return `<h2 class="card-title">Jahresübersicht${s.wages.length === 1 ? ` · ${L.euro(s.wages[0])}/h` : ''}</h2>
+  return `<h2 class="card-title">${p.word}übersicht${s.wages.length === 1 ? ` · ${L.euro(s.wages[0])}/h` : ''}</h2>
     <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th>${perMonth ? '<th class="num">€/h</th>' : ''}<th class="num">Gearbeitet</th><th class="num">Ausgezahlt</th><th class="num">Überst.</th></tr></thead>
     <tbody>${rows}</tbody><tfoot>
       <tr><td>Stunden</td>${perMonth ? '<td></td>' : ''}<td class="num">${dh(s.totals.worked)}</td><td class="num">${dh(s.totals.paid)}</td><td class="num">${signed(s.totals.overtime)}</td></tr>
       <tr><td>in Euro</td>${perMonth ? '<td></td>' : ''}<td class="num">${L.euro(s.totals.workedCents)}</td><td class="num">${L.euro(s.totals.paidCents)}</td><td class="num">${L.euro(s.totals.overtimeCents)}</td></tr>
     </tfoot></table></div>
     ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
-    <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' h', '')}</b><small>aus ${year - 1}</small></div>
-      <div><b>${signed(s.totals.overtime + s.corrections + s.conversion)}</b><small>Überstunden ${year}</small></div>
-      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · = ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>
+    <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' h', '')}</b><small>aus ${p.prevLabel}</small></div>
+      <div><b>${signed(s.totals.overtime + s.corrections + s.conversion)}</b><small>Überstunden ${p.label}</small></div>
+      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Stand ${fmtDate(p.last)}${s.endBalance && L.carryValue(s).wage ? ` · = ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>
     ${s.conversions.map(t => `<div class="warn-box info">Neuer Stundenlohn ab ${fmtDate(t.date)}: Überstundenkonto ${L.hours(t.before)} zu ${L.euro(t.oldWage)} (${L.euro(L.payCents(t.before, t.oldWage))}) wertgleich umgerechnet auf <b>${L.hours(t.after)}</b> zu ${L.euro(t.newWage)}.${roundNote(t)}</div>`).join('')}`;
 }
 
@@ -181,8 +182,10 @@ export function viewEmployerSettings(S, e) {
     + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
     + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
     + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
-    + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled),
+    + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled)
+    + selectField('seasonStart', 'Jahresbericht beginnt im', String(L.seasonStart(e)), MONTHS.map((n, i) => [String(i + 1), n]), true),
     [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
+      L.isSeason(e) ? `Saison ${MONTHS[L.seasonStart(e) - 1]} bis ${MONTHS[(L.seasonStart(e) + 10) % 12]}: Aus „Jahresbericht“ wird „Saisonbericht“, Übertrag und Abschluss gelten für die Saison.` : '',
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
@@ -287,7 +290,7 @@ export function viewSettings(S) {
 export function viewYearReport(S, year) {
   const dh = L.decimalHours;
   const rows = S.state.employers.filter(e => !e.archived || S.state.entries.some(x => x.employerId === e.id && x.date.startsWith(`${year}-`))).map(e => {
-    const s = L.yearSummary(S.state, e, year);
+    const s = L.yearSummary(S.state, e, year, { cal: true }); // Gesamtübersicht: immer Kalenderjahr, auch bei Saison
     const entries = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
     const travel = entries.reduce((sum, x) => {
       const p = L.parseDate(x.date);
@@ -315,7 +318,7 @@ export function viewYearReport(S, year) {
     const workedCents = s.months.reduce((sum, m) => sum + monthCents(m), 0);
     const openMonths = yearlyOnly ? [] : s.months.filter(m => m.reportPaid === null && m.worked);
     const paidMin = yearlyOnly ? s.totals.worked : s.months.reduce((sum, m) => sum + (m.reportPaid || 0) + (m.paymentMinutes || 0), 0);
-    const otMin = yearlyOnly ? 0 : s.endBalance + openMonths.reduce((sum, m) => sum + m.worked, 0);
+    const otMin = yearlyOnly ? 0 : s.endBalance + openMonths.reduce((sum, m) => sum + L.monthEquivMinutes(S.state, e, year, m.month), 0); // wertgleich wie beim Abrechnen
     const otCents = yearlyOnly ? 0 : carry.cents + openMonths.reduce((sum, m) => sum + monthCents(m), 0);
     return { e, worked: s.totals.worked, workedCents, paidMin, paidCents: paid, otMin, otCents, km, carryIn: s.carryIn, carry, paid, open: open + owed, owed, travel, goods,
       otValue: !e.payLater && s.endBalance ? carry.cents : 0, balance: yearlyOnly && !s.carryIn && !s.endBalance ? null : s.endBalance };
@@ -430,38 +433,39 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
-    ${closingLinks(e, m, closed, 'btn primary', list.reduce((s, x) => s + L.entryMinutes(x), 0), L.monthSpecialMinutes(S.state, e.id, monthKey(m)))}`;
+    ${closingLinks(e, m, closed, 'btn primary', L.monthEquivMinutes(S.state, e, m.year, m.month), L.monthSpecialMinutes(S.state, e.id, monthKey(m)))}`;
   return html;
 }
 
 export function viewYearTable(S, e, year) {
   const travel = e.travelEnabled || S.state.entries.some(x => x.employerId === e.id && x.route?.kmTenths);
-  const all = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
+  const p = L.period(e, year); // Jahr oder Saison
+  const all = S.state.entries.filter(x => x.employerId === e.id && L.inPeriod(p, x.date));
   let html = header({
     back: { href: `#/a/${e.id}`, label: e.name },
-    title: `<a class="arrow" href="#/a/${e.id}/jahr/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/jahr/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
+    title: `<a class="arrow" href="#/a/${e.id}/jahr/${year - 1}" aria-label="Vorjahr">‹</a>${p.name}<a class="arrow" href="#/a/${e.id}/jahr/${year + 1}" aria-label="Nächstes Jahr">›</a>`,
     right: `<button class="pill-btn" data-action="toggle-select-mode">${S.selectMode ? 'Fertig' : 'Auswählen'}</button>`,
   });
   if (e.template !== 'yearly') html += yearSummaryTable(S, e, year);
   const ys = L.yearSpecialsReport(S.state, e, year);
-  if (ys.length) html += `<h2 class="card-title">Sonderleistungen ${year}</h2><div class="card">${ys.map(r => `<div class="row"><span>${fmtDate(r.special.date)} · ${esc(r.special.description)}${r.carried ? ' <small class="muted">(Vorjahr)</small>' : ''}<small class="muted block">${L.euro(r.special.amountCents)}${r.special.offset ? ` = ${L.hours(r.special.minutes)}` : ''}</small></span><b class="${r.remaining ? 'negative' : ''} small">${L.specialStatus(r)}</b></div>`).join('')}</div>`;
+  if (ys.length) html += `<h2 class="card-title">Sonderleistungen ${p.label}</h2><div class="card">${ys.map(r => `<div class="row"><span>${fmtDate(r.special.date)} · ${esc(r.special.description)}${r.carried ? ' <small class="muted">(Vorjahr)</small>' : ''}<small class="muted block">${L.euro(r.special.amountCents)}${r.special.offset ? ` = ${L.hours(r.special.minutes)}` : ''}</small></span><b class="${r.remaining ? 'negative' : ''} small">${L.specialStatus(r)}</b></div>`).join('')}</div>`;
   html += `<h2 class="card-title">Einsätze</h2>`;
   const cols = (travel ? 7 : 6) + (S.selectMode ? 1 : 0);
   let body = '';
-  for (let month = 1; month <= 12; month++) {
-    const list = L.entriesInMonth(all, e.id, year, month);
+  for (const { year: y, month } of p.months) {
+    const list = L.entriesInMonth(all, e.id, y, month);
     const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
     const total = travel ? list.reduce((s, x) => s + entryValues(e, x).total, 0) : 0;
-    body += `<tr class="month-head"><td colspan="${cols}"><a href="#/a/${e.id}/monat/${year}-${String(month).padStart(2, '0')}">${MONTHS[month - 1]}</a>
+    body += `<tr class="month-head"><td colspan="${cols}"><a href="#/a/${e.id}/monat/${y}-${String(month).padStart(2, '0')}">${MONTHS[month - 1]}${L.isSeason(e) ? ` ${y}` : ''}</a>
       <span class="muted">${list.length ? `${list.length} Einsätze · ${L.decimalHours(minutes)} h${travel ? ` · ${L.euro(total)}` : ''}` : '–'}</span></td></tr>`;
     for (const x of list) {
       const p = L.parseDate(x.date);
       body += `<tr ${rowAttrs(S, x)}>${checkCell(S, x)}<td class="day">${String(p.day).padStart(2, '0')}.${String(p.month).padStart(2, '0')}.</td>${entryCells(e, x, travel)}</tr>`;
     }
   }
-  html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Datum', travel)}<tbody>${body}</tbody>${tableFoot(S, e, all, `Jahr ${year} · ${all.length} Einsätze`, travel)}</table></div>`;
+  html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Datum', travel)}<tbody>${body}</tbody>${tableFoot(S, e, all, `${p.name} · ${all.length} Einsätze`, travel)}</table></div>`;
   html += selectBar(S, all.filter(x => S.selected.has(x.id)).length);
-  if (!e.monthlyReportRequired || travel) html += breakdownHtml(e, all, e.template === 'yearly' ? L.specialsIn(S.state, e.id, `${year}-`) : []);
+  if (!e.monthlyReportRequired || travel) html += breakdownHtml(e, all, e.template === 'yearly' ? L.specialsIn(S.state, e.id, p) : []);
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten. Monatsnamen antippen für die Monatstabelle.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
@@ -470,9 +474,10 @@ export function viewYearTable(S, e, year) {
 
 /** Zahlungseingänge („Geld erhalten“) eines Jahres auf der Arbeitgeberseite. */
 export function paymentsSection(S, e, year) {
-  const list = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment' && t.date.startsWith(`${year}-`)).sort((a, b) => a.date.localeCompare(b.date));
+  const p = L.period(e, year);
+  const list = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment' && L.inPeriod(p, t.date)).sort((a, b) => a.date.localeCompare(b.date));
   if (!e.payLater && !list.length) return '';
-  return section(`Geld erhalten ${year}`,
+  return section(`Geld erhalten ${p.label}`,
     (list.map(t => `<div class="row"><button class="del" data-action="payment-del" data-id="${t.id}" aria-label="Zahlung vom ${fmtDate(t.date)} löschen">−</button>
       <span class="grow">${fmtDate(t.date)} · ${L.euro(t.amountCents || 0)}${t.note ? `<small class="muted block">${esc(t.note)}</small>` : ''}</span><span class="negative nowrap">-${L.hours(-t.minutes)}</span></div>`).join('')
       || '<p class="row-text muted">Noch nichts eingetragen.</p>'),
