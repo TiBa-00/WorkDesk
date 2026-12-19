@@ -255,3 +255,50 @@ test('Verrechnung: Stand = Summe aller Buchungen, nie Guthaben und offene Sonder
     if (firstOpen >= 0) for (const x of sorted.slice(firstOpen + 1)) assert.ok(r.items.get(x.id).remaining > 0 || r.items.get(x.id).doneDate === x.date, `Lauf ${run}: Reihenfolge`);
   }
 });
+
+// ---------- 1.14: anderer Stundenlohn je Eintrag, Lohnwechsel ----------
+const wEmp = (extra = {}) => ({ ...L.DEFAULT_EMPLOYER, id: 'w', name: 'W', template: 'sauerwald', quarterHours: true,
+  monthSettings: [{ year: 2026, month: 1, hourlyWageCents: 1700 }, { year: 2027, month: 1, hourlyWageCents: 2000 }], ...extra });
+const ent = (date, start, end, wageCents) => ({ ...L.DEFAULT_ENTRY, id: date + start, employerId: 'w', date, start, end, note: 'x', ...(wageCents ? { wageCents } : {}) });
+
+test('Eintrag mit anderem Stundenlohn: wertgleich, auf Viertelstunden aufgerundet', () => {
+  const e = wEmp();
+  assert.equal(L.equivMinutes(e, ent('2026-12-05', '08:00', '12:00', 2000), 1700), 285); // 4 h × 20 € = 80 € → 4,7059 h → 4,75 h
+  assert.equal(L.equivMinutes(e, ent('2026-12-05', '08:00', '12:00', 3400), 1700), 480); // doppelter Lohn: genau 8 h
+  assert.equal(L.equivMinutes(e, ent('2026-12-05', '08:00', '12:00'), 1700), 240);
+  assert.equal(L.entryCents(e, ent('2026-12-05', '08:00', '12:00', 2000)), 8000);
+  assert.equal(L.equivMinutes({ ...e, quarterHours: false }, ent('2026-12-05', '08:00', '12:00', 2000), 1700), 283); // minutengenau aufgerundet
+  // Auszahlung: echter Eurobetrag (Tag zu 20 €, Rest zu 17 €)
+  const list = [ent('2026-12-05', '08:00', '12:00', 2000), ent('2026-12-06', '08:00', '16:00')];
+  assert.equal(L.closingCents(e, list, { paid: 285 + 480, banked: [], split: null }, 1700), 8000 + 13600);
+  assert.equal(L.closingCents(e, list, { paid: 285 + 480 + 60, banked: [], split: null }, 1700), 8000 + 13600 + 1700);
+  assert.equal(L.closingCents(e, list, { paid: 480, banked: ['2026-12-05'], split: null }, 1700), 13600);
+  assert.equal(L.closingCents(e, list, { paid: 0 }, 1700), 0); // nichts ausgezahlt / spätere Auszahlung
+});
+
+test('Neuer Stundenlohn: Überstundenkonto wertgleich umgerechnet, zu deinen Gunsten gerundet', () => {
+  const e = wEmp({ openingOvertimeMinutes: 130 * 60 });
+  const st = { employers: [e], entries: [], reports: [], specials: [], overtime: [] };
+  assert.deepEqual(L.wageConversions(st, e, '2026-12-31'), []); // vor Januar: noch nichts
+  const [c] = L.wageConversions(st, e, '2027-01-01');
+  assert.equal(c.before, 7800); assert.equal(c.after, 6630); assert.equal(c.date, '2027-01-01'); // 130 h × 17 = 2.210 € = 110,5 h × 20
+  const e2 = wEmp({ openingOvertimeMinutes: 131 * 60 });
+  assert.equal(L.wageConversions({ ...st, employers: [e2] }, e2, '2027-02-01')[0].after, 111.5 * 60); // 111,35 h → 111,50 h
+  const e3 = wEmp({ openingOvertimeMinutes: -47 * 60 });
+  assert.equal(L.wageConversions({ ...st, employers: [e3] }, e3, '2027-02-01')[0].after, -39.75 * 60); // −39,95 h → −39,75 h (weniger Minus)
+  // Lohnsenkung: 20 € → 17 €, Stunden steigen, aufgerundet
+  const e4 = { ...wEmp(), openingOvertimeMinutes: 100 * 60, monthSettings: [{ year: 2026, month: 1, hourlyWageCents: 2000 }, { year: 2026, month: 8, hourlyWageCents: 1700 }] };
+  assert.equal(L.wageConversions({ ...st, employers: [e4] }, e4, '2026-09-01')[0].after, 117.75 * 60); // 117,647 h → 117,75 h
+  // Sync: idempotent, Buchungen nach dem Wechsel zählen nicht mit, Dezember-Abrechnung (31.12.) schon
+  const s5 = { employers: [e], entries: [], reports: [], specials: [], overtime: [
+    { id: 'a', employerId: 'w', date: '2026-12-31', minutes: 600, kind: 'closing' }, { id: 'b', employerId: 'w', date: '2027-01-15', minutes: 120, kind: 'closing' }] };
+  assert.equal(L.syncWageConversions(s5, '2027-01-02'), true);
+  assert.equal(L.syncWageConversions(s5, '2027-01-02'), false);
+  const w = s5.overtime.find(t => t.kind === 'wage');
+  assert.equal(w.before, 140 * 60); assert.equal(w.after, 119 * 60); // 140 h × 17 / 20 = 119 h
+  assert.equal(L.overtimeBalance(e, s5.overtime), 119 * 60 + 120);
+  assert.equal(L.specialLedger(s5, e).balance, 119 * 60 + 120);
+  const y = L.yearSummary(s5, e, 2027);
+  assert.equal(y.carryIn, 140 * 60); assert.equal(y.conversion, -21 * 60); assert.equal(y.endBalance, 119 * 60 + 120);
+  assert.match(y.months[0].note, /umgerechnet/);
+});
