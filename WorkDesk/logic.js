@@ -15,7 +15,7 @@ export const DEFAULT_EMPLOYER = {
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
   allocationMaxMinutes: 480, allocationOnHolidays: false,
-  monthSettings: [], activities: [],
+  monthSettings: [], activities: [], seasonStart: 1,
 };
 
 /** Ein Arbeitseintrag. start/end sind die bestätigten Zeiten (HH:MM); beim Stempeln bleiben Roh- und gerundete Zeit erhalten. */
@@ -98,6 +98,9 @@ export function newEmployer(name, now = new Date()) {
 
 function normalizeEmployer(e) {
   const out = { ...DEFAULT_EMPLOYER, ...e };
+  // Saison: Startmonat des Jahresberichts. Skiverleih/Liftstation einmalig auf November voreingestellt (Saison Nov–Okt).
+  if (e.seasonStart === undefined && /ski|lift/i.test(e.name || '')) out.seasonStart = 11;
+  out.seasonStart = Math.min(12, Math.max(1, Math.round(Number(out.seasonStart)) || 1));
   out.id = typeof e.id === 'string' && e.id ? e.id : uuid();
   out.monthSettings = (Array.isArray(e.monthSettings) ? e.monthSettings : [])
     .filter(m => m && Number.isInteger(m.year) && Number.isInteger(m.month) && m.month >= 1 && m.month <= 12)
@@ -182,7 +185,7 @@ export function seedState(now = new Date()) {
   const state = normalizeState(null);
   state.employers = [
     { name: 'Sauerwald-Transporte', color: 'green', template: 'sauerwald' },
-    { name: 'Skiverleih', color: 'blue', template: 'monthly', signEmployee: false },
+    { name: 'Skiverleih', color: 'blue', template: 'monthly', signEmployee: false, seasonStart: 11 }, // Saison November–Oktober
     { name: 'ViBa Grafik', color: 'orange', template: 'yearly', signEmployee: false, monthlyReportRequired: false, travelEnabled: true },
   ].map(e => ({ ...newEmployer(e.name, now), ...e }));
   state.settings.activeEmployerId = state.employers[0].id;
@@ -321,7 +324,7 @@ export function wageConversions(state, employer, today = localISO()) {
   for (const c of changes) {
     const before = (employer.openingOvertimeMinutes || 0) + sumBy(events.filter(ev => ev.date < c.date), ev => ev.minutes) + sumBy(out, t => t.minutes);
     if (!before) continue;
-    const after = Math.ceil(before * c.oldWage / (c.newWage * step)) * step;
+    const after = Math.ceil(before * c.oldWage / (c.newWage * step)) * step || 0; // nie „-0“
     const exact = before * c.oldWage / c.newWage;
     out.push({
       id: `wage-${employer.id}-${c.date}`, employerId: employer.id, date: c.date, minutes: after - before, kind: 'wage', createdAt: c.date,
@@ -331,6 +334,11 @@ export function wageConversions(state, employer, today = localISO()) {
   }
   return out;
 }
+
+/** Übrige Buchungen eines Monats fürs Überstundenblatt (Korrekturen, Geld erhalten): ohne Abschluss, Sonderleistungen, Lohn-Umrechnung. */
+export const monthMoves = (state, employer, prefix, key) => state.overtime
+  .filter(t => t.employerId === employer.id && (t.date || '').startsWith(prefix) && t.reportKey !== key && !t.specialId && t.kind !== 'wage' && t.kind !== 'closing')
+  .sort((a, b) => a.date.localeCompare(b.date));
 
 /** Umrechnungen aller Arbeitgeber neu berechnen und ins Überstundenkonto übernehmen (idempotent). true = geändert. */
 export function syncWageConversions(state, today = localISO()) {
@@ -390,7 +398,8 @@ export function specialLedger(state, employer, { extra = [], excludeKey = null, 
  */
 export function yearSpecialsReport(state, employer, year) {
   if (employer.template === 'yearly') return [];
-  const first = `${year}-01-01`, last = `${year}-12-31`, prev = `${year - 1}-12-31`;
+  const p = period(employer, year), first = p.first, last = p.last;
+  const prev = (() => { const d = new Date(`${first}T12:00:00`); d.setDate(0); return dateKey(d); })();
   const extra = employer.payLater ? unbookedEvents(state, employer) : [];
   const end = specialLedger(state, employer, { until: last, extra });
   const start = specialLedger(state, employer, { until: prev, extra });
@@ -445,8 +454,9 @@ export function settleInfo(state, employer, monthPrefix, c, always = !!employer.
 export const runFor = (state, employerId) => (state.running || []).find(x => x.employerId === employerId) || null;
 
 /** Sonderleistungen/Sonderausgaben eines Zeitraums (prefix "JJJJ-" oder "JJJJ-MM-"), nach Datum sortiert. */
+/** Sonderleistungen eines Arbeitgebers: prefix „2027-“/„2027-03-“ oder ein Zeitraum aus period(). */
 export const specialsIn = (state, employerId, prefix) => (state.specials || [])
-  .filter(x => x.employerId === employerId && x.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
+  .filter(x => x.employerId === employerId && (typeof prefix === 'string' ? x.date.startsWith(prefix) : inPeriod(prefix, x.date))).sort((a, b) => a.date.localeCompare(b.date));
 
 /** Jahresabrechnung ohne Überstundenkonto: Verdienst minus erhaltene Sonderleistungen = noch auszuzahlen. */
 export function payout(total, specials) {
@@ -695,22 +705,66 @@ const sumBy = (list, f) => list.reduce((s, x) => s + f(x), 0);
  * Jahresübersicht wie die Numbers-Tabelle: je Monat gearbeitet, ausgezahlt (aus dem Abschluss),
  * Überstunden (gearbeitet − ausgezahlt) und Bemerkung; dazu Übertrag aus dem Vorjahr und Endstand.
  */
+// ---------- Jahr oder Saison (Startmonat je Arbeitgeber) ----------
+export const seasonStart = e => { const s = Number(e?.seasonStart); return s >= 1 && s <= 12 ? s : 1; };
+export const isSeason = e => seasonStart(e) !== 1;
+/** „Jahres“ oder „Saison“ – für Jahresbericht/Saisonbericht, Jahresabschluss/Saisonabschluss usw. */
+export const yearWord = e => (isSeason(e) ? 'Saison' : 'Jahres');
+/** Zeitraum-Schlüssel eines Monats: Jahr, in dem der Zeitraum beginnt (Saison Nov 2026–Okt 2027 → 2026). */
+export const periodKeyOf = (e, year, month) => (month >= seasonStart(e) ? year : year - 1);
+const keyShift = e => { const n = new Date(); return periodKeyOf(e, n.getFullYear(), n.getMonth() + 1) - n.getFullYear(); };
+/** Die Jahresauswahl der Arbeitgeberseite (Kalenderjahr) → angezeigter Zeitraum, und zurück. */
+export const viewKey = (e, viewYear) => viewYear + keyShift(e);
+export const viewYearOf = (e, key) => key - keyShift(e);
+const p2 = n => String(n).padStart(2, '0');
+/** Zeitraum: 12 Monate ab dem Startmonat. label „2027“ bzw. „2026/27“, name „Jahr 2027“ bzw. „Saison 2026/27“. */
+export function period(e, key) {
+  const s = seasonStart(e);
+  const months = Array.from({ length: 12 }, (_, i) => ({ year: key + Math.floor((s - 1 + i) / 12), month: ((s - 1 + i) % 12) + 1 }));
+  const a = months[0], z = months[11];
+  const label = s === 1 ? String(key) : `${key}/${p2((key + 1) % 100)}`;
+  return { key, months, first: `${a.year}-${p2(a.month)}-01`, last: `${z.year}-${p2(z.month)}-${p2(daysInMonth(z.year, z.month))}`,
+    label, name: `${s === 1 ? 'Jahr' : 'Saison'} ${label}`, prevLabel: s === 1 ? String(key - 1) : `${key - 1}/${p2(key % 100)}`, word: yearWord(e) };
+}
+export const inPeriod = (p, date) => date >= p.first && date <= p.last;
+
+/**
+ * Verlauf des Überstundenkontos im laufenden Jahr bzw. der Saison bis zum abgerechneten Monat (fürs Überstundenblatt).
+ * Buchungen ohne den bisherigen Abschluss dieses Monats, dazu die neue Veränderung diff.
+ */
+export function periodHistory(state, e, m, key, diff) {
+  const p = period(e, periodKeyOf(e, m.year, m.month));
+  const others = state.overtime.filter(t => t.employerId === e.id && t.reportKey !== key);
+  const carryIn = (e.openingOvertimeMinutes || 0) + sumBy(others.filter(t => t.date && t.date < p.first), t => t.minutes);
+  let balance = carryIn;
+  const history = [];
+  for (const x of p.months) {
+    const prefix = `${x.year}-${p2(x.month)}-`;
+    const change = sumBy(others.filter(t => t.date?.startsWith(prefix)), t => t.minutes) + (x.year === m.year && x.month === m.month ? diff : 0);
+    balance += change;
+    history.push({ month: x.month, year: x.year, change, balance });
+    if (x.year === m.year && x.month === m.month) break;
+  }
+  return { carryIn, history, period: p };
+}
+
 /** Eigene Notizen für den Jahresabschluss: { general, months: { 1..12: Text } } – jederzeit im Jahr eintragbar. */
 export const yearNotes = (employer, year) => ({ general: '', months: {}, ...(employer.yearNotes?.[year] || {}) });
 
-export function yearSummary(state, employer, year) {
-  const start = `${year}-01-01`, end = `${year}-12-31`;
+export function yearSummary(state, employer, year, { cal = false } = {}) {
+  const per = period(cal ? { ...employer, seasonStart: 1 } : employer, year);
+  const start = per.first, end = per.last;
   const ot = state.overtime.filter(t => t.employerId === employer.id);
   const carryIn = (employer.openingOvertimeMinutes || 0) + sumBy(ot.filter(t => t.date && t.date < start), t => t.minutes);
   const inYear = ot.filter(t => t.date >= start && t.date <= end);
   const months = [];
-  for (let month = 1; month <= 12; month++) {
-    const list = entriesInMonth(state.entries, employer.id, year, month);
+  for (const { year: y, month } of per.months) {
+    const list = entriesInMonth(state.entries, employer.id, y, month);
     const worked = sumBy(list, entryMinutes);
     const ownList = list.filter(hasOwnWage);
-    const report = reportsFor(state.reports || [], employer.id, year, month).at(-1) || null;
-    const wage = report?.wageCents ?? settingsFor(employer, year, month)?.hourlyWageCents ?? 0;
-    const prefix = `${year}-${String(month).padStart(2, '0')}-`;
+    const report = reportsFor(state.reports || [], employer.id, y, month).at(-1) || null;
+    const wage = report?.wageCents ?? settingsFor(employer, y, month)?.hourlyWageCents ?? 0;
+    const prefix = `${y}-${String(month).padStart(2, '0')}-`;
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
     const specialMinutes = sumBy(specials, x => x.minutes);
     const conv = inYear.filter(t => t.kind === 'wage' && t.date.startsWith(prefix));
@@ -722,7 +776,7 @@ export function yearSummary(state, employer, year) {
     if (payments.length) notes.push('Lohn erhalten ' + payments.map(t => `am ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${formatAmount(t.amountCents || 0, 100, 2)} €`).join(', '));
     const closed = !!report || specials.length > 0 || payments.length > 0;
     months.push({
-      month, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes,
+      month, year: y, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes,
       workedCents: sumBy(list, x => payCents(entryMinutes(x), hasOwnWage(x) ? x.wageCents : wage)), ownWage: list.some(hasOwnWage),
       specialCents: sumBy(specials, x => x.amountCents), paymentCents: sumBy(payments, t => t.amountCents || 0), open: list.length > 0 && !report,
       paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes + paymentMinutes : null,
@@ -732,7 +786,7 @@ export function yearSummary(state, employer, year) {
   }
   const closed = months.filter(m => m.closed);
   return {
-    year, months, carryIn, generalNote: yearNotes(employer, year).general || '',
+    year, period: per, months, carryIn, generalNote: yearNotes(employer, year).general || '',
     totals: {
       worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
       workedCents: sumBy(months, m => m.workedCents),
