@@ -34,7 +34,7 @@ export function reminderIcs(e, now = new Date()) {
 export function homeHints(S, today = new Date()) {
   const now = L.currentMonth(today);
   const lastDay = today.getDate() === L.daysInMonth(now.year, now.month);
-  const hints = [];
+  const hints = wageHints(S);
   // Wichtig fürs Geld: nach der Abrechnung geänderte Monate (immer, unabhängig von Erinnerungen)
   for (const e of S.state.employers.filter(x => !x.archived)) {
     for (const m of L.staleMonths(S.state, e)) {
@@ -305,12 +305,14 @@ function specialStates(st, e) {
   return L.specialLedger(st, e, { extra: e.payLater ? L.unbookedEvents(st, e) : [] }).items;
 }
 
+/** Offene Stunden gelten nach einem Lohnwechsel zum aktuellen Lohn (Konto wurde wertgleich umgerechnet). */
+const nowWage = (e, x) => { const m = L.currentMonth(new Date()); return L.settingsFor(e, m.year, m.month)?.hourlyWageCents || x.wageCents; };
 function specialStatusText(e, x, items) {
   if (e.template === 'yearly') return `vom Jahresverdienst ${x.date.slice(0, 4)} abgezogen`;
   if (!x.offset) return 'nicht verrechnet';
   const it = items.get(x.id);
   if (!it) return '';
-  return it.remaining ? `noch offen ${L.hours(it.remaining)} = ${L.euro(L.payCents(it.remaining, x.wageCents))}` : `abgearbeitet am ${fmtDate(it.doneDate)}`;
+  return it.remaining ? `noch offen ${L.hours(it.remaining)} = ${L.euro(L.payCents(it.remaining, nowWage(e, x)))}` : `abgearbeitet am ${fmtDate(it.doneDate)}`;
 }
 
 function specialRow(e, x, items) {
@@ -341,7 +343,7 @@ export function specialsView(S, e, header) {
   if (e.template !== 'yearly') {
     const open = list.filter(x => x.offset && items.get(x.id)?.remaining);
     const min = open.reduce((s, x) => s + items.get(x.id).remaining, 0);
-    const cents = open.reduce((s, x) => s + L.payCents(items.get(x.id).remaining, x.wageCents), 0);
+    const cents = open.reduce((s, x) => s + L.payCents(items.get(x.id).remaining, nowWage(e, x)), 0);
     html += section('Stand', `<div class="row"><span>Noch offen</span><b class="${min ? 'negative' : ''}">${min ? `${L.hours(min)} = ${L.euro(cents)}` : 'nichts – alles abgearbeitet'}</b></div>`,
       'Gearbeitete Stunden werden der Reihe nach mit der ältesten offenen Sonderleistung verrechnet. Ist das Überstundenkonto beim Erhalt im Plus, wird sofort verrechnet.');
   }
@@ -353,4 +355,32 @@ export function specialsView(S, e, header) {
       <div class="card">${yl.length ? yl.map(x => specialRow(e, x, items)).join('') : '<p class="row-text muted">Keine Einträge.</p>'}</div></details>`;
   }
   return html;
+}
+
+// ---------- Anderer Stundenlohn für einen einzelnen Eintrag ----------
+export const ownWageField = v => `<details class="own-wage"${v.wageCents > 0 ? ' open' : ''}><summary>Anderer Stundenlohn (nur dieser Eintrag)</summary>
+  <label class="field"><span>Stundenlohn in €</span><input name="ownWage" inputmode="decimal" placeholder="leer = normaler Stundenlohn" value="${v.wageCents > 0 ? L.formatAmount(v.wageCents, 100, 2) : ''}"></label>
+  <p class="card-foot">Gilt nur für diesen Eintrag. In der Abrechnung steht dahinter „(anderer Stundenlohn …)“. Kommt der Tag aufs Überstundenkonto, wird er wertgleich in Stunden zum normalen Lohn umgerechnet (auf Viertelstunden aufgerundet, zu deinen Gunsten).</p></details>`;
+/** Eingabe lesen: 0 = normaler Lohn, null = ungültig. */
+export function ownWageOf(el) {
+  const t = el.ownWage?.value.trim() || '';
+  if (!t) return 0;
+  const c = L.parseAmount(t, 100);
+  return c === null || c <= 0 ? null : c;
+}
+
+// ---------- Neuer Stundenlohn: Hinweis auf der Startseite ----------
+export function wageHints(S) {
+  const out = [];
+  for (const e of S.state.employers.filter(x => !x.archived)) {
+    for (const t of S.state.overtime.filter(x => x.employerId === e.id && x.kind === 'wage')) {
+      const key = `${t.date}:${t.before}:${t.after}`;
+      if ((e.wageSeen || []).includes(key)) continue;
+      const exact = Math.abs(t.exact - t.after) > 1e-6 ? ` Genau wären es ${L.formatAmount(Math.round(t.exact / 60 * 100) / 100, 1, 2)} h – auf die Viertelstunde zu deinen Gunsten aufgerundet.` : '';
+      out.push(`<div class="hint-row wage"><span class="grow"><b>${esc(e.name)}</b> · Neuer Stundenlohn ab ${fmtDate(t.date)}: ${L.euro(t.newWage)} statt ${L.euro(t.oldWage)}.
+        Überstundenkonto wertgleich umgerechnet: ${L.hours(t.before)} → <b>${L.hours(t.after)}</b> (Wert bleibt ${L.euro(L.payCents(t.before, t.oldWage))}).${exact}</span>
+        <button class="chip" data-action="ack-wage" data-id="${e.id}" data-key="${key}">OK</button></div>`);
+    }
+  }
+  return out;
 }
