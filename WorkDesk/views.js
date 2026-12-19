@@ -185,7 +185,10 @@ export function viewEmployerSettings(S, e) {
   html += section('Art', toggle('docOnly', 'Event-Modus (ohne Stundenlohn)', !!e.docOnly),
     e.docOnly ? 'An: kein Stundenlohn, keine Abrechnung, kein Überstundenkonto. Du legst Events an (z. B. „Schützenfest Brilon“), buchst darauf und trägst das Geld ein, das du dafür bekommst. Übersicht pro Jahr.'
       : 'Für Arbeit ohne festen Stundenlohn, bei der hinterher ein Betrag gezahlt wird: Events statt Abrechnung. Deine bisherigen Daten bleiben erhalten.');
-  if (e.docOnly) return html + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
+  const payRemind = section('Erinnerung', selectField('payReminderWeeks', 'Geld fehlt – erinnern', String(e.payReminderWeeks ?? 4),
+    [['0', 'nie'], ['2', 'nach 2 Wochen'], ['4', 'nach 4 Wochen'], ['6', 'nach 6 Wochen'], ['8', 'nach 8 Wochen'], ['12', 'nach 12 Wochen']], true),
+  'Ist ein Event fertig gemeldet und die Auszahlung so lange noch nicht abgeschlossen, erscheint ein Hinweis auf der Startseite und beim Event.');
+  if (e.docOnly) return html + payRemind + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
   html += section('Abrechnung',
     selectField('template', 'Vorlage', e.template, templates, true)
     + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
