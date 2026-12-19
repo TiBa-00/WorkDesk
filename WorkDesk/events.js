@@ -92,13 +92,14 @@ function allView(S, e) {
   let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Alle Events' });
   const all = evsOf(st, e).map(x => L.eventInfo(st, x));
   if (!all.length) return html + '<p class="row-text muted">Noch keine Events. Lege eins auf der Arbeitgeberseite an („+ Neues Event“).</p>';
-  const yr = i => L.eventYear(i) || new Date().getFullYear();
-  const years = [...new Set(all.map(yr))].sort((a, b) => b - a);
+  const now = new Date().getFullYear(), yr = i => L.eventYear(i) || now;
+  const years = [...new Set([...all.map(yr), ...(all.some(i => !i.ev.settled && yr(i) < now) ? [now] : [])])].sort((a, b) => b - a);
   for (const y of years) {
     const list = all.filter(i => yr(i) === y).sort((a, b) => b.first.localeCompare(a.first));
+    const carried = y === now ? all.filter(i => yr(i) < y && !i.ev.settled) : []; // offen aus Vorjahren: im aktuellen Jahr mit dabei
     const open = list.filter(i => !i.ev.settled).length;
-    html += `<details class="year-fold" ${y === years[0] ? 'open' : ''}><summary><b>${y}</b><span class="muted">${list.length} ${list.length === 1 ? 'Event' : 'Events'}${open ? ` · <span class="warn">${open} offen</span>` : ''}</span></summary>
-      <div class="card ev-list">${list.map(i => foldRow(e, i, `#/a/${e.id}/alle/${i.ev.id}`)).join('')}</div></details>`;
+    html += `<details class="year-fold" ${y === years[0] ? 'open' : ''}><summary><b>${y}</b><span class="muted">${list.length} ${list.length === 1 ? 'Event' : 'Events'}${open ? ` · <span class="warn">${open} offen</span>` : ''}${carried.length ? ` · <span class="warn">${carried.length} aus Vorjahren</span>` : ''}</span></summary>
+      <div class="card ev-list">${list.map(i => foldRow(e, i, `#/a/${e.id}/alle/${i.ev.id}`)).join('')}${carried.length ? `<p class="row-text small muted">Noch offen aus Vorjahren:</p>${carried.map(i => foldRow(e, i, `#/a/${e.id}/alle/${i.ev.id}`)).join('')}` : ''}</div></details>`;
   }
   return html + `<p class="card-foot">Tippe ein Event an für Stunden, Geld und Notizen. Summen je Jahr stehen in der <a href="#/a/${e.id}/events/${years[0]}">Jahresübersicht</a>.</p>`;
 }
@@ -119,6 +120,8 @@ function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
   let html = header({ back, title: ev ? esc(ev.name) : 'Event' });
   if (!ev) return html + '<p class="muted">Dieses Event gibt es nicht mehr.</p>';
   const i = L.eventInfo(S.state, ev);
+  const due = L.overdueEvents(S.state, e).find(o => o.info.ev.id === ev.id);
+  if (due) html += `<p class="warn-box">Seit ${due.weeks} Wochen fertig gemeldet, die Auszahlung ist noch offen${i.paid ? ` (bisher ${L.euro(i.paid)})` : ' – noch kein Geld eingetragen'}. Nachfragen?</p>`;
   html += section('Überblick', `<div class="row"><span>Status</span><b class="${statusCls(i)}">${status(i)}</b></div>
     <div class="row"><span>Zeitraum</span><span>${span(i)}</span></div>
     <div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
@@ -149,6 +152,8 @@ function yearView(S, e, year) {
     <div><b>${L.euro(y.paid)}</b><small>Geld bekommen</small></div><div><b>${y.perHour === null ? '–' : L.euro(y.perHour)}</b><small>Ø pro Stunde</small></div></div>`;
   const rows = y.events.map(i => foldRow(e, i, `#/a/${e.id}/events/${year}/${i.ev.id}`)).join('');
   html += `<h2 class="card-title">Events ${year}</h2><div class="card ev-list">${rows || '<p class="row-text muted">Keine Events in diesem Jahr.</p>'}${y.loose.length ? `<div class="row"><span class="muted">Ohne Event</span><b>${L.hours(y.looseMinutes)}</b></div>` : ''}</div>
+    ${y.carried.length ? `<h2 class="card-title">Noch offen aus Vorjahren</h2><div class="card ev-list">${y.carried.map(i => foldRow(e, i, `#/a/${e.id}/events/${year}/${i.ev.id}`)).join('')}</div>
+    <p class="card-foot">Läuft noch oder Auszahlung nicht abgeschlossen – wird jedes Jahr mitgenommen, bis du „Auszahlung abgeschlossen“ tippst. Stunden und Geld zählen zum Jahr des Events, nicht in die Summe oben.</p>` : ''}
     <p class="card-foot">Ein Event zählt zu dem Jahr, in dem es stattfand – auch wenn das Geld erst im nächsten Jahr kommt. Ø pro Stunde = Geld ÷ Stunden der Events, für die schon Geld und Stunden eingetragen sind.</p>
     ${yearNoteBox(e, year)}
     <div class="btn-row"><button class="btn primary" data-action="event-report" data-id="${e.id}" data-year="${year}" data-kind="pdf">PDF ansehen</button>
@@ -250,9 +255,9 @@ function eventsPDF(jsPDF, st, e, year) {
   };
   head();
   const looseDays = new Set(y.loose.map(x => x.date)).size;
-  const rows = [...y.events.map(i => [i.ev.name, span(i).replace(' – ', '–'), String(i.days), L.decimalHours(i.minutes), L.euro(i.paid), i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2), status(i), i.ev.note || '']),
-    ...(y.loose.length ? [['Ohne Event', '', String(looseDays), L.decimalHours(y.looseMinutes), '', '', '']] : [])];
-  for (const r of rows) {
+  const rowOf = i => [i.ev.name, span(i).replace(' – ', '–'), String(i.days), L.decimalHours(i.minutes), L.euro(i.paid), i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2), status(i), i.ev.note || ''];
+  const rows = [...y.events.map(rowOf), ...(y.loose.length ? [['Ohne Event', '', String(looseDays), L.decimalHours(y.looseMinutes), '', '', '']] : [])];
+  const drawRow = r => {
     doc.setFont('helvetica', 'normal').setFontSize(9.2);
     const nameL = doc.splitTextToSize(r[0], cols[0][1] - 3.2);
     // Event-Notiz direkt unter der Zeile, über die ganze Tabellenbreite
@@ -272,13 +277,25 @@ function eventsPDF(jsPDF, st, e, year) {
     }
     y0 += rh;
     doc.setLineWidth(0.15).setDrawColor(200).line(mx, y0, W - mx, y0).setDrawColor(0);
-  }
+  };
+  rows.forEach(drawRow);
   if (!rows.length) { doc.setFontSize(9.5).setTextColor(120).text('Keine Events in diesem Jahr.', mx + 1.6, y0 + 6); doc.setTextColor(0); y0 += 9; }
   let x = mx;
   doc.setFont('helvetica', 'bold').setFontSize(10);
   ['Summe', '', String(y.events.reduce((t, i) => t + i.days, 0) + looseDays), L.decimalHours(y.minutes), L.euro(y.paid), y.perHour === null ? '–' : L.formatAmount(y.perHour, 100, 2), ''].forEach((v, k) => { cellAt(doc, v, x, cols[k][1], y0 + 5.4, cols[k][2]); x += cols[k][1]; });
   y0 += 7.6;
   doc.setLineWidth(0.6).line(mx, y0, W - mx, y0);
+  // Noch offen aus Vorjahren: mitgenommen, bis die Auszahlung abgeschlossen ist (nicht in der Summe)
+  if (y.carried.length) {
+    y0 += 10;
+    if (y0 + 22 > 270) { doc.addPage(); y0 = 20; }
+    doc.setFont('helvetica', 'bold').setFontSize(10.5).text('Noch offen aus Vorjahren', mx, y0);
+    doc.setFont('helvetica', 'normal').setFontSize(8.3).setTextColor(100).text('nicht in der Summe – zählt zum Jahr des Events', W - mx, y0, { align: 'right' });
+    doc.setTextColor(0);
+    y0 += 3;
+    head();
+    y.carried.forEach(i => drawRow(rowOf(i)));
+  }
   // Notiz zur Jahresübersicht: eigener Abschnitt, lange Texte und Absätze umgebrochen, darunter eine Trennlinie
   const yn = L.yearNotes(e, year).general;
   const room = h => { if (y0 + h > 282) { doc.addPage(); y0 = 20; } };
@@ -417,13 +434,15 @@ function cellAt(doc, t, x, w, y, a) {
 function eventsSheets(st, e, year) {
   const y = L.eventsYear(st, e, year);
   const h = m => ({ v: m / 60, s: 'num' }), eur = c => ({ v: c / 100, s: 'eur' });
+  const row = i => [i.ev.name, span(i), i.days, h(i.minutes), eur(i.paid), i.perHour === null ? '' : eur(i.perHour), status(i), i.ev.note || ''];
   return [{
     name: `Events ${year}`, widths: [30, 24, 7, 10, 12, 10, 14, 40],
     rows: [[{ v: `${e.name} – Jahresübersicht ${year}`, s: 'bold' }], ...(L.yearNotes(e, year).general ? [[{ v: 'Notiz', s: 'bold' }, L.yearNotes(e, year).general]] : []), [],
       ['Event', 'Zeitraum', 'Tage', 'Stunden', 'Geld', '€/h', 'Status', 'Notiz'].map(v => ({ v, s: 'bold' })),
-      ...y.events.map(i => [i.ev.name, span(i), i.days, h(i.minutes), eur(i.paid), i.perHour === null ? '' : eur(i.perHour), status(i), i.ev.note || '']),
+      ...y.events.map(row),
       ...(y.loose.length ? [['Ohne Event', '', new Set(y.loose.map(x => x.date)).size, h(y.looseMinutes), '', '', '']] : []),
       [{ v: 'Summe', s: 'bold' }, '', { v: y.events.reduce((t, i) => t + i.days, 0) + new Set(y.loose.map(x => x.date)).size, s: 'bold' }, { v: y.minutes / 60, s: 'numBold' }, { v: y.paid / 100, s: 'eurBold' }, y.perHour === null ? '' : { v: y.perHour / 100, s: 'eurBold' }, ''],
+      ...(y.carried.length ? [[], [{ v: 'Noch offen aus Vorjahren (nicht in der Summe)', s: 'bold' }], ...y.carried.map(row)] : []),
     ],
   }];
 }
