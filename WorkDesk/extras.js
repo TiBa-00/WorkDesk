@@ -67,6 +67,7 @@ export function homeHints(S, today = new Date()) {
 export function yearClosingInfo(S, e, year) {
   const last = L.reportsFor(S.state.reports, e.id, year, 0).at(-1);
   return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ Jahresabschluss erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
+    + yearNotesButton(e, year)
     + `<button class="btn primary tint closing-btn" data-action="year-close" data-id="${e.id}" data-year="${year}" data-closed="${last ? 1 : ''}">Jahresabschluss erstellen</button>`;
 }
 
@@ -383,4 +384,10 @@ export function wageHints(S) {
     }
   }
   return out;
+}
+
+/** Knopf „Notizen für den Jahresabschluss“ mit Anzahl. */
+export function yearNotesButton(e, year) {
+  const n = L.yearNotes(e, year), count = Object.keys(n.months).length + (n.general ? 1 : 0);
+  return `<button class="list-row plain" data-action="year-notes" data-id="${e.id}" data-year="${year}"><span class="grow">✎ Notizen für den Jahresabschluss${count ? ` <small class="muted">(${count})</small>` : ''}</span><span class="chev">›</span></button>`;
 }

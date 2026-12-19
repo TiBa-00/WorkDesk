@@ -320,3 +320,23 @@ function templateSheetWith(ctx, key, texts) {
   form.elements.notes.value = texts.notes;
 }
 
+
+/** Notizen für den Jahresabschluss: allgemein (unten im PDF) und je Monat (Bemerkungsspalte). Jederzeit im Jahr. */
+export function yearNotesSheet(ctx, emp, year) {
+  const n = L.yearNotes(emp, year);
+  openSheet({
+    title: `Notizen Jahresabschluss ${year}`, submitLabel: 'Sichern',
+    body: `<p class="card-foot">Wird beim Jahresabschluss ${year} berücksichtigt. Du kannst die Notizen jederzeit im Jahr eintragen und ändern.</p>
+      <h2 class="card-title">Allgemein (unten auf dem Jahresabschluss)</h2>
+      <div class="card"><textarea name="general" rows="4" class="note-area" placeholder="z. B. Urlaubsanspruch besprochen …">${esc(n.general)}</textarea></div>
+      <h2 class="card-title">Zu einzelnen Monaten (Spalte „Bemerkung“)</h2>
+      <div class="card">${MONTHS.map((name, i) => `<label class="field stack"><span>${name}</span><textarea name="m${i + 1}" rows="1" class="note-area" placeholder="–">${esc(n.months[i + 1] || '')}</textarea></label>`).join('')}</div>`,
+    onSubmit: f => {
+      const months = {};
+      for (let m = 1; m <= 12; m++) { const t = f.elements[`m${m}`].value.trim(); if (t) months[m] = t; }
+      emp.yearNotes = { ...(emp.yearNotes || {}), [year]: { general: f.elements.general.value.trim(), months } };
+      ctx.commit('Notizen Jahresabschluss gesichert');
+      ctx.render();
+    },
+  });
+}
