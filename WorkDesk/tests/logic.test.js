@@ -89,7 +89,7 @@ test('Sicherung enthält Einträge, Korrekturen und laufendes Stempeln', () => {
   const s = L.seedState();
   s.entries.push({ ...L.DEFAULT_ENTRY, id: 'e1', employerId: s.employers[0].id, date: '2027-01-08', start: '03:45', end: '15:30', note: 'TL' });
   s.overtime.push({ id: 'o1', employerId: s.employers[0].id, date: '2027-01-10', minutes: -90, note: 'Korr', createdAt: null, kind: 'correction', reportKey: null, specialId: null });
-  s.running = { employerId: s.employers[1].id, rawStart: '2027-01-09T07:52:00.000Z' };
+  s.running = [{ employerId: s.employers[1].id, rawStart: '2027-01-09T07:52:00.000Z' }, { employerId: s.employers[0].id, rawStart: '2027-01-09T08:10:00.000Z' }];
   const back = L.parseBackup(JSON.stringify(L.makeBackup(s)));
   assert.deepEqual(back.data, L.backupData(s));
   assert.equal(s.employers[2].template, 'yearly');
@@ -182,4 +182,14 @@ test('Ein Tag pro Monat darf geteilt werden: mindestens 6 h bleiben, Uhrzeit wir
   // Tage bis 6 h werden nie geteilt
   const short = Array.from({ length: 10 }, (_, i) => mk(i + 1, '07:00', '12:00'));
   assert.equal(L.pickPaidDays(short, 2115).split, null);
+});
+
+test('Laufendes Stempeln: altes Einzelobjekt wird zur Liste, je Arbeitgeber höchstens eins', () => {
+  const s = L.seedState();
+  const old = L.parseBackup(JSON.stringify({ ...L.makeBackup(s), data: { ...L.backupData(s), running: { employerId: s.employers[0].id, rawStart: '2027-01-09T07:52:00.000Z' } } }));
+  assert.equal(old.data.running.length, 1);
+  assert.equal(L.runFor(old.data, s.employers[0].id).rawStart, '2027-01-09T07:52:00.000Z');
+  assert.equal(L.runFor(old.data, s.employers[1].id), null);
+  const dup = L.normalizeState({ ...L.backupData(s), running: [{ employerId: 'a', rawStart: 'x' }, { employerId: 'a', rawStart: 'y' }, { employerId: 'b', rawStart: 'z' }, null] });
+  assert.deepEqual(dup.running.map(x => x.rawStart), ['x', 'z']);
 });

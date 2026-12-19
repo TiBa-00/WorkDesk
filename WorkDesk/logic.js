@@ -124,7 +124,9 @@ export function normalizeData(raw = {}) {
     specials: list(raw.specials).filter(x => typeof x.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date))
       .map(x => ({ id: x.id || uuid(), employerId: x.employerId, date: x.date, description: x.description || '', amountCents: x.amountCents || 0,
         kind: x.kind || 'goods', offset: x.offset !== false, minutes: x.minutes || 0, wageCents: x.wageCents || 0, note: x.note || '', createdAt: x.createdAt || null })),
-    running: raw.running && typeof raw.running.employerId === 'string' && raw.running.rawStart ? { ...raw.running } : null,
+    // laufende Stempelungen: Liste, je Arbeitgeber höchstens eine (früher ein einzelnes Objekt)
+    running: (Array.isArray(raw.running) ? raw.running : raw.running ? [raw.running] : [])
+      .filter((x, i, a) => x && typeof x.employerId === 'string' && x.rawStart && a.findIndex(y => y?.employerId === x.employerId) === i).map(x => ({ ...x })),
     settings: normalizeSettings(raw.settings),
   };
 }
@@ -242,6 +244,9 @@ export function earnings(employer, entries) {
   out.rates = [...rates.values()].sort((a, b) => a.rateMillis - b.rateMillis);
   return out;
 }
+
+/** Laufende Stempelung eines Arbeitgebers oder null. */
+export const runFor = (state, employerId) => (state.running || []).find(x => x.employerId === employerId) || null;
 
 /** Sonderleistungen/Sonderausgaben eines Zeitraums (prefix "JJJJ-" oder "JJJJ-MM-"), nach Datum sortiert. */
 export const specialsIn = (state, employerId, prefix) => (state.specials || [])

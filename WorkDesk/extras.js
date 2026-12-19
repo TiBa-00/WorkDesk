@@ -137,7 +137,7 @@ export async function wipe(ctx, employerId, removeEmployer = false) {
   st.overtime = st.overtime.filter(x => !mine(x));
   st.reports = st.reports.filter(x => !mine(x));
   st.specials = st.specials.filter(x => !mine(x));
-  if (st.running && mine(st.running)) st.running = null;
+  st.running = (st.running || []).filter(x => !mine(x));
   if (removeEmployer) st.employers = st.employers.filter(e => e.id !== employerId);
   ctx.commit(removeEmployer ? `${emp.name} gelöscht` : 'Werte gelöscht');
   ctx.purge(pdfIds);
@@ -228,7 +228,7 @@ export const logoSection = e => (e.logo
 export function runStartHtml(e, r) {
   const raw = new Date(r.rawStart), t = L.timeOfDate(raw), shown = L.roundTime(t, e);
   const other = L.dateKey(raw) !== L.dateKey(new Date());
-  return `<form id="run-start" class="run-start" onsubmit="return false">
+  return `<form id="run-start" class="run-start" data-employer="${e.id}" onsubmit="return false">
     <p class="row-text">Eingestempelt${other ? ` seit <span class="warn">${fmtDate(L.dateKey(raw))}</span>` : ''} – Beginn bei Bedarf korrigieren:</p>
     ${timeRow('runstart', 'Beginn', shown, L.unit(e))}
     ${shown !== t ? `<p class="row-text small muted" id="run-raw">gestempelt ${t} · gebucht wird ${shown}</p>` : ''}
@@ -252,7 +252,7 @@ export function wireRunStart(ctx, toast) {
   const form = document.getElementById('run-start');
   if (!form) return;
   const live = () => {
-    const r = ctx.state.running, e = r && ctx.state.employers.find(x => x.id === r.employerId), box = document.getElementById('run-live');
+    const r = L.runFor(ctx.state, form.dataset.employer), e = r && ctx.state.employers.find(x => x.id === r.employerId), box = document.getElementById('run-live');
     if (!r || !e || !box || !document.body.contains(box)) { clearInterval(liveTimer); return; }
     box.innerHTML = runLive(e, r);
   };
@@ -264,7 +264,7 @@ export function wireRunStart(ctx, toast) {
     if (b && m !== null) setTimePicker(form, 'runstart', L.minutesToTime(Math.min(1439, Math.max(0, m + Number(b.dataset.by)))));
   });
   form.addEventListener('tpchange', () => {
-    const r = ctx.state.running;
+    const r = L.runFor(ctx.state, form.dataset.employer);
     const m = L.timeToMinutes(form.elements.runstart.value);
     if (!r || m === null) return;
     const d = new Date(r.rawStart);
