@@ -60,7 +60,7 @@ export function docEmployer(S, e, stamp, r) {
   html += section('Laufende und offene Events', (shown.map(i => eventRow(e, i)).join('') || '<p class="row-text muted">Keine laufenden oder offenen Events.</p>')
     + `<button class="list-row plain accent" data-action="event-new" data-id="${e.id}">+ Neues Event</button>
        <button class="list-row plain accent" data-action="event-pay" data-id="${e.id}">€ Geld bekommen …</button>
-       <a class="list-row" href="#/a/${e.id}/alle"><span class="grow">📋 Alle Events anzeigen${all ? ` <small class="muted">(${all})</small>` : ''}</span><span class="chev">›</span></a>`,
+       <a class="list-row" href="#/a/${e.id}/alle"><span class="grow">Alle Events anzeigen${all ? ` <small class="muted">(${all})</small>` : ''}</span><span class="chev">›</span></a>`,
   'Laufende Events oben. Ist das Geld vollständig da, tippst du im Event auf „Auszahlung abgeschlossen“ – dann steht es nur noch unter „Alle Events“.');
   const y = L.eventsYear(st, e, year);
   html += section(`Jahr ${year}`, `<div class="row"><span>Stunden</span><b>${L.hours(y.minutes)}</b></div>
@@ -106,7 +106,7 @@ function allView(S, e) {
 /** Aufklappbare Zeile: zugeklappt Name, Zeitraum, Status – aufgeklappt Stunden, Geld, €/h, Notizen. */
 function foldRow(e, i, href) {
   const days = i.list.filter(x => x.note);
-  return `<details class="ev-fold"><summary><span class="grow"><b>${esc(i.ev.name)}</b><small class="muted block">${span(i)}</small></span><span class="chip-s ${statusCls(i)}">${status(i)}</span></summary>
+  return `<details class="ev-fold"><summary><span class="grow"><b>${esc(i.ev.name)}</b><small class="muted block">${span(i)}${i.days ? ` · ${i.days} ${i.days === 1 ? 'Tag' : 'Tage'}` : ''}</small></span><span class="chip-s ${statusCls(i)}">${status(i)}</span></summary>
     <div class="ev-more"><div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
     <div class="row"><span>Geld bekommen</span><b>${L.euro(i.paid)}</b></div>
     <div class="row"><span>Pro Stunde</span><b>${perHour(i.perHour)}</b></div>
@@ -149,7 +149,7 @@ function yearView(S, e, year) {
     <div><b>${L.euro(y.paid)}</b><small>Geld bekommen</small></div><div><b>${y.perHour === null ? '–' : L.euro(y.perHour)}</b><small>Ø pro Stunde</small></div></div>`;
   const rows = y.events.map(i => foldRow(e, i, `#/a/${e.id}/events/${year}/${i.ev.id}`)).join('');
   html += `<h2 class="card-title">Events ${year}</h2><div class="card ev-list">${rows || '<p class="row-text muted">Keine Events in diesem Jahr.</p>'}${y.loose.length ? `<div class="row"><span class="muted">Ohne Event</span><b>${L.hours(y.looseMinutes)}</b></div>` : ''}</div>
-    <p class="card-foot">Ein Event zählt zu dem Jahr, in dem es stattfand – auch wenn das Geld erst im nächsten Jahr kommt. Ø pro Stunde = Geld ÷ Stunden der Events, für die schon Geld und Stunden eingetragen sind.${y.unpaid ? ` <b>${y.unpaid} abgeschlossene${y.unpaid === 1 ? 's Event' : ' Events'} ohne Geld.</b>` : ''}</p>
+    <p class="card-foot">Ein Event zählt zu dem Jahr, in dem es stattfand – auch wenn das Geld erst im nächsten Jahr kommt. Ø pro Stunde = Geld ÷ Stunden der Events, für die schon Geld und Stunden eingetragen sind.</p>
     ${yearNoteBox(e, year)}
     <div class="btn-row"><button class="btn primary" data-action="event-report" data-id="${e.id}" data-year="${year}" data-kind="pdf">PDF ansehen</button>
     <button class="btn" data-action="event-report" data-id="${e.id}" data-year="${year}" data-kind="xlsx">Excel ansehen</button></div>`;
@@ -159,7 +159,7 @@ function yearView(S, e, year) {
 /** Notiz zur Jahresübersicht (gleicher Speicher wie die Notizen zum Jahresabschluss). */
 function yearNoteBox(e, year) {
   const n = L.yearNotes(e, year).general;
-  return section('Notiz zur Jahresübersicht', `${n ? `<p class="row-text">${esc(n)}</p>` : ''}<button class="list-row plain accent" data-action="event-yearnote" data-id="${e.id}" data-year="${year}">✎ ${n ? 'Notiz bearbeiten' : 'Notiz hinzufügen'} …</button>`,
+  return section('Notiz zur Jahresübersicht', `${n ? `<p class="row-text pre-line">${esc(n)}</p>` : ''}<button class="list-row plain accent" data-action="event-yearnote" data-id="${e.id}" data-year="${year}">✎ ${n ? 'Notiz bearbeiten' : 'Notiz hinzufügen'} …</button>`,
     'Erscheint unten auf der Jahresübersicht (auch im PDF und in Excel).');
 }
 
@@ -238,7 +238,7 @@ function eventsPDF(jsPDF, st, e, year) {
     doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(100).text(k, x + 3.5, 44.5);
     doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(0).text(v, x + 3.5, 51.5);
   });
-  const cols = [['Event', 58, 'left'], ['Zeitraum', 38, 'left'], ['Stunden', 18, 'right'], ['Geld', 24, 'right'], ['€/h', 15, 'right'], ['Status', 25, 'left']];
+  const cols = [['Event', 52, 'left'], ['Zeitraum', 36, 'left'], ['Tage', 12, 'right'], ['Stunden', 17, 'right'], ['Geld', 23, 'right'], ['€/h', 14, 'right'], ['Status', 24, 'left']];
   let y0 = 63;
   const head = () => {
     let x = mx;
@@ -249,13 +249,14 @@ function eventsPDF(jsPDF, st, e, year) {
     y0 += 7;
   };
   head();
-  const rows = [...y.events.map(i => [i.ev.name, span(i).replace(' – ', '–'), L.decimalHours(i.minutes), L.euro(i.paid), i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2), status(i), i.ev.note || '']),
-    ...(y.loose.length ? [['Ohne Event', '', L.decimalHours(y.looseMinutes), '', '', '']] : [])];
+  const looseDays = new Set(y.loose.map(x => x.date)).size;
+  const rows = [...y.events.map(i => [i.ev.name, span(i).replace(' – ', '–'), String(i.days), L.decimalHours(i.minutes), L.euro(i.paid), i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2), status(i), i.ev.note || '']),
+    ...(y.loose.length ? [['Ohne Event', '', String(looseDays), L.decimalHours(y.looseMinutes), '', '', '']] : [])];
   for (const r of rows) {
     doc.setFont('helvetica', 'normal').setFontSize(9.2);
     const nameL = doc.splitTextToSize(r[0], cols[0][1] - 3.2);
     // Event-Notiz direkt unter der Zeile, über die ganze Tabellenbreite
-    const noteL = r[6] ? doc.setFont('helvetica', 'italic').setFontSize(8.2).splitTextToSize(r[6], W - 2 * mx - 3.2) : [];
+    const noteL = r[7] ? doc.setFont('helvetica', 'italic').setFontSize(8.2).splitTextToSize(r[7], W - 2 * mx - 3.2) : [];
     doc.setFont('helvetica', 'normal').setFontSize(9.2);
     const off = 5 + nameL.length * 3.8 + 0.3; // erste Notizzeile unter dem (evtl. umgebrochenen) Namen
     const rh = noteL.length ? off + (noteL.length - 1) * 3.5 + 2.8 : Math.max(7.4, nameL.length * 3.8 + 3.4);
@@ -275,17 +276,31 @@ function eventsPDF(jsPDF, st, e, year) {
   if (!rows.length) { doc.setFontSize(9.5).setTextColor(120).text('Keine Events in diesem Jahr.', mx + 1.6, y0 + 6); doc.setTextColor(0); y0 += 9; }
   let x = mx;
   doc.setFont('helvetica', 'bold').setFontSize(10);
-  ['Summe', '', L.decimalHours(y.minutes), L.euro(y.paid), y.perHour === null ? '–' : L.formatAmount(y.perHour, 100, 2), ''].forEach((v, k) => { cellAt(doc, v, x, cols[k][1], y0 + 5.4, cols[k][2]); x += cols[k][1]; });
+  ['Summe', '', String(y.events.reduce((t, i) => t + i.days, 0) + looseDays), L.decimalHours(y.minutes), L.euro(y.paid), y.perHour === null ? '–' : L.formatAmount(y.perHour, 100, 2), ''].forEach((v, k) => { cellAt(doc, v, x, cols[k][1], y0 + 5.4, cols[k][2]); x += cols[k][1]; });
   y0 += 7.6;
   doc.setLineWidth(0.6).line(mx, y0, W - mx, y0);
-  // Zahlungen je Event
-  const pays = y.events.flatMap(i => i.payments.map(p => `${fmtDate(p.date)}: ${L.euro(p.amountCents)} für ${i.ev.name}${p.note ? ` (${p.note})` : ''}`));
+  // Notiz zur Jahresübersicht: eigener Abschnitt, lange Texte und Absätze umgebrochen, darunter eine Trennlinie
   const yn = L.yearNotes(e, year).general;
-  const notes = [yn ? `Notiz: ${yn}` : '', pays.length ? `Geld bekommen: ${pays.join(' · ')}.` : '', y.unpaid ? `${y.unpaid} abgeschlossene${y.unpaid === 1 ? 's Event' : ' Events'} ohne Geld („Geld offen“).` : '',
+  const room = h => { if (y0 + h > 282) { doc.addPage(); y0 = 20; } };
+  y0 += 9;
+  if (yn) {
+    room(14);
+    doc.setFont('helvetica', 'bold').setFontSize(10.5).setTextColor(0).text('Notiz', mx, y0);
+    y0 += 5.6;
+    doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(40);
+    for (const para of yn.split(/\r?\n/)) {
+      if (!para.trim()) { y0 += 2.4; continue; }
+      for (const t of doc.splitTextToSize(para, W - 2 * mx)) { room(4.7); doc.text(t, mx, y0); y0 += 4.7; }
+    }
+    y0 += 2.5;
+    room(10);
+    doc.setLineWidth(0.3).setDrawColor(170).line(mx, y0, W - mx, y0).setDrawColor(0);
+    y0 += 6.5;
+  }
+  const foot = [ // offene/laufende Events stehen schon im Status der Tabelle
     'Ein Event zählt zu dem Jahr, in dem es stattfand. €/h = erhaltenes Geld ÷ gearbeitete Stunden; Ø pro Stunde nur über Events, für die schon Geld und Stunden eingetragen sind. Kein fester Stundenlohn – reine Dokumentation.'].filter(Boolean);
-  y0 += 7;
-  doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(90);
-  for (const n of notes) for (const t of doc.splitTextToSize(n, W - 2 * mx)) { if (y0 > 282) { doc.addPage(); y0 = 18; } doc.text(t, mx, y0); y0 += 4.2; }
+  doc.setFont('helvetica', 'normal').setFontSize(8.3).setTextColor(100);
+  for (const n of foot) for (const t of doc.splitTextToSize(n, W - 2 * mx)) { room(4.2); doc.text(t, mx, y0); y0 += 4.2; }
   doc.setTextColor(0);
   const n = doc.getNumberOfPages();
   for (let p = 1; p <= n; p++) {
@@ -296,7 +311,7 @@ function eventsPDF(jsPDF, st, e, year) {
   return doc;
 }
 /**
- * Nachweis für den Chef (ohne Stundenlohn und ohne Geld): eine Buchung, alle Buchungen von heute oder ein ganzes Event.
+ * Nachweis: eine Buchung oder alle Buchungen von heute (für den Chef, ohne Geld) oder ein ganzes Event (mit Stand und Verdienst).
  * Je Tag: Datum, Event, Von, Bis, Pause, Stunden, Bemerkung; Summe; Unterschriftszeile.
  */
 /** PDF ganzes Event: Status (fertig gemeldet, Zahlung abgeschlossen/offen), Zahlungen, Verdienst und errechneter Stundenlohn. */
@@ -403,14 +418,13 @@ function eventsSheets(st, e, year) {
   const y = L.eventsYear(st, e, year);
   const h = m => ({ v: m / 60, s: 'num' }), eur = c => ({ v: c / 100, s: 'eur' });
   return [{
-    name: `Events ${year}`, widths: [30, 24, 10, 12, 10, 14, 40],
+    name: `Events ${year}`, widths: [30, 24, 7, 10, 12, 10, 14, 40],
     rows: [[{ v: `${e.name} – Jahresübersicht ${year}`, s: 'bold' }], ...(L.yearNotes(e, year).general ? [[{ v: 'Notiz', s: 'bold' }, L.yearNotes(e, year).general]] : []), [],
-      ['Event', 'Zeitraum', 'Stunden', 'Geld', '€/h', 'Status', 'Notiz'].map(v => ({ v, s: 'bold' })),
-      ...y.events.map(i => [i.ev.name, span(i), h(i.minutes), eur(i.paid), i.perHour === null ? '' : eur(i.perHour), status(i), i.ev.note || '']),
-      ...(y.loose.length ? [['Ohne Event', '', h(y.looseMinutes), '', '', '']] : []),
-      [{ v: 'Summe', s: 'bold' }, '', { v: y.minutes / 60, s: 'numBold' }, { v: y.paid / 100, s: 'eurBold' }, y.perHour === null ? '' : { v: y.perHour / 100, s: 'eurBold' }, ''],
-      [], [{ v: 'Geld bekommen', s: 'bold' }],
-      ...y.events.flatMap(i => i.payments.map(p => [fmtDate(p.date), i.ev.name, '', eur(p.amountCents), '', p.note || '']))],
+      ['Event', 'Zeitraum', 'Tage', 'Stunden', 'Geld', '€/h', 'Status', 'Notiz'].map(v => ({ v, s: 'bold' })),
+      ...y.events.map(i => [i.ev.name, span(i), i.days, h(i.minutes), eur(i.paid), i.perHour === null ? '' : eur(i.perHour), status(i), i.ev.note || '']),
+      ...(y.loose.length ? [['Ohne Event', '', new Set(y.loose.map(x => x.date)).size, h(y.looseMinutes), '', '', '']] : []),
+      [{ v: 'Summe', s: 'bold' }, '', { v: y.events.reduce((t, i) => t + i.days, 0) + new Set(y.loose.map(x => x.date)).size, s: 'bold' }, { v: y.minutes / 60, s: 'numBold' }, { v: y.paid / 100, s: 'eurBold' }, y.perHour === null ? '' : { v: y.perHour / 100, s: 'eurBold' }, ''],
+    ],
   }];
 }
 
