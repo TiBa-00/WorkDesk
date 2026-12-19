@@ -227,13 +227,55 @@ export const travelCents = (kmTenths, rateMillis) => Math.round(kmTenths * rateM
  * Verdienst aus Einträgen: Summen und Aufschlüsselung nach Stundenlohn und Kilometersatz
  * (Satz je Eintrag aus dem Monat des Eintrags). Ergebnis in Minuten, km-Zehnteln und Cent.
  */
+/** Stundenlohn eines Eintrags: einmalig eigener (entry.wageCents) oder der des Monats. */
+export function entryWage(employer, entry) {
+  if (entry.wageCents > 0) return entry.wageCents;
+  const p = parseDate(entry.date);
+  return settingsFor(employer, p.year, p.month)?.hourlyWageCents || 0;
+}
+export const hasOwnWage = entry => entry.wageCents > 0;
+/** Verdienst eines Eintrags in Cent (Stunden × eigener bzw. Monats-Stundenlohn). */
+export const entryCents = (employer, entry) => payCents(entryMinutes(entry), entryWage(employer, entry));
+
+/**
+ * Wertgleiche Minuten zum Monatslohn: Eintrag mit eigenem Stundenlohn → so viele normale Minuten, wie er wert ist
+ * (z. B. 4 h zu 20 € = 4,75 h zu 17 €). Auf den Takt aufgerundet – zu deinen Gunsten.
+ */
+export function equivMinutes(employer, entry, monthWage, step = unit(employer)) {
+  const m = entryMinutes(entry);
+  if (!hasOwnWage(entry) || !(monthWage > 0) || entry.wageCents === monthWage) return m;
+  return Math.ceil(m * entry.wageCents / (monthWage * step)) * step;
+}
+
+/**
+ * Auszuzahlender Betrag einer Abrechnung in Cent: Einträge auf dem Stundenzettel zu ihrem (ggf. eigenen) Stundenlohn,
+ * geteilter Tag und Überstundenverrechnung zum Monatslohn. c: { paid, banked, split } in wertgleichen Minuten.
+ */
+export function closingCents(employer, list, c, wage) {
+  if (!(c.paid > 0)) return 0; // nichts ausgezahlt (auch „Spätere Auszahlung“)
+  let cents = 0, kept = 0;
+  for (const x of list) {
+    if (c.banked?.includes(x.date)) continue;
+    if (c.split?.date === x.date) { cents += payCents(c.split.keep, wage); kept += c.split.keep; continue; }
+    cents += payCents(entryMinutes(x), hasOwnWage(x) ? x.wageCents : wage);
+    kept += equivMinutes(employer, x, wage);
+  }
+  return cents + payCents(Math.max(0, c.paid - kept), wage);
+}
+
+/** Monat: wertgleiche Minuten aller Einträge (Grundlage für Auszahlung, Grenze und Überstundenkonto). */
+export function monthEquivMinutes(state, employer, year, month) {
+  const wage = settingsFor(employer, year, month)?.hourlyWageCents || 0;
+  return sumBy(entriesInMonth(state.entries, employer.id, year, month), x => equivMinutes(employer, x, wage));
+}
+
 export function earnings(employer, entries) {
   const wages = new Map(), rates = new Map();
   const out = { count: entries.length, minutes: 0, km: 0, pay: 0, travel: 0 };
   for (const x of entries) {
     const p = parseDate(x.date);
     const s = settingsFor(employer, p.year, p.month) || {};
-    const minutes = entryMinutes(x), wage = s.hourlyWageCents || 0;
+    const minutes = entryMinutes(x), wage = hasOwnWage(x) ? x.wageCents : s.hourlyWageCents || 0;
     const km = x.route?.kmTenths || 0, rate = s.kilometerRateMillis || 0;
     const pay = payCents(minutes, wage), travel = travelCents(km, rate);
     const g = wages.get(wage) || { wageCents: wage, minutes: 0, cents: 0 };
@@ -248,10 +290,57 @@ export function earnings(employer, entries) {
 }
 
 /** Gearbeitete Minuten in Monaten, die noch nicht abgerechnet sind (für den sofortigen Kontostand bei späterer Auszahlung). */
+const ym = date => [Number(date.slice(0, 4)), Number(date.slice(5, 7))];
+export const localISO = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * Neuer Stundenlohn: Überstundenkonto am ersten Tag des Monats mit neuem Lohn wertgleich umrechnen
+ * (z. B. 130 h zu 17 € = 2.210 € → 110,50 h zu 20 €), auf den Takt aufgerundet – zu deinen Gunsten
+ * (bei Minusstunden also weniger Minus). Erst wenn der Monat begonnen hat. Ergebnis: Kontobuchungen kind 'wage'.
+ */
+export function wageConversions(state, employer, today = localISO()) {
+  if (employer.template === 'yearly') return [];
+  const step = unit(employer);
+  const changes = [];
+  const months = [...new Set((employer.monthSettings || []).map(s => `${s.year}-${String(s.month).padStart(2, '0')}-01`))].sort();
+  for (const date of months) {
+    if (date > today) break;
+    const [y, m] = ym(date);
+    const oldWage = settingsFor(employer, m === 1 ? y - 1 : y, m === 1 ? 12 : m - 1)?.hourlyWageCents || 0;
+    const newWage = settingsFor(employer, y, m)?.hourlyWageCents || 0;
+    if (oldWage > 0 && newWage > 0 && oldWage !== newWage) changes.push({ date, oldWage, newWage });
+  }
+  if (!changes.length) return [];
+  const own = state.overtime.filter(t => t.employerId === employer.id && t.kind !== 'wage');
+  // Spätere Auszahlung: noch nicht abgerechnete Stunden zählen schon zum Konto (zum alten Lohn gearbeitet)
+  const events = [...own.map(t => ({ date: t.date || '', minutes: t.minutes })), ...(employer.payLater ? unbookedEvents(state, employer) : [])];
+  const out = [];
+  for (const c of changes) {
+    const before = (employer.openingOvertimeMinutes || 0) + sumBy(events.filter(ev => ev.date < c.date), ev => ev.minutes) + sumBy(out, t => t.minutes);
+    if (!before) continue;
+    const after = Math.ceil(before * c.oldWage / (c.newWage * step)) * step;
+    const exact = before * c.oldWage / c.newWage;
+    out.push({
+      id: `wage-${employer.id}-${c.date}`, employerId: employer.id, date: c.date, minutes: after - before, kind: 'wage', createdAt: c.date,
+      before, after, exact, oldWage: c.oldWage, newWage: c.newWage, reportKey: null, specialId: null,
+      note: `Neuer Stundenlohn: ${decimalHours(before)} h zu ${formatAmount(c.oldWage, 100, 2)} € = ${decimalHours(after)} h zu ${formatAmount(c.newWage, 100, 2)} € (gleicher Geldwert)`,
+    });
+  }
+  return out;
+}
+
+/** Umrechnungen aller Arbeitgeber neu berechnen und ins Überstundenkonto übernehmen (idempotent). true = geändert. */
+export function syncWageConversions(state, today = localISO()) {
+  const old = JSON.stringify(state.overtime.filter(t => t.kind === 'wage'));
+  const fresh = state.employers.flatMap(e => wageConversions(state, e, today));
+  state.overtime = [...state.overtime.filter(t => t.kind !== 'wage'), ...fresh];
+  return JSON.stringify(fresh) !== old;
+}
+
 export function unbookedMinutes(state, employer) {
   const done = new Set(state.reports.filter(r => r.employerId === employer.id).map(r => `${r.year}-${r.month}`));
   return state.entries.filter(x => x.employerId === employer.id && !done.has(`${Number(x.date.slice(0, 4))}-${Number(x.date.slice(5, 7))}`))
-    .reduce((s, x) => s + entryMinutes(x), 0);
+    .reduce((s, x) => s + equivMinutes(employer, x, settingsFor(employer, ...ym(x.date))?.hourlyWageCents || 0), 0);
 }
 
 /**
@@ -265,9 +354,9 @@ export function unbookedMinutes(state, employer) {
 export function specialLedger(state, employer, { extra = [], excludeKey = null, until = '9999' } = {}) {
   const specials = new Map(state.specials.filter(x => x.employerId === employer.id).map(x => [x.id, x]));
   const events = [...state.overtime.filter(t => t.employerId === employer.id && (!excludeKey || t.reportKey !== excludeKey))
-    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId })), ...extra]
+    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId, first: t.kind === 'wage' })), ...extra]
     .filter(ev => ev.date <= until)
-    .sort((a, b) => a.date.localeCompare(b.date) || a.minutes - b.minutes); // am selben Tag erst Abzüge, dann Plusstunden
+    .sort((a, b) => a.date.localeCompare(b.date) || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.minutes - b.minutes); // Lohn-Umrechnung zuerst // am selben Tag erst Abzüge, dann Plusstunden
   const opening = employer.openingOvertimeMinutes || 0;
   let credit = Math.max(0, opening);
   const queue = opening < 0 ? [{ total: -opening, remaining: -opening, doneDate: null }] : [];
@@ -319,7 +408,7 @@ export function specialStatus(r) {
 export function unbookedEvents(state, employer) {
   const done = new Set(state.reports.filter(r => r.employerId === employer.id).map(r => `${r.year}-${r.month}`));
   return state.entries.filter(x => x.employerId === employer.id && !done.has(`${Number(x.date.slice(0, 4))}-${Number(x.date.slice(5, 7))}`))
-    .map(x => ({ date: x.date, minutes: entryMinutes(x) }));
+    .map(x => ({ date: x.date, minutes: equivMinutes(employer, x, settingsFor(employer, ...ym(x.date))?.hourlyWageCents || 0) }));
 }
 
 /**
@@ -510,10 +599,10 @@ export const SPLIT_KEEP_MIN = 360; // ein geteilter Tag behält mindestens 6 h a
  * mindestens 6 h bleiben auf dem Stundenzettel (Beginn bis Beginn+x), der Rest geht aufs Überstundenkonto.
  * Ergebnis: { keep, bank, minutes, split: null | { date, keep: Minuten auf dem Zettel } }
  */
-export function pickPaidDays(entries, target, step = 15) {
+export function pickPaidDays(entries, target, step = 15, minutesOf = entryMinutes) {
   const byDate = new Map();
   for (const e of entries) byDate.set(e.date, [...(byDate.get(e.date) || []), e]);
-  const days = [...byDate].map(([date, list]) => ({ date, list, minutes: list.reduce((s, e) => s + entryMinutes(e), 0) }))
+  const days = [...byDate].map(([date, list]) => ({ date, list, minutes: list.reduce((s, e) => s + minutesOf(e), 0), own: list.some(hasOwnWage) }))
     .sort((a, b) => a.date.localeCompare(b.date));
   const total = days.reduce((s, d) => s + d.minutes, 0);
   if (target >= total) return { keep: days.map(d => d.date), bank: [], minutes: total, split: null };
@@ -528,7 +617,7 @@ export function pickPaidDays(entries, target, step = 15) {
   const full = reachOf(-1);
   let best = { minutes: Math.max(...full.keys()), idx: full.get(Math.max(...full.keys())), split: null };
   days.forEach((d, i) => {
-    if (d.list.length !== 1 || d.minutes <= SPLIT_KEEP_MIN || best.minutes === target) return;
+    if (d.list.length !== 1 || d.own || d.minutes <= SPLIT_KEEP_MIN || best.minutes === target) return; // Tag mit eigenem Lohn nie teilen
     for (const [s, idx] of reachOf(i)) {
       const part = Math.min(d.minutes - step, floorUnit(target - s, step));
       if (part >= SPLIT_KEEP_MIN && s + part > best.minutes) best = { minutes: s + part, idx: [...idx, i], split: { date: d.date, keep: part } };
@@ -564,7 +653,7 @@ export function staleMonths(state, employer) {
   return [...keys].map(k => {
     const [year, month] = k.split('-').map(Number);
     const r = reportsFor(state.reports, employer.id, year, month).at(-1);
-    const worked = sumBy(entriesInMonth(state.entries, employer.id, year, month), entryMinutes);
+    const worked = monthEquivMinutes(state, employer, year, month);
     const specials = monthSpecialMinutes(state, employer.id, `${year}-${String(month).padStart(2, '0')}`);
     const specialsChanged = Number.isFinite(r?.specialMinutes) && r.specialMinutes !== specials;
     return r && (worked !== r.workedMinutes || specialsChanged) ? { year, month, booked: r.workedMinutes, worked, specialsChanged } : null;
@@ -612,12 +701,15 @@ export function yearSummary(state, employer, year) {
   for (let month = 1; month <= 12; month++) {
     const list = entriesInMonth(state.entries, employer.id, year, month);
     const worked = sumBy(list, entryMinutes);
+    const ownList = list.filter(hasOwnWage);
     const report = reportsFor(state.reports || [], employer.id, year, month).at(-1) || null;
     const wage = report?.wageCents ?? settingsFor(employer, year, month)?.hourlyWageCents ?? 0;
     const prefix = `${year}-${String(month).padStart(2, '0')}-`;
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
     const specialMinutes = sumBy(specials, x => x.minutes);
-    const notes = [report?.note, ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
+    const conv = inYear.filter(t => t.kind === 'wage' && t.date.startsWith(prefix));
+    const notes = [report?.note, ...conv.map(t => `Überstundenkonto zum ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}. umgerechnet: ${t.note.replace('Neuer Stundenlohn: ', '')}`),
+      ...ownList.map(x => `${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${x.note || 'Eintrag'}: ${decimalHours(entryMinutes(x))} h mit anderem Stundenlohn ${formatAmount(x.wageCents, 100, 2)} €${wage ? ` = ${decimalHours(equivMinutes(employer, x, wage))} h zu ${formatAmount(wage, 100, 2)} €` : ''}`), ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
     // „Geld erhalten“ (Spätere Auszahlung): zählt im Monat des Zahlungseingangs als ausgezahlt.
     const payments = inYear.filter(t => t.kind === 'payment' && t.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
     const paymentMinutes = -sumBy(payments, t => t.minutes);
@@ -625,10 +717,11 @@ export function yearSummary(state, employer, year) {
     const closed = !!report || specials.length > 0 || payments.length > 0;
     months.push({
       month, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes,
+      workedCents: sumBy(list, x => payCents(entryMinutes(x), hasOwnWage(x) ? x.wageCents : wage)), ownWage: list.some(hasOwnWage),
       specialCents: sumBy(specials, x => x.amountCents), paymentCents: sumBy(payments, t => t.amountCents || 0), open: list.length > 0 && !report,
       paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes + paymentMinutes : null,
       overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes - paymentMinutes : null,
-      reportPaid: report ? report.paidMinutes : null,
+      reportPaid: report ? report.paidMinutes : null, reportPaidCents: report?.paidCents ?? null,
     });
   }
   const closed = months.filter(m => m.closed);
@@ -636,11 +729,13 @@ export function yearSummary(state, employer, year) {
     year, months, carryIn,
     totals: {
       worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
-      workedCents: sumBy(months, m => payCents(m.worked, m.wage)),
-      paidCents: sumBy(closed, m => payCents(m.reportPaid || 0, m.wage) + m.specialCents + m.paymentCents),
+      workedCents: sumBy(months, m => m.workedCents),
+      paidCents: sumBy(closed, m => (m.reportPaidCents ?? payCents(m.reportPaid || 0, m.wage)) + m.specialCents + m.paymentCents),
       overtimeCents: sumBy(closed, m => payCents(m.overtime, m.wage)),
     },
-    corrections: sumBy(inYear.filter(t => t.kind !== 'closing' && t.kind !== 'special' && t.kind !== 'payment'), t => t.minutes),
+    corrections: sumBy(inYear.filter(t => !['closing', 'special', 'payment', 'wage'].includes(t.kind)), t => t.minutes),
+    conversions: inYear.filter(t => t.kind === 'wage').sort((a, b) => a.date.localeCompare(b.date)),
+    conversion: sumBy(inYear.filter(t => t.kind === 'wage'), t => t.minutes),
     endBalance: carryIn + sumBy(inYear, t => t.minutes),
     wages: [...new Set(months.filter(m => m.wage).map(m => m.wage))],
   };

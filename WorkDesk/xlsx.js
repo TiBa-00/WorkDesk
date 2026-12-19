@@ -99,7 +99,7 @@ export function reportSheets(d) {
   const line = e => {
     const minutes = L.entryMinutes(e);
     const km = e.route?.kmTenths || 0;
-    return [L.shortDate(e.date) + e.date.slice(0, 4), e.note, e.start, e.end, e.breakMinutes || 0, { v: minutes / 60, s: 'num' },
+    return [L.shortDate(e.date) + e.date.slice(0, 4), e.ownWage ? `${e.note || ''} (anderer Stundenlohn ${L.euro(e.wageCents)})`.trim() : e.note, e.start, e.end, e.breakMinutes || 0, { v: minutes / 60, s: 'num' },
       ...(travel ? [L.routeText(e.route), km ? { v: km / 10, s: 'num' } : '', km ? { v: L.travelCents(km, e.route.rateMillis) / 100, s: 'eur' } : ''] : [])];
   };
   let rows = [];
@@ -151,6 +151,7 @@ export function reportSheets(d) {
         [],
         [`Überstunden aus ${d.year - 1}`, '', '', ...(pm ? [''] : []), { v: s.carryIn / 60, s: 'num' }],
         ...(s.corrections ? [['Korrekturen', '', '', ...(pm ? [''] : []), { v: s.corrections / 60, s: 'num' }]] : []),
+        ...s.conversions.map(c => [`Umrechnung neuer Stundenlohn ${c.date.slice(8, 10)}.${c.date.slice(5, 7)}.: ${L.decimalHours(c.before)} h zu ${L.formatAmount(c.oldWage, 100, 2)} € → ${L.decimalHours(c.after)} h zu ${L.formatAmount(c.newWage, 100, 2)} €`, '', '', ...(pm ? [''] : []), { v: c.minutes / 60, s: 'num' }]),
         [{ v: `Übertrag ins Jahr ${d.year + 1} (Std.)`, s: 'bold' }, '', '', ...(pm ? [''] : []), { v: s.endBalance / 60, s: 'numBold' }],
         [`Wert (${L.formatAmount(L.carryValue(s).wage, 100, 2)} €/h)`, '', '', ...(pm ? [''] : []), { v: L.carryValue(s).cents / 100, s: 'eur' }],
         ...((d.yearSpecials || []).length ? [[], [{ v: `Sonderleistungen ${d.year}`, s: 'bold' }],
