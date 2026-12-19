@@ -28,13 +28,13 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
+import { ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.13';
+export const APP_VERSION = '1.14';
 
 let state;
 let loadFailed = false;
@@ -200,10 +200,10 @@ function viewEmployer(e) {
   // Dieser Monat
   const now = L.currentMonth(new Date());
   const list = L.entriesInMonth(state.entries, e.id, now.year, now.month);
-  const minutes = list.reduce((s, x) => s + L.entryMinutes(x), 0);
+  const minutes = L.monthEquivMinutes(state, e, now.year, now.month);
   const days = new Set(list.map(x => x.date)).size;
   const limit = L.monthLimitMinutes(e, now.year, now.month);
-  let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`);
+  let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`, list.reduce((s, x) => s + L.entryCents(e, x), 0));
   const bal = L.overtimeBalance(e, state.overtime);
   if (e.payLater) stats += payLaterRow(e, bal, L.unbookedMinutes(state, e), L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0);
   else if (bal !== 0) stats += `<div class="row"><span>Überstundenkonto</span><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>`;
@@ -297,7 +297,7 @@ function readClosing(e, m) {
     : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
   // Weniger als gearbeitet: nur ganze Tage auf den Stundenzettel, der Rest aufs Konto (Überstundenblatt).
   const target = paid;
-  const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid, b.unit) : null;
+  const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid, b.unit, b.eqOf) : null;
   if (pick) paid = pick.minutes;
   let diff = b.worked - paid;
   let need = Math.max(0, -diff);
@@ -356,7 +356,7 @@ function updateClosing(fromAllocInput = false) {
   const section = document.getElementById('alloc-section');
   if (typeof c === 'string') { ['close-amount', 'close-diff', 'close-after'].forEach(id => document.getElementById(id) && set(id, '–')); return; }
   if (e.payLater) { set('close-diff', `+${L.hours(c.diff)}`); set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : ''); return; }
-  set('close-amount', `${L.decimalHours(c.paid)} h · ${L.euro(L.payCents(c.paid, c.wage))}`);
+  set('close-amount', `${L.decimalHours(c.paid)} h · ${L.euro(L.closingCents(e, c.list, c, c.wage))}`);
   set('close-diff', c.diff ? `${c.diff > 0 ? '+' : ''}${L.hours(c.diff)} ${c.diff > 0 ? 'aufs Konto' : 'vom Konto'}` : '±0', c.diff < 0 ? 'negative' : '');
   set('close-after', L.hours(c.after), c.after < 0 ? 'negative' : '');
   document.getElementById('close-credit').hidden = !c.credited;
@@ -427,6 +427,7 @@ function closingData(e, m, c) {
   d.overtime = {
     before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
     allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
+    paidCents: L.closingCents(e, c.list, c, c.wage), conv: state.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(monthKey(m))),
     date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
   };
   return d;
@@ -474,7 +475,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   const now = new Date().toISOString();
   const report = {
     id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version, createdAt: now,
-    workedMinutes: c.worked, paidMinutes: c.paid, wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
+    workedMinutes: c.worked, paidMinutes: c.paid, paidCents: L.closingCents(e, c.list, c, c.wage), wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
     specialMinutes: L.monthSpecialMinutes(state, e.id, monthKey(m)), // zum Erkennen späterer Änderungen
     allocations: c.allocations, credited: c.credited, banked: c.banked, split: c.split,
     fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
@@ -547,6 +548,7 @@ function route() {
 
 function render() {
   endTyping();
+  L.syncWageConversions(state); // neuer Stundenlohn: Überstundenkonto wertgleich umrechnen
   const [page, id, sub, arg] = route();
   let html;
   const e = page === 'a' ? employerById(id) : null;
@@ -742,7 +744,7 @@ function entrySheet(existing, stamp, preset = {}) {
       <label class="field"><span>Pause (Minuten)</span><input name="breakMinutes" inputmode="numeric" value="${v.breakMinutes || 0}"></label>
       <div class="chips small">${[0, 15, 30, 45, 60].map(m => `<button type="button" class="chip plain" data-pause="${m}">${m} min</button>`).join('')}</div>
       <div class="row"><span>Arbeitszeit</span><b id="sheet-duration">–</b></div>
-      <div class="row" id="sheet-pay-row" hidden><span>Verdienst</span><b id="sheet-pay">–</b></div></div>
+      <div class="row" id="sheet-pay-row" hidden><span>Verdienst</span><b id="sheet-pay">–</b></div>${ownWageField(v)}</div>
     <h2 class="card-title">Bemerkung</h2><div class="card">
       <input name="note" class="note-input" placeholder="Was hast du gemacht?" value="${esc(v.note)}" autocomplete="off">
       ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain${s.std ? ' std' : ''}" data-note="${esc(s.t)}">${s.std ? '<span class="star">★</span>' : ''}${esc(s.t)}</button>`).join('')}</div>` : ''}</div>
@@ -767,6 +769,8 @@ function entrySheet(existing, stamp, preset = {}) {
       const breakMinutes = breakText === '' ? 0 : Number(breakText);
       if (!Number.isInteger(breakMinutes) || breakMinutes < 0) return 'Bitte die Pause in ganzen Minuten eintragen.';
       if (breakMinutes >= L.entryMinutes({ start, end })) return 'Die Pause ist so lang wie die Arbeitszeit oder länger.';
+      const wageCents = ownWageOf(el);
+      if (wageCents === null) return 'Bitte den anderen Stundenlohn als Betrag eintragen (z. B. 20,00) oder leer lassen.';
       const note = el.note.value.trim();
       if (!note) return 'Bitte eine kurze Bemerkung eintragen, was du gemacht hast.';
       let newRoute = null;
@@ -779,10 +783,10 @@ function entrySheet(existing, stamp, preset = {}) {
         newRoute = existing.route; // Fahrtdaten bleiben erhalten, auch wenn Fahrtkosten später ausgeschaltet wurden
       }
       const now = new Date().toISOString();
-      const fields = { employerId, date, start, end, breakMinutes, note, route: newRoute };
+      const fields = { employerId, date, start, end, breakMinutes, note, route: newRoute, wageCents };
       if (existing) {
         const target = state.entries.find(x => x.id === existing.id);
-        const before = { employerId: target.employerId, date: target.date, start: target.start, end: target.end, breakMinutes: target.breakMinutes, note: target.note, route: target.route };
+        const before = { employerId: target.employerId, date: target.date, start: target.start, end: target.end, breakMinutes: target.breakMinutes, note: target.note, route: target.route, wageCents: target.wageCents || 0 };
         target.history = [...(target.history || []), { at: now, before }];
         Object.assign(target, fields, { updatedAt: now });
         commit('Eintrag geändert');
@@ -808,7 +812,7 @@ function entrySheet(existing, stamp, preset = {}) {
     out.textContent = `${L.decimalHours(minutes)} h${L.timeToMinutes(end) <= L.timeToMinutes(start) ? ' (über Mitternacht)' : ''}`;
     // Verdienst = Stunden × Stundenlohn des Monats
     const [y, mo] = (el.date.value || L.dateKey(new Date())).split('-').map(Number);
-    const wage = L.settingsFor(employerById(el.employerId?.value) || emp0, y, mo)?.hourlyWageCents || 0;
+    const wage = ownWageOf(el) || L.settingsFor(employerById(el.employerId?.value) || emp0, y, mo)?.hourlyWageCents || 0;
     form.querySelector('#sheet-pay-row').hidden = !wage;
     form.querySelector('#sheet-pay').innerHTML = `${L.euro(Math.round(minutes * wage / 60))} <small class="muted">(${L.euro(wage)}/h)</small>`;
   };
@@ -1040,6 +1044,7 @@ const actions = {
   'ot-opening': b => overtimeSheet(CTX, hostEmployer(b), 'opening'),
   'ot-correct': b => overtimeSheet(CTX, hostEmployer(b), 'correct'),
   'ot-set': b => overtimeSheet(CTX, hostEmployer(b), 'set'),
+  'ack-wage': b => { const e = employerById(b.dataset.id); e.wageSeen = [...(e.wageSeen || []), b.dataset.key]; commit('Hinweis gelesen'); render(); },
   'del-ot': b => {
     if (!confirm('Diese Korrektur entfernen?')) return;
     state.overtime = state.overtime.filter(t => t.id !== b.dataset.id);
