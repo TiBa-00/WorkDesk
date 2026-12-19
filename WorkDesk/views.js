@@ -31,7 +31,9 @@ export function closingBase(S, e, m) {
   const wage = L.settingsFor(e, m.year, m.month)?.hourlyWageCents || 0;
   const limit = L.monthLimitMinutes(e, m.year, m.month);
   const reports = L.reportsFor(S.state.reports, e.id, m.year, m.month);
-  const before = L.overtimeBalanceExcept(e, S.state.overtime, key);
+  // Stand zum Monatsende ohne diese Abrechnung – spätere Monate zählen nicht mit (wichtig beim Neu-Abrechnen alter Monate)
+  const monthEnd = `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`;
+  const before = L.overtimeBalanceExcept(e, S.state.overtime.filter(t => !t.date || t.date <= monthEnd), key);
   return { key, list, worked, wage, limit, reports, last: reports.at(-1), before, unit: L.unit(e) };
 }
 
@@ -137,7 +139,7 @@ export function yearSummaryTable(S, e, year) {
     ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
     <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' h', '')}</b><small>aus ${year - 1}</small></div>
       <div><b>${signed(s.totals.overtime + s.corrections)}</b><small>Überstunden ${year}</small></div>
-      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · ≈ ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>`;
+      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · = ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>`;
 }
 
 
@@ -196,8 +198,10 @@ export function viewEmployerSettings(S, e) {
   html += section('Standard-Tätigkeiten',
     e.activities.map(a =>
       `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
-    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`,
-    'Erscheinen beim Eintragen als Vorschläge für die Bemerkung.');
+    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`
+    + toggle('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false)
+    + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
+    'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu.');
 
   html += section('Überstundenverrechnung',
     `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600, 780].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
@@ -317,17 +321,17 @@ export function viewYearReport(S, year) {
   html += `<div class="sum-boxes">
     ${box('Gearbeitet', `${dh(total('worked'))} h`, L.euro(total('workedCents')))}
     ${box('Ausgezahlt', `${dh(total('paidMin'))} h`, L.euro(total('paidCents')))}
-    ${box('Aktuelle Überstunden', `${dh(total('otMin'))} h`, `entspricht ≈ ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}</div>`;
+    ${box('Aktuelle Überstunden', `${dh(total('otMin'))} h`, `entspricht ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}</div>`;
   for (const r of rows) {
     html += section(r.e.name,
       row('Gearbeitet', `${dh(r.worked)} h`)
       + `<div class="row"><b>Verdient (ausgezahlt)</b><b>${L.euro(r.paid)}</b></div>`
-      + (r.open - r.owed ? row('Noch nicht abgerechnet', `≈ ${L.euro(r.open - r.owed)}`) : '')
-      + (r.owed ? row('Abgerechnet, noch nicht bezahlt', `≈ ${L.euro(r.owed)}`) : '')
+      + (r.open - r.owed ? row('Noch nicht abgerechnet', L.euro(r.open - r.owed)) : '')
+      + (r.owed ? row('Abgerechnet, noch nicht bezahlt', L.euro(r.owed)) : '')
       + (r.travel ? row('Fahrtkosten', L.euro(r.travel)) : '')
       + (r.goods ? row('Sonderleistungen (verrechnet)', L.euro(r.goods)) : '')
       + (r.e.template !== 'yearly' ? `<div class="row"><span>Aktuelle Überstunden</span>
-          <b class="${r.otMin < 0 ? 'negative' : ''}">${L.hours(r.otMin)}${r.otCents ? `<small class="muted block">entspricht ≈ ${L.euro(r.otCents)}</small>` : ''}</b></div>` : ''));
+          <b class="${r.otMin < 0 ? 'negative' : ''}">${L.hours(r.otMin)}${r.otCents ? `<small class="muted block">entspricht ${L.euro(r.otCents)}</small>` : ''}</b></div>` : ''));
   }
   html += `<p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
   return html;
@@ -418,7 +422,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="month" data-kind="xlsx" data-month="${monthKey(m)}">Excel ansehen</button></div>
-    ${closingLinks(e, m, closed, 'btn primary')}`;
+    ${closingLinks(e, m, closed, 'btn primary', list.reduce((s, x) => s + L.entryMinutes(x), 0), L.monthSpecialMinutes(S.state, e.id, monthKey(m)))}`;
   return html;
 }
 
@@ -431,6 +435,8 @@ export function viewYearTable(S, e, year) {
     right: `<button class="pill-btn" data-action="toggle-select-mode">${S.selectMode ? 'Fertig' : 'Auswählen'}</button>`,
   });
   if (e.template !== 'yearly') html += yearSummaryTable(S, e, year);
+  const ys = L.yearSpecialsReport(S.state, e, year);
+  if (ys.length) html += `<h2 class="card-title">Sonderleistungen ${year}</h2><div class="card">${ys.map(r => `<div class="row"><span>${fmtDate(r.special.date)} · ${esc(r.special.description)}${r.carried ? ' <small class="muted">(Vorjahr)</small>' : ''}<small class="muted block">${L.euro(r.special.amountCents)}${r.special.offset ? ` = ${L.hours(r.special.minutes)}` : ''}</small></span><b class="${r.remaining ? 'negative' : ''} small">${L.specialStatus(r)}</b></div>`).join('')}</div>`;
   html += `<h2 class="card-title">Einsätze</h2>`;
   const cols = (travel ? 7 : 6) + (S.selectMode ? 1 : 0);
   let body = '';
