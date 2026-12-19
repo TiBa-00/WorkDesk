@@ -226,8 +226,11 @@ test('Geld erhalten: Betrag und Stundenlohn überstehen Speichern und Laden', ()
   const p = back.data.overtime.find(t => t.id === 'p1');
   assert.equal(p.amountCents, 27000);
   assert.equal(p.wageCents, 1500);
-  const y = L.yearSummary(back.data, back.data.employers[1], 2027);
-  assert.equal(y.months[1].paymentCents, 27000);
+  const emp = back.data.employers[1];
+  assert.equal(emp.seasonStart, 11); // Skiverleih: Saison November–Oktober
+  const y = L.yearSummary(back.data, emp, 2026); // Saison 2026/27
+  assert.equal(y.period.label, '2026/27');
+  assert.equal(y.months.find(m => m.year === 2027 && m.month === 2).paymentCents, 27000);
 });
 
 test('Verrechnung: Stand = Summe aller Buchungen, nie Guthaben und offene Sonderleistung zugleich (500 Zufallsfolgen)', () => {
@@ -301,4 +304,32 @@ test('Neuer Stundenlohn: Überstundenkonto wertgleich umgerechnet, zu deinen Gun
   const y = L.yearSummary(s5, e, 2027);
   assert.equal(y.carryIn, 140 * 60); assert.equal(y.conversion, -21 * 60); assert.equal(y.endBalance, 119 * 60 + 120);
   assert.match(y.months[0].note, /umgerechnet/);
+});
+
+test('Sicherung: neue Felder überstehen Speichern und Laden (eigener Lohn, Jahresnotizen, Hinweis gelesen, Auszahlung €)', () => {
+  const e = { ...L.DEFAULT_EMPLOYER, id: 'w', yearNotes: { 2027: { general: 'Urlaub', months: { 2: 'krank' } } }, wageSeen: ['2027-01-01:7800:6630'] };
+  const raw = { employers: [e], entries: [{ ...L.DEFAULT_ENTRY, id: 'a', employerId: 'w', date: '2027-02-03', start: '08:00', end: '12:00', note: 'x', wageCents: 2500 }],
+    reports: [{ employerId: 'w', year: 2027, month: 2, workedMinutes: 300, paidMinutes: 300, paidCents: 10000, specialMinutes: 0 }], overtime: [], specials: [] };
+  const back = L.normalizeData(JSON.parse(JSON.stringify(raw)));
+  assert.equal(back.entries[0].wageCents, 2500);
+  assert.deepEqual(L.yearNotes(back.employers[0], 2027), { general: 'Urlaub', months: { 2: 'krank' } });
+  assert.deepEqual(back.employers[0].wageSeen, ['2027-01-01:7800:6630']);
+  assert.equal(back.reports[0].paidCents, 10000);
+});
+
+test('Saison: Zeitraum, Bezeichnung, Zuordnung der Monate', () => {
+  const ski = { ...L.DEFAULT_EMPLOYER, id: 's', seasonStart: 11 }, jan = { ...L.DEFAULT_EMPLOYER, id: 'j' };
+  const p = L.period(ski, 2026);
+  assert.equal(p.first, '2026-11-01'); assert.equal(p.last, '2027-10-31'); assert.equal(p.label, '2026/27'); assert.equal(p.name, 'Saison 2026/27');
+  assert.equal(p.prevLabel, '2025/26'); assert.equal(p.word, 'Saison');
+  assert.equal(L.periodKeyOf(ski, 2026, 11), 2026); assert.equal(L.periodKeyOf(ski, 2027, 10), 2026); assert.equal(L.periodKeyOf(ski, 2027, 11), 2027);
+  const q = L.period(jan, 2027);
+  assert.equal(q.first, '2027-01-01'); assert.equal(q.last, '2027-12-31'); assert.equal(q.name, 'Jahr 2027'); assert.equal(q.word, 'Jahres');
+  assert.equal(L.period({ seasonStart: 12 }, 1999).label, '1999/00');
+  // Voreinstellung: Skiverleih/Liftstation ohne eigene Angabe → November, sonst Januar; eigene Angabe bleibt
+  assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'Skiverleih' }] }).employers[0].seasonStart, 11);
+  assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'Liftstation' }] }).employers[0].seasonStart, 11);
+  assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'Skiverleih', seasonStart: 1 }] }).employers[0].seasonStart, 1);
+  assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'Sauerwald' }] }).employers[0].seasonStart, 1);
+  assert.equal(L.normalizeData({ employers: [{ id: 'a', name: 'X', seasonStart: '4' }] }).employers[0].seasonStart, 4);
 });
