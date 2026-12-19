@@ -373,3 +373,11 @@ test('Karte: Strecke (Polyline) wird richtig entschlüsselt', async () => {
   assert.deepEqual(p.map(([a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000]), [[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]]);
   assert.deepEqual(decodePolyline(''), []);
 });
+
+test('PDF-Text: Zeichen ohne Glyphe werden ersetzt oder weggelassen', () => {
+  assert.equal(L.pdfSafe('Schützenfeste → Einstellungen'), 'Schützenfeste -> Einstellungen');
+  assert.equal(L.pdfSafe('Bis − Von − Pause'), 'Bis - Von - Pause');
+  assert.equal(L.pdfSafe('Müller „Grüße“ – 12,50 € · 3× ÷ 2 …'), 'Müller „Grüße“ – 12,50 € · 3× ÷ 2 …'); // WinAnsi bleibt
+  assert.equal(L.pdfSafe('Fest 🎉 in Győr ✓'), 'Fest  in Gyor ');
+});
+
