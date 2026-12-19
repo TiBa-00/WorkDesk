@@ -27,14 +27,14 @@ import {
   wireTimePickers,
   setTimePicker,
 } from './ui.js';
-import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
+import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
 import { ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.15';
+export const APP_VERSION = '1.16';
 
 let state;
 let loadFailed = false;
@@ -1044,6 +1044,7 @@ const actions = {
   'ot-opening': b => overtimeSheet(CTX, hostEmployer(b), 'opening'),
   'ot-correct': b => overtimeSheet(CTX, hostEmployer(b), 'correct'),
   'ot-set': b => overtimeSheet(CTX, hostEmployer(b), 'set'),
+  'year-notes': b => yearNotesSheet(CTX, employerById(b.dataset.id), Number(b.dataset.year)),
   'ack-wage': b => { const e = employerById(b.dataset.id); e.wageSeen = [...(e.wageSeen || []), b.dataset.key]; commit('Hinweis gelesen'); render(); },
   'del-ot': b => {
     if (!confirm('Diese Korrektur entfernen?')) return;
