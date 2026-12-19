@@ -483,3 +483,12 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 /* Standard-Tätigkeiten beim Buchen: gelber Rahmen und Stern */
 .chip.std { border-color: #e0a800; background: color-mix(in srgb, #f5c518 12%, transparent); }
 .chip.std .star { color: #e0a800; margin-right: -2px; }
+
+/* 1.14: anderer Stundenlohn je Eintrag, Lohnwechsel */
+.own-wage { margin: 6px 0 2px; }
+.own-wage > summary { cursor: pointer; padding: 10px 0; color: var(--accent, #2f7d4f); font-weight: 600; font-size: 15px; }
+.own-wage[open] > summary { padding-bottom: 4px; }
+.hint-row.wage { background: color-mix(in srgb, #2f9e5b 10%, var(--card)); align-items: flex-start; }
+.hint-row.wage::before { content: "€"; background: #2f9e5b; }
+.hint-row.wage .chip { flex: none; }
+.warn-box.info { background: color-mix(in srgb, #2f9e5b 10%, var(--card)); border-color: color-mix(in srgb, #2f9e5b 40%, transparent); }
