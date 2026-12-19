@@ -34,7 +34,7 @@ import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.9.6';
+export const APP_VERSION = '1.9.7';
 
 let state;
 let loadFailed = false;
@@ -191,7 +191,8 @@ function viewEmployer(e) {
     stamp = `<p class="row-text muted">Du bist gerade bei <a href="#/a/${other.id}">${esc(other.name)}</a> eingestempelt.</p>`;
   } else {
     // Standard-Beginn eingestellt: direkt „Gehen“ (Beginn aus den Einstellungen bis jetzt)
-    stamp = e.defaultStart ? `<button class="btn primary big" data-action="quick-out" data-id="${e.id}">Gehen</button><p class="row-text small muted center">Beginn ${e.defaultStart} Uhr (Einstellung), Ende jetzt – vor dem Sichern änderbar</p>`
+    // Standard-Beginn eingestellt: „Kommen“ und „Gehen“ nebeneinander; nur „Gehen“ = Beginn aus den Einstellungen
+    stamp = e.defaultStart ? `<div class="stamp-pair"><button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button><button class="btn primary big" data-action="quick-out" data-id="${e.id}">Gehen</button></div><p class="row-text small muted center">Nur „Gehen“: Beginn ${e.defaultStart} Uhr (Einstellung), Ende jetzt – vor dem Sichern änderbar</p>`
       : `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
   }
   const todays = state.entries.filter(x => x.employerId === e.id && x.date === L.dateKey(new Date()));
