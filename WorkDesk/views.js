@@ -27,14 +27,16 @@ import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection }
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
   const list = L.entriesInMonth(S.state.entries, e.id, m.year, m.month);
-  const worked = list.reduce((s, x) => s + L.entryMinutes(x), 0);
   const wage = L.settingsFor(e, m.year, m.month)?.hourlyWageCents || 0;
+  // eigener Stundenlohn einzelner Einträge: wertgleich in Stunden zum Monatslohn umgerechnet
+  const eqOf = x => L.equivMinutes(e, x, wage);
+  const worked = list.reduce((s, x) => s + eqOf(x), 0);
   const limit = L.monthLimitMinutes(e, m.year, m.month);
   const reports = L.reportsFor(S.state.reports, e.id, m.year, m.month);
   // Stand zum Monatsende ohne diese Abrechnung – spätere Monate zählen nicht mit (wichtig beim Neu-Abrechnen alter Monate)
   const monthEnd = `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`;
   const before = L.overtimeBalanceExcept(e, S.state.overtime.filter(t => !t.date || t.date <= monthEnd), key);
-  return { key, list, worked, wage, limit, reports, last: reports.at(-1), before, unit: L.unit(e) };
+  return { key, list, worked, wage, limit, reports, last: reports.at(-1), before, unit: L.unit(e), eqOf, own: list.filter(L.hasOwnWage) };
 }
 
 
@@ -66,15 +68,17 @@ export function viewClosing(S, e, m) {
   html += `<div id="closing" data-employer-id="${e.id}" data-month="${monthKey(m)}" data-mode="hours">`;
   html += section('Prüfung', checks.length ? checks.map(([t, w]) => `<p class="row-text ${w ? 'warn' : ''}">${t}</p>`).join('') : '<p class="row-text"><span class="ok">✓</span> Alles vollständig.</p>');
   html += section('Monat',
-    hoursMeter(b.worked, b.limit, b.wage, `${b.list.length} ${b.list.length === 1 ? 'Eintrag' : 'Einträge'}`)
+    hoursMeter(b.worked, b.limit, b.wage, `${b.list.length} ${b.list.length === 1 ? 'Eintrag' : 'Einträge'}`, b.list.reduce((s, x) => s + L.entryCents(e, x), 0))
     + `<div class="mini-facts">
         ${b.limit !== null ? `<span>Grenze ≙ ${L.euro(L.payCents(b.limit, b.wage))}</span>` : ''}
         <span>Stundenlohn ${L.euro(b.wage)}</span>
         <span>Überstundenkonto <b class="${b.before < 0 ? 'negative' : ''}">${L.hours(b.before)}</b></span></div>`);
+  if (b.own.length) html += section('Anderer Stundenlohn', b.own.map(x => `<div class="row"><span>${fmtDate(x.date)} · ${esc(x.note || 'Eintrag')}<small class="muted block">${L.hours(L.entryMinutes(x))} × ${L.euro(x.wageCents)} = ${L.euro(L.entryCents(e, x))}</small></span><b>zählt ${L.hours(b.eqOf(x))}</b></div>`).join(''),
+    `Wertgleich in Stunden zu ${L.euro(b.wage)} umgerechnet (auf Viertelstunden aufgerundet, zu deinen Gunsten). So stimmen Grenze, Auszahlung und Überstundenkonto in Euro.`);
 
   if (e.payLater) {
     html += section('Buchung',
-      row('Gearbeitet', `${dh(b.worked)} h · ${L.euro(L.payCents(b.worked, b.wage))}`)
+      row('Gearbeitet', `${dh(b.worked)} h · ${L.euro(b.list.reduce((s, x) => s + L.entryCents(e, x), 0))}`)
       + `<div class="row"><span>Aufs Überstundenkonto</span><b id="close-diff">–</b></div>
          <div class="row"><b>Konto danach</b><b id="close-after">–</b></div>`,
       'Spätere Auszahlung: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
@@ -138,10 +142,14 @@ export function yearSummaryTable(S, e, year) {
     </tfoot></table></div>
     ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
     <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' h', '')}</b><small>aus ${year - 1}</small></div>
-      <div><b>${signed(s.totals.overtime + s.corrections)}</b><small>Überstunden ${year}</small></div>
-      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · = ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>`;
+      <div><b>${signed(s.totals.overtime + s.corrections + s.conversion)}</b><small>Überstunden ${year}</small></div>
+      <div><b class="${s.endBalance < 0 ? 'negative' : ''}">${L.hours(s.endBalance).replace(' h', '')}</b><small>Übertrag ${year + 1}${s.endBalance && L.carryValue(s).wage ? ` · = ${L.euro(L.carryValue(s).cents)}` : ''}</small></div></div>
+    ${s.conversions.map(t => `<div class="warn-box info">Neuer Stundenlohn ab ${fmtDate(t.date)}: Überstundenkonto ${L.hours(t.before)} zu ${L.euro(t.oldWage)} (${L.euro(L.payCents(t.before, t.oldWage))}) wertgleich umgerechnet auf <b>${L.hours(t.after)}</b> zu ${L.euro(t.newWage)}.${roundNote(t)}</div>`).join('')}`;
 }
 
+
+/** Hinweis zur Rundung bei der Lohn-Umrechnung (exakt vs. auf den Takt aufgerundet). */
+export const roundNote = t => (Math.abs(t.exact - t.after) > 1e-6 ? ` Genau wären es ${L.formatAmount(Math.round(t.exact / 60 * 100) / 100, 1, 2)} h – auf die Viertelstunde zu deinen Gunsten aufgerundet.` : '');
 
 export function viewEmployerSettings(S, e) {
   const colors = Object.entries(THEMES).map(([k, t]) => [k, t.name]);
@@ -213,7 +221,7 @@ export function viewEmployerSettings(S, e) {
      ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
      ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
         <span class="nowrap ${t.minutes < 0 ? 'negative' : 'muted'}">${L.signedHours(t.minutes)}</span>
-        <button class="del" data-action="del-ot" data-id="${t.id}" aria-label="Korrektur entfernen">−</button></div>`).join('')}
+        ${t.kind === 'wage' ? '<span class="muted">auto</span>' : `<button class="del" data-action="del-ot" data-id="${t.id}" aria-label="Korrektur entfernen">−</button>`}</div>`).join('')}
      <div class="row"><b>Kontostand</b><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
      ${navButton('Anfangsbestand ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
      <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
@@ -290,10 +298,10 @@ export function viewYearReport(S, year) {
     for (const m of s.months) {
       if (yearlyOnly || m.reportPaid === null) {
         const list = entries.filter(x => L.parseDate(x.date).month === m.month);
-        const cents = list.reduce((sum, x) => sum + L.payCents(L.entryMinutes(x), m.wage), 0);
+        const cents = list.reduce((sum, x) => sum + L.payCents(L.entryMinutes(x), x.wageCents > 0 ? x.wageCents : m.wage), 0);
         if (yearlyOnly) paid += cents; else open += cents;
       } else {
-        paid += L.payCents(m.reportPaid, m.wage);
+        paid += m.reportPaidCents ?? L.payCents(m.reportPaid, m.wage);
       }
     }
     paid += s.months.reduce((sum, m) => sum + (m.paymentCents || 0), 0);
@@ -303,7 +311,7 @@ export function viewYearReport(S, year) {
     const carry = L.carryValue(s);
     // Für die Gesamtübersicht: gearbeitet, ausgezahlt, Überstunden (Konto + noch nicht abgerechnete Monate), je mit Geldwert
     const km = entries.reduce((sum, x) => sum + (x.route?.kmTenths || 0), 0);
-    const monthCents = m => entries.filter(x => L.parseDate(x.date).month === m.month).reduce((sum, x) => sum + L.payCents(L.entryMinutes(x), m.wage), 0);
+    const monthCents = m => entries.filter(x => L.parseDate(x.date).month === m.month).reduce((sum, x) => sum + L.payCents(L.entryMinutes(x), x.wageCents > 0 ? x.wageCents : m.wage), 0);
     const workedCents = s.months.reduce((sum, m) => sum + monthCents(m), 0);
     const openMonths = yearlyOnly ? [] : s.months.filter(m => m.reportPaid === null && m.worked);
     const paidMin = yearlyOnly ? s.totals.worked : s.months.reduce((sum, m) => sum + (m.reportPaid || 0) + (m.paymentMinutes || 0), 0);
@@ -351,7 +359,7 @@ function entryValues(emp, x) {
   const s = L.settingsFor(emp, p.year, p.month);
   const minutes = L.entryMinutes(x);
   const km = x.route?.kmTenths || 0;
-  const pay = L.payCents(minutes, s?.hourlyWageCents || 0);
+  const pay = L.payCents(minutes, x.wageCents > 0 ? x.wageCents : s?.hourlyWageCents || 0);
   const travel = L.travelCents(km, s?.kilometerRateMillis || 0);
   return { minutes, km, pay, travel, total: pay + travel };
 }
@@ -362,11 +370,11 @@ function entryCells(emp, x, travel) {
   const v = entryValues(emp, x);
   if (travel) {
     // Kompakt, damit auch Fahrt € und Gesamt € auf den iPhone-Bildschirm passen.
-    return `<td class="note">${esc(x.note)}${x.breakMinutes ? `<small class="muted block">${x.breakMinutes} min Pause</small>` : ''}</td>
+    return `<td class="note">${esc(x.note)}${x.wageCents > 0 ? ` <small class="muted">(anderer Stundenlohn ${L.euro(x.wageCents)})</small>` : ''}${x.breakMinutes ? `<small class="muted block">${x.breakMinutes} min Pause</small>` : ''}</td>
       <td class="time">${L.shortTime(x.start)}<br>${L.shortTime(x.end)}</td><td class="num">${L.decimalHours(v.minutes)}</td>
       <td class="num">${v.km ? L.formatAmount(v.km, 10, 1) : ''}</td><td class="num">${v.travel ? money(v.travel) : ''}</td><td class="num b">${money(v.total)}</td>`;
   }
-  return `<td class="note">${esc(x.note)}</td><td>${L.shortTime(x.start)}</td><td>${L.shortTime(x.end)}</td>
+  return `<td class="note">${esc(x.note)}${x.wageCents > 0 ? ` <small class="muted">(anderer Stundenlohn ${L.euro(x.wageCents)})</small>` : ''}</td><td>${L.shortTime(x.start)}</td><td>${L.shortTime(x.end)}</td>
     <td>${x.breakMinutes || ''}</td><td class="num">${L.decimalHours(v.minutes)}</td>`;
 }
 
