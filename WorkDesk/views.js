@@ -173,6 +173,19 @@ export function viewEmployerSettings(S, e) {
     + selectField('stateCode', 'Bundesland', e.stateCode, STATES)
     + selectField('color', 'Farbe', e.color, colors, true));
 
+  const starts = [['', 'Aus (Kommen/Gehen stempeln)']];
+  for (let mins = 300; mins <= 720; mins += 15) starts.push([L.minutesToTime(mins), `${L.minutesToTime(mins)} Uhr`]);
+  const takt = section('Abrechnungstakt', toggle('quarterHours', 'Viertelstunden-Takt (15 Minuten)', e.quarterHours !== false),
+    e.quarterHours !== false ? 'An: Stempelzeiten werden auf Viertelstunden gerundet, Auswahl der Uhrzeit in 15-Minuten-Schritten, Auszahlung auf Viertelstunden abgerundet.'
+      : 'Aus: minutengenau – keine Rundung beim Stempeln, Uhrzeit-Auswahl in Minuten, Auszahlung auf die Minute.');
+  const begin = section('Arbeitsbeginn', selectField('defaultStart', 'Standard-Beginn', e.defaultStart || '', starts),
+    'Mit festem Beginn gibt es statt „Kommen“ nur „Gehen“: gebucht wird vom Standard-Beginn bis jetzt, beides vor dem Sichern änderbar. Auch „Manuell eintragen“ ist damit vorausgefüllt. Gebuchte Einträge bleiben jederzeit bearbeitbar.');
+  const tail = `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
+    <p class="card-foot">Archivieren blendet den Arbeitgeber aus, alle Daten bleiben erhalten.</p>${dangerZone(e)}</div>`;
+  html += section('Art', toggle('docOnly', 'Event-Modus (ohne Stundenlohn)', !!e.docOnly),
+    e.docOnly ? 'An: kein Stundenlohn, keine Abrechnung, kein Überstundenkonto. Du legst Events an (z. B. „Schützenfest Brilon“), buchst darauf und trägst das Geld ein, das du dafür bekommst. Übersicht pro Jahr.'
+      : 'Für Arbeit ohne festen Stundenlohn, bei der hinterher ein Betrag gezahlt wird: Events statt Abrechnung. Deine bisherigen Daten bleiben erhalten.');
+  if (e.docOnly) return html + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
   html += section('Abrechnung',
     selectField('template', 'Vorlage', e.template, templates, true)
     + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
@@ -189,13 +202,7 @@ export function viewEmployerSettings(S, e) {
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
-  const starts = [['', 'Aus (Kommen/Gehen stempeln)']];
-  for (let mins = 300; mins <= 720; mins += 15) starts.push([L.minutesToTime(mins), `${L.minutesToTime(mins)} Uhr`]);
-  html += section('Abrechnungstakt', toggle('quarterHours', 'Viertelstunden-Takt (15 Minuten)', e.quarterHours !== false),
-    e.quarterHours !== false ? 'An: Stempelzeiten werden auf Viertelstunden gerundet, Auswahl der Uhrzeit in 15-Minuten-Schritten, Auszahlung auf Viertelstunden abgerundet.'
-      : 'Aus: minutengenau – keine Rundung beim Stempeln, Uhrzeit-Auswahl in Minuten, Auszahlung auf die Minute.');
-  html += section('Arbeitsbeginn', selectField('defaultStart', 'Standard-Beginn', e.defaultStart || '', starts),
-    'Mit festem Beginn gibt es statt „Kommen“ nur „Gehen“: gebucht wird vom Standard-Beginn bis jetzt, beides vor dem Sichern änderbar. Auch „Manuell eintragen“ ist damit vorausgefüllt. Gebuchte Einträge bleiben jederzeit bearbeitbar.');
+  html += takt + begin;
   html += reminderSection(e, toggle, selectField, section);
   html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
     'Für Arbeitgeber, die nicht sofort oder nicht den genauen Betrag zahlen (z. B. bar, später). Beim Abrechnen geht die ganze Arbeitszeit aufs Konto, als wäre noch nichts bezahlt. Unter „Zeiterfassung“ erscheint dann der Knopf „€ Geld erhalten“: Betrag eintragen, er wird in Stunden umgerechnet und vom Konto abgezogen.');
@@ -229,8 +236,7 @@ export function viewEmployerSettings(S, e) {
      ${navButton('Anfangsbestand ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
      <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
 
-  html += `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
-    <p class="card-foot">Archivieren blendet den Arbeitgeber aus, alle Daten bleiben erhalten.</p>${dangerZone(e)}</div>`;
+  html += tail;
   return html;
 }
 
@@ -290,6 +296,11 @@ export function viewSettings(S) {
 export function viewYearReport(S, year) {
   const dh = L.decimalHours;
   const rows = S.state.employers.filter(e => !e.archived || S.state.entries.some(x => x.employerId === e.id && x.date.startsWith(`${year}-`))).map(e => {
+    if (e.docOnly) { // nur Dokumentation: Stunden und erhaltenes Geld der Events, kein Lohn, keine Überstunden
+      const ey = L.eventsYear(S.state, e, year);
+      return { e, doc: ey, worked: ey.minutes, workedCents: 0, paidMin: 0, paidCents: ey.paid, otMin: 0, otCents: 0, km: 0, carryIn: 0, carry: { cents: 0, wage: 0 },
+        paid: ey.paid, open: 0, owed: 0, travel: 0, goods: 0, otValue: 0, balance: null };
+    }
     const s = L.yearSummary(S.state, e, year, { cal: true }); // Gesamtübersicht: immer Kalenderjahr, auch bei Saison
     const entries = S.state.entries.filter(x => x.employerId === e.id && x.date.startsWith(`${year}-`));
     const travel = entries.reduce((sum, x) => {
@@ -334,6 +345,11 @@ export function viewYearReport(S, year) {
     ${box('Ausgezahlt', `${dh(total('paidMin'))} h`, L.euro(total('paidCents')))}
     ${box('Aktuelle Überstunden', `${dh(total('otMin'))} h`, `entspricht ${L.euro(total('otCents'))}`, total('otMin') < 0 ? 'negative' : '')}</div>`;
   for (const r of rows) {
+    if (r.doc) {
+      html += section(r.e.name, row('Gearbeitet', `${dh(r.worked)} h`) + `<div class="row"><b>Geld bekommen (Events)</b><b>${L.euro(r.paid)}</b></div>`
+        + row('Events', String(r.doc.events.length)) + (r.doc.perHour !== null ? row('Ø pro Stunde', `${L.euro(r.doc.perHour)}/h`) : ''));
+      continue;
+    }
     html += section(r.e.name,
       row('Gearbeitet', `${dh(r.worked)} h`)
       + `<div class="row"><b>Verdient (ausgezahlt)</b><b>${L.euro(r.paid)}</b></div>`
