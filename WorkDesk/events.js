@@ -21,7 +21,7 @@ const span = i => (i.first && i.last && i.first !== i.last ? `${fmtDate(i.first)
 const perHour = cents => (cents === null ? '–' : `${L.euro(cents)}/h`);
 // läuft → (abgeschlossen) Geld offen / bezahlt → „Auszahlung abgeschlossen“ = erledigt (Archiv)
 const status = i => (i.ev.settled ? 'erledigt' : !i.ev.closed ? 'läuft' : i.paid ? 'bezahlt' : 'Geld offen');
-const statusCls = i => (i.ev.settled ? 'ok' : !i.ev.closed ? 'muted' : i.paid ? 'ok' : 'warn');
+const statusCls = i => (i.ev.settled || (i.ev.closed && i.paid) ? 'ok' : 'warn'); // läuft und Geld offen: orange
 
 /** Auswahlfeld „Event“ im Buchungsfenster (nur bei Dokumentation). Offene Events, dazu das bisherige des Eintrags. */
 export function eventField(st, emp, v) {
@@ -70,15 +70,20 @@ export function docEmployer(S, e, stamp, r) {
   return html;
 }
 
-function eventRow(e, i) {
-  return `<a class="list-row" href="#/a/${e.id}/event/${i.ev.id}"><span class="grow"><b>${esc(i.ev.name)}</b>
+function eventRow(e, i, base = `#/a/${e.id}/event`) {
+  return `<a class="list-row" href="${base}/${i.ev.id}"><span class="grow"><b>${esc(i.ev.name)}</b>
     <small class="muted block">${span(i)} · ${L.hours(i.minutes)} · ${i.paid ? `${L.euro(i.paid)} bekommen` : 'noch kein Geld'}</small></span>
     <span class="chip-s ${statusCls(i)}">${status(i)}</span><span class="chev">›</span></a>`;
 }
 
 /** Seiten: /event/<id> (ein Event) und /events/<Jahr> (Jahresübersicht). */
 export function eventPage(S, e, sub, arg) {
-  return sub === 'archiv' ? archiveView(S, e) : sub === 'events' ? yearView(S, e, Number(arg) || new Date().getFullYear()) : eventView(S, e, arg);
+  // Ein Event kann aus der Jahresübersicht (/events/<Jahr>/<id>) oder dem Archiv (/archiv/<id>) geöffnet sein:
+  // dann führen „‹“ und Zurückwischen genau dorthin zurück.
+  const id = location.hash.slice(1).split('#')[0].split('/')[5];
+  if (sub === 'archiv') return arg ? eventView(S, e, arg, { href: `#/a/${e.id}/archiv`, label: 'Event-Archiv' }) : archiveView(S, e);
+  if (sub === 'events' && id) return eventView(S, e, id, { href: `#/a/${e.id}/events/${arg}`, label: `Jahr ${arg}` });
+  return sub === 'events' ? yearView(S, e, Number(arg) || new Date().getFullYear()) : eventView(S, e, arg);
 }
 
 /** Archiv: erledigte Events (Auszahlung abgeschlossen), nach Jahren auf- und zuklappbar, neuestes Jahr offen. */
@@ -92,14 +97,14 @@ function archiveView(S, e) {
     const list = all.filter(i => (L.eventYear(i) || new Date().getFullYear()) === y).sort((a, b) => b.first.localeCompare(a.first));
     const min = list.reduce((s, i) => s + i.minutes, 0), paid = list.reduce((s, i) => s + i.paid, 0);
     html += `<details class="year-fold" ${y === years[0] ? 'open' : ''}><summary><b>${y}</b><span class="muted">${list.length} · ${L.hours(min)} · ${L.euro(paid)}</span></summary>
-      <div class="card">${list.map(i => eventRow(e, i)).join('')}</div></details>`;
+      <div class="card">${list.map(i => eventRow(e, i, `#/a/${e.id}/archiv`)).join('')}</div></details>`;
   }
   return html + `<p class="card-foot">Alle Events eines Jahres – auch laufende – stehen in der <a href="#/a/${e.id}/events/${years[0]}">Jahresübersicht</a>.</p>`;
 }
 
-function eventView(S, e, id) {
+function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
   const ev = evsOf(S.state, e).find(x => x.id === id);
-  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: ev ? esc(ev.name) : 'Event' });
+  let html = header({ back, title: ev ? esc(ev.name) : 'Event' });
   if (!ev) return html + '<p class="muted">Dieses Event gibt es nicht mehr.</p>';
   const i = L.eventInfo(S.state, ev);
   html += section('Überblick', `<div class="row"><span>Status</span><b class="${statusCls(i)}">${status(i)}</b></div>
@@ -110,7 +115,6 @@ function eventView(S, e, id) {
     ${ev.note ? `<p class="row-text"><b>Notiz:</b> ${esc(ev.note)}</p>` : ''}`);
   html += section('Zeiten', i.list.map(x => `<div class="row ev-entry"><button class="list-row plain grow" data-action="edit-entry" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${L.shortTime(x.start)}–${L.shortTime(x.end)}${x.breakMinutes ? ` <small class="muted">(${x.breakMinutes} min Pause)</small>` : ''}${x.note ? `<small class="muted block">${esc(x.note)}</small>` : ''}</span><b>${L.hours(L.entryMinutes(x))}</b></button>
       <button class="mini-btn" data-action="event-proof" data-id="${e.id}" data-event="${ev.id}" data-entry="${x.id}" aria-label="Diese Buchung als PDF">PDF</button></div>`).join('')
-    + (i.list.length ? `<button class="list-row plain accent" data-action="event-proof" data-id="${e.id}" data-event="${ev.id}">Alle Tage als PDF …</button>` : '')
     + (ev.closed ? '' : `<button class="list-row plain accent" data-action="new-entry" data-id="${e.id}" data-event="${ev.id}">+ Zeit eintragen</button>`)
     || '<p class="row-text muted">Noch keine Zeiten.</p>');
   html += section('Geld bekommen', i.payments.map(p => `<div class="row"><button class="del" data-action="event-pay-del" data-event="${ev.id}" data-pay="${p.id}" aria-label="Zahlung löschen">−</button>
@@ -120,6 +124,7 @@ function eventView(S, e, id) {
   html += ev.settled ? `<p class="card-foot">Im Archiv – Auszahlung abgeschlossen${ev.settledAt ? ` am ${fmtDate(ev.settledAt.slice(0, 10))}` : ''}.</p>` : '';
   html += `<div class="btn-row">${ev.settled ? `<button class="btn" data-action="event-unsettle" data-event="${ev.id}">Aus dem Archiv holen</button>` : ev.closed ? `<button class="btn" data-action="event-reopen" data-event="${ev.id}">Wieder öffnen</button>` : `<button class="btn primary" data-action="event-close" data-event="${ev.id}">Event abschließen</button>`}
     <button class="btn" data-action="event-rename" data-id="${e.id}" data-event="${ev.id}">Bearbeiten</button></div>
+    ${i.list.length ? `<button class="btn primary big-pdf" data-action="event-proof" data-id="${e.id}" data-event="${ev.id}">📄 Ganzes Event als PDF</button>` : ''}
     <button class="btn danger-text" data-action="event-del" data-event="${ev.id}">Event löschen</button>`;
   return html;
 }
@@ -130,12 +135,17 @@ function yearView(S, e, year) {
     title: `<a class="arrow" href="#/a/${e.id}/events/${year - 1}" aria-label="Vorjahr">‹</a>Jahr ${year}<a class="arrow" href="#/a/${e.id}/events/${year + 1}" aria-label="Nächstes Jahr">›</a>` });
   html += `<div class="stats card boxed"><div><b>${L.hours(y.minutes).replace(' h', '')}</b><small>Stunden</small></div>
     <div><b>${L.euro(y.paid)}</b><small>Geld bekommen</small></div><div><b>${y.perHour === null ? '–' : L.euro(y.perHour)}</b><small>Ø pro Stunde</small></div></div>`;
-  // Status unter dem Namen (passt aufs iPhone ohne abgeschnittene Spalte)
-  const rows = y.events.map(i => `<tr><td><a href="#/a/${e.id}/event/${i.ev.id}"><b>${esc(i.ev.name)}</b></a><small class="muted block">${span(i)} · <span class="${statusCls(i)}">${status(i)}</span></small>${i.ev.note ? `<small class="block note-s">${esc(i.ev.note)}</small>` : ''}</td>
-    <td class="num">${L.decimalHours(i.minutes)}</td><td class="num">${L.euro(i.paid)}</td><td class="num">${i.perHour === null ? '–' : L.formatAmount(i.perHour, 100, 2)}</td></tr>`).join('');
-  html += `<h2 class="card-title">Events ${year}</h2><div class="table-wrap"><table class="grid summary"><thead><tr><th>Event</th><th class="num">Std.</th><th class="num">Geld</th><th class="num">€/h</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="4" class="muted">Keine Events in diesem Jahr.</td></tr>'}${y.loose.length ? `<tr><td class="muted">Ohne Event</td><td class="num">${L.decimalHours(y.looseMinutes)}</td><td></td><td></td></tr>` : ''}</tbody>
-    <tfoot><tr><td>Summe</td><td class="num">${L.decimalHours(y.minutes)}</td><td class="num">${L.euro(y.paid)}</td><td class="num">${y.perHour === null ? '–' : L.formatAmount(y.perHour, 100, 2)}</td></tr></tfoot></table></div>
+  // Auf einen Blick: Name, Zeitraum, Status. Aufgeklappt: Stunden, Geld, €/h, Notizen.
+  const rows = y.events.map(i => {
+    const days = i.list.filter(x => x.note);
+    return `<details class="ev-fold"><summary><span class="grow"><b>${esc(i.ev.name)}</b><small class="muted block">${span(i)}</small></span><span class="chip-s ${statusCls(i)}">${status(i)}</span></summary>
+    <div class="ev-more"><div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
+    <div class="row"><span>Geld bekommen</span><b>${L.euro(i.paid)}</b></div>
+    <div class="row"><span>Pro Stunde</span><b>${perHour(i.perHour)}</b></div>
+    ${i.ev.note ? `<p class="row-text"><b>Notiz:</b> ${esc(i.ev.note)}</p>` : ''}${days.length ? `<p class="row-text note-days">${days.map(x => `<span class="block"><b>${fmtDate(x.date)}:</b> ${esc(x.note)}</span>`).join('')}</p>` : ''}
+    <a class="list-row plain accent" href="#/a/${e.id}/events/${year}/${i.ev.id}"><span class="grow">Event öffnen</span><span class="chev">›</span></a></div></details>`;
+  }).join('');
+  html += `<h2 class="card-title">Events ${year}</h2><div class="card ev-list">${rows || '<p class="row-text muted">Keine Events in diesem Jahr.</p>'}${y.loose.length ? `<div class="row"><span class="muted">Ohne Event</span><b>${L.hours(y.looseMinutes)}</b></div>` : ''}</div>
     <p class="card-foot">Ein Event zählt zu dem Jahr, in dem es stattfand – auch wenn das Geld erst im nächsten Jahr kommt. Ø pro Stunde = Geld ÷ Stunden der Events, für die schon Geld und Stunden eingetragen sind.${y.unpaid ? ` <b>${y.unpaid} abgeschlossene${y.unpaid === 1 ? 's Event' : ' Events'} ohne Geld.</b>` : ''}</p>
     ${yearNoteBox(e, year)}
     <div class="btn-row"><button class="btn primary" data-action="event-report" data-id="${e.id}" data-year="${year}" data-kind="pdf">PDF ansehen</button>
