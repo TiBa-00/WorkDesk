@@ -452,3 +452,4 @@ table.grid td small.block { white-space: normal; min-width: 0; overflow-wrap: an
 /* Eingestempelt: Beginn korrigieren */
 .run-start { margin-bottom: 12px; }
 .run-start .time-field { margin: 6px 0 2px; }
+#sheet-pay-row[hidden] { display: none; }
