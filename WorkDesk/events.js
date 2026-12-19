@@ -19,9 +19,9 @@ const evsOf = (st, e) => (st.events || []).filter(x => x.employerId === e.id);
 const byNewest = (st, a, b) => L.eventInfo(st, b).first.localeCompare(L.eventInfo(st, a).first);
 const span = i => (i.first && i.last && i.first !== i.last ? `${fmtDate(i.first)} – ${fmtDate(i.last)}` : i.first ? fmtDate(i.first) : 'noch keine Zeiten');
 const perHour = cents => (cents === null ? '–' : `${L.euro(cents)}/h`);
-// läuft → (abgeschlossen) Geld offen / bezahlt → „Auszahlung abgeschlossen“ = erledigt
-const status = i => (i.ev.settled ? 'erledigt' : !i.ev.closed ? 'läuft' : i.paid ? 'bezahlt' : 'Geld offen');
-const statusCls = i => (i.ev.settled || (i.ev.closed && i.paid) ? 'ok' : 'warn'); // läuft und Geld offen: orange
+// läuft → (abgeschlossen) nicht angezahlt / angezahlt → „Auszahlung abgeschlossen“ = erledigt (erst dann grün)
+const status = i => (i.ev.settled ? 'erledigt' : !i.ev.closed ? 'läuft' : i.paid ? 'angezahlt' : 'nicht angezahlt');
+const statusCls = i => (i.ev.settled ? 'ok' : 'warn'); // grün erst bei „Auszahlung abgeschlossen“, vorher orange
 
 /** Auswahlfeld „Event“ im Buchungsfenster (nur bei Dokumentation). Offene Events, dazu das bisherige des Eintrags. */
 export function eventField(st, emp, v) {
@@ -86,7 +86,7 @@ export function eventPage(S, e, sub, arg) {
   return sub === 'events' ? yearView(S, e, Number(arg) || new Date().getFullYear()) : eventView(S, e, arg);
 }
 
-/** Alle Events (laufend, Geld offen, erledigt), nach Jahren auf- und zuklappbar, neuestes Jahr offen. */
+/** Alle Events (läuft, nicht angezahlt, angezahlt, erledigt), nach Jahren auf- und zuklappbar, neuestes Jahr offen. */
 function allView(S, e) {
   const st = S.state;
   let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Alle Events' });
@@ -132,9 +132,10 @@ function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
       <button class="mini-btn" data-action="event-proof" data-id="${e.id}" data-event="${ev.id}" data-entry="${x.id}" aria-label="Diese Buchung als PDF">PDF</button></div>`).join('')
     + (ev.closed ? '' : `<button class="list-row plain accent" data-action="new-entry" data-id="${e.id}" data-event="${ev.id}">+ Zeit eintragen</button>`)
     || '<p class="row-text muted">Noch keine Zeiten.</p>');
-  html += section('Geld bekommen', i.payments.map(p => `<div class="row"><button class="del" data-action="event-pay-del" data-event="${ev.id}" data-pay="${p.id}" aria-label="Zahlung löschen">−</button>
+  html += section('Geld bekommen', i.payments.map(p => `<div class="row">${ev.settled ? '' : `<button class="del" data-action="event-pay-del" data-event="${ev.id}" data-pay="${p.id}" aria-label="Zahlung löschen">−</button>`}
       <span class="grow">${fmtDate(p.date)}${p.note ? `<small class="muted block">${esc(p.note)}</small>` : ''}</span><b>${L.euro(p.amountCents)}</b></div>`).join('')
-    + `<button class="list-row plain accent" data-action="event-pay" data-id="${e.id}" data-event="${ev.id}">€ Geld bekommen …</button>`);
+    + (ev.settled ? `<p class="row-text small muted">Auszahlung abgeschlossen – für weitere Zahlungen erst „Auszahlung wieder öffnen“.</p>`
+      : `<button class="list-row plain accent" data-action="event-pay" data-id="${e.id}" data-event="${ev.id}">€ Geld bekommen …</button>`));
   html += ev.closed && !ev.settled ? `<button class="btn primary" data-action="event-settle" data-event="${ev.id}">✓ Auszahlung abgeschlossen</button>` : '';
   html += ev.settled ? `<p class="card-foot">Auszahlung abgeschlossen${ev.settledAt ? ` am ${fmtDate(ev.settledAt.slice(0, 10))}` : ''}.</p>` : '';
   html += `<div class="btn-row">${ev.settled ? `<button class="btn" data-action="event-unsettle" data-event="${ev.id}">Auszahlung wieder öffnen</button>` : ev.closed ? `<button class="btn" data-action="event-reopen" data-event="${ev.id}">Wieder öffnen</button>` : `<button class="btn primary" data-action="event-close" data-event="${ev.id}">Event abschließen</button>`}
@@ -202,8 +203,9 @@ function nameSheet(ctx, e, ev) {
 
 function paySheet(ctx, e, evId) {
   const st = ctx.state;
-  const list = evsOf(st, e).sort((a, b) => Number(a.closed) - Number(b.closed) || byNewest(st, a, b));
-  if (!list.length) { toast('Lege zuerst ein Event an.', true); return; }
+  const list = evsOf(st, e).filter(x => !x.settled).sort((a, b) => Number(a.closed) - Number(b.closed) || byNewest(st, a, b)); // abgeschlossene Auszahlung: kein Geld mehr
+  if (evId && evsOf(st, e).find(x => x.id === evId)?.settled) { toast('Auszahlung abgeschlossen – erst „Auszahlung wieder öffnen“.', true); return; }
+  if (!list.length) { toast(evsOf(st, e).length ? 'Alle Events sind ausgezahlt. Für weitere Zahlungen erst beim Event „Auszahlung wieder öffnen“.' : 'Lege zuerst ein Event an.', true); return; }
   // Vorauswahl: das übergebene, sonst das neueste abgeschlossene ohne Geld, sonst das erste
   const pre = evId || L.eventInfo(st, list.find(x => x.closed && !(x.payments || []).length) || list[0]).ev.id;
   openSheet({
@@ -411,7 +413,7 @@ function proofPDF(jsPDF, st, e, entries, title, sub, money = null) {
   y += 7.6;
   doc.setLineWidth(0.6).line(mx, y, W - mx, y);
   doc.setFont('helvetica', 'normal').setFontSize(8.3).setTextColor(100)
-    .text(L.unit(e) === 15 ? 'Zeiten auf Viertelstunden gerundet. Stunden = Bis – Von – Pause.' : 'Stunden = Bis – Von – Pause.', mx, y + 6);
+    .text(L.unit(e) === 15 ? 'Zeiten auf Viertelstunden gerundet.' : '', mx, y + 6);
   doc.setTextColor(0);
   if (money) y = moneyBlock(doc, money, mx, W, y + 15);
   if (y > 250) doc.addPage();
@@ -472,6 +474,7 @@ export function eventActions(ctx) {
     'event-pay-del': b => {
       const ev = evById(b.dataset.event);
       const p = (ev.payments || []).find(x => x.id === b.dataset.pay);
+      if (ev.settled) { toast('Auszahlung abgeschlossen – erst „Auszahlung wieder öffnen“.', true); return; }
       if (!p || !confirm(`Zahlung vom ${fmtDate(p.date)} über ${L.euro(p.amountCents)} löschen?`)) return;
       ev.payments = ev.payments.filter(x => x !== p); ctx.commit('Zahlung gelöscht'); ctx.render();
     },
