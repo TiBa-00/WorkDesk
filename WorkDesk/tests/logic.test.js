@@ -366,3 +366,10 @@ test('Dokumentation mit Events: Stunden, Geld, €/h, Jahr, offen, Sicherung', (
   // Abrechnung unberührt: kein Überstundenkonto, keine Zahlungen im Konto
   assert.equal(L.overtimeBalance(st.employers[0], st.overtime), 0);
 });
+
+test('Karte: Strecke (Polyline) wird richtig entschlüsselt', async () => {
+  const { decodePolyline } = await import('../map.js');
+  const p = decodePolyline('_p~iF~ps|U_ulLnnqC_mqNvxq`@');
+  assert.deepEqual(p.map(([a, b]) => [Math.round(a * 1000) / 1000, Math.round(b * 1000) / 1000]), [[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]]);
+  assert.deepEqual(decodePolyline(''), []);
+});
