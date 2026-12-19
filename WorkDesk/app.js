@@ -28,14 +28,14 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
-import { routeFields, wireRoute, routePoints } from './route.js';
+import { checkAllocations, offerBackup, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
+import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.19';
+export const APP_VERSION = '1.20';
 
 let state;
 let loadFailed = false;
@@ -54,7 +54,7 @@ const main = document.getElementById('main');
 /** Lesender Zugriff für die Ansichten in views.js. */
 /** Zugriff für die Eingabefenster in sheets.js. */
 const CTX = { get state() { return state; }, commit: label => commit(label), render: () => render(),
-  purge: ids => { undoStack = []; hideUndo(); ids.forEach(id => pdfCache.delete(id)); } };
+  purge: ids => { undoStack = []; hideUndo(); ids.forEach(id => pdfCache.delete(id)); }, backup: () => backup() };
 const S = () => ({ state, undoInfo, persisted, undoStack, version: APP_VERSION, selectMode, selected });
 
 const employerById = id => state.employers.find(e => e.id === id);
@@ -322,20 +322,6 @@ function readClosing(e, m) {
   };
 }
 
-function checkAllocations(c, m) {
-  if (!c.need) return null;
-  // Unter 2 h wird kein Tag erzeugt; ohne eigene Einträge ist das in Ordnung.
-  if (c.need < L.ALLOC_MIN && !c.allocations.length) return null;
-  const sum = c.allocations.reduce((s, a) => s + a.minutes, 0);
-  if (sum !== c.need) return `Die Ausgleichstage ergeben ${L.decimalHours(sum)} h, nötig sind ${L.decimalHours(c.need)} h.`;
-  const busy = new Set(c.list.map(x => x.date));
-  for (const a of c.allocations) {
-    if (!a.date.startsWith(monthKey(m))) return `Der Ausgleichstag ${fmtDate(a.date)} liegt nicht im ${MONTHS[m.month - 1]}.`;
-    if (busy.has(a.date)) return `Am ${fmtDate(a.date)} hast du gearbeitet. Bitte einen freien Tag wählen.`;
-  }
-  if (new Set(c.allocations.map(a => a.date)).size !== c.allocations.length) return 'Ein Ausgleichstag ist doppelt.';
-  return null;
-}
 
 function renderAllocList(emptyOk = false) {
   const list = document.getElementById('alloc-list');
@@ -487,7 +473,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   closingDrafts.delete(`${e.id}:${monthKey(m)}`);
   viewMonth = m;
   viewer.setShare(blob, report.fileName, `${monthTitle(m)} · abgerechnet`);
-  shareFile(blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+  shareFile(blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); }).finally(() => offerBackup(CTX)); // danach: sichern anbieten
   commit(`Abrechnung ${monthTitle(m)}`);
   go(`#/a/${e.id}`);
   store.set(`pdf:${report.id}`, bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
@@ -509,7 +495,7 @@ async function previewYearClosing(e, year) {
         pdfCache.set(report.id, cur.bytes);
         state.reports.push(report);
         viewer.setShare(cur.blob, report.fileName, `${L.yearWord(e)}abschluss ${L.period(e, year).label} · erstellt`);
-        shareFile(cur.blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+        shareFile(cur.blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); }).finally(() => offerBackup(CTX));
         viewYear = L.viewYearOf(e, year);
         commit(`${L.yearWord(e)}abschluss ${L.period(e, year).label}`);
         render();
@@ -776,7 +762,7 @@ function entrySheet(existing, stamp, preset = {}) {
         const kmTenths = L.parseAmount(el.km.value, 10);
         if (kmTenths === null) return 'Bitte die Kilometer prüfen (z. B. 42,6).';
         const stops = el.stops.value.split('\n').map(s => s.trim()).filter(Boolean);
-        if (kmTenths > 0 || stops.length) newRoute = { from: el.from.value.trim() || 'Zuhause', stops, roundTrip: el.roundTrip.checked, kmTenths, manual: true, points: routePoints(f) };
+        if (kmTenths > 0 || stops.length) newRoute = { from: el.from.value.trim() || 'Zuhause', stops, roundTrip: el.roundTrip.checked, kmTenths, manual: true, points: routePoints(f), line: routeLine(f) };
       } else if (existing?.route) {
         newRoute = existing.route; // Fahrtdaten bleiben erhalten, auch wenn Fahrtkosten später ausgeschaltet wurden
       }
