@@ -1,6 +1,6 @@
 // Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
 import * as L from './logic.js';
-import { esc, MONTHS, monthTitle, monthKey, fmtDate } from './ui.js';
+import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker } from './ui.js';
 import * as store from './store.js';
 
 const pad = n => String(n).padStart(2, '0');
@@ -223,3 +223,37 @@ export const logoSection = e => (e.logo
   ? `<div class="logo-row">${logoHtml(e, 'logo-big')}<span><b>Logo gespeichert</b><br><small class="muted">automatisch zugeschnitten und eingepasst</small></span></div>
      <div class="btn-row"><label class="btn">Ändern …<input type="file" id="logo-input" accept="image/*" class="visually-hidden"></label><button class="btn danger-text" data-action="logo-remove">Entfernen</button></div>`
   : `<label class="btn">Logo hochladen …<input type="file" id="logo-input" accept="image/*" class="visually-hidden"></label>`);
+
+/** Eingestempelt: Beginn wie beim manuellen Buchen korrigierbar (−15 / Uhrzeit-Auswahl / +15 / Tastatur). */
+export function runStartHtml(e, r) {
+  const raw = new Date(r.rawStart), t = L.timeOfDate(raw), shown = L.roundTime(t, e);
+  const other = L.dateKey(raw) !== L.dateKey(new Date());
+  return `<form id="run-start" class="run-start" onsubmit="return false">
+    <p class="row-text">Eingestempelt${other ? ` seit <span class="warn">${fmtDate(L.dateKey(raw))}</span>` : ''} – Beginn bei Bedarf korrigieren:</p>
+    ${timeRow('runstart', 'Beginn', shown, L.unit(e))}
+    ${shown !== t ? `<p class="row-text small muted" id="run-raw">gestempelt ${t} · gebucht wird ${shown}</p>` : ''}
+  </form>`;
+}
+
+export function wireRunStart(ctx, toast) {
+  const form = document.getElementById('run-start');
+  if (!form) return;
+  wireTimePickers(form);
+  form.addEventListener('click', ev => {
+    const b = ev.target.closest('button[data-shift]');
+    const m = L.timeToMinutes(form.elements.runstart.value);
+    if (b && m !== null) setTimePicker(form, 'runstart', L.minutesToTime(Math.min(1439, Math.max(0, m + Number(b.dataset.by)))));
+  });
+  form.addEventListener('tpchange', () => {
+    const r = ctx.state.running;
+    const m = L.timeToMinutes(form.elements.runstart.value);
+    if (!r || m === null) return;
+    const d = new Date(r.rawStart);
+    d.setHours(Math.floor(m / 60), m % 60, 0, 0);
+    if (d.getTime() === new Date(r.rawStart).getTime()) return;
+    if (d > new Date()) { toast('Der Beginn kann nicht in der Zukunft liegen.', true); ctx.render(); return; }
+    r.rawStart = d.toISOString();
+    document.getElementById('run-raw')?.remove();
+    ctx.commit(`Beginn auf ${L.timeOfDate(d)} geändert`);
+  });
+}
