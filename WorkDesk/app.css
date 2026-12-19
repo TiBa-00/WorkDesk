@@ -461,3 +461,5 @@ table.grid td small.block { white-space: normal; min-width: 0; overflow-wrap: an
   background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 .run-live b { font-size: 20px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; }
 .run-live span { color: var(--muted); }
+/* Sonderleistungen: Archiv der abgearbeiteten */
+.special-archive { opacity: .75; border-top: .5px solid var(--sep); }
