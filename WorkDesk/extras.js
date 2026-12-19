@@ -36,6 +36,17 @@ export function homeHints(S, today = new Date()) {
   const now = L.currentMonth(today);
   const lastDay = today.getDate() === L.daysInMonth(now.year, now.month);
   const hints = wageHints(S);
+  // Ausstempeln vergessen? (mehr als 15 Stunden eingestempelt)
+  for (const r of S.state.running || []) {
+    const e = S.state.employers.find(x => x.id === r.employerId), m = L.runMinutes(r.rawStart, today);
+    if (e && m > L.LONG_RUN_MINUTES) hints.push(`<a class="hint-row stale" href="#/a/${e.id}"><span class="grow">⚠︎ <b>${esc(e.name)}</b> · seit ${L.hours(m)} eingestempelt – Ausstempeln vergessen? Bei „Gehen“ Beginn und Ende prüfen.</span><span class="chev">›</span></a>`);
+  }
+  // Event-Modus: fertig gemeldet, aber das Geld fehlt seit Wochen
+  for (const e of S.state.employers.filter(x => !x.archived)) {
+    for (const o of L.overdueEvents(S.state, e, today)) {
+      hints.push(`<a class="hint-row stale" href="#/a/${e.id}/event/${o.info.ev.id}"><span class="grow">⚠︎ <b>${esc(o.info.ev.name)}</b> · seit ${o.weeks} Wochen fertig, Auszahlung noch offen${o.info.paid ? ` (bisher ${L.euro(o.info.paid)})` : ' – noch kein Geld'}</span><span class="chev">›</span></a>`);
+    }
+  }
   // Wichtig fürs Geld: nach der Abrechnung geänderte Monate (immer, unabhängig von Erinnerungen)
   for (const e of S.state.employers.filter(x => !x.archived)) {
     for (const m of L.staleMonths(S.state, e)) {
@@ -249,6 +260,7 @@ export function runStartHtml(e, r) {
   const raw = new Date(r.rawStart), t = L.timeOfDate(raw), shown = L.roundTime(t, e);
   const other = L.dateKey(raw) !== L.dateKey(new Date());
   return `<form id="run-start" class="run-start" data-employer="${e.id}" onsubmit="return false">
+    ${longRunNote(r.rawStart)}
     <p class="row-text">Eingestempelt${other ? ` seit <span class="warn">${fmtDate(L.dateKey(raw))}</span>` : ''} – Beginn bei Bedarf korrigieren:</p>
     ${timeRow('runstart', 'Beginn', shown, L.unit(e))}
     ${shown !== t ? `<p class="row-text small muted" id="run-raw">gestempelt ${t} · gebucht wird ${shown}</p>` : ''}
@@ -457,3 +469,17 @@ export function offerBackup(ctx) {
     onSubmit: () => { ctx.backup(); },
   });
 }
+
+/** Hinweis bei langem Stempeln (Ausstempeln vergessen?): beim laufenden Stempeln und im Fenster „Gehen bestätigen“. */
+export function longRunNote(rawStart, now = new Date()) {
+  const m = L.runMinutes(rawStart, now), raw = new Date(rawStart);
+  return m > L.LONG_RUN_MINUTES ? `<p class="warn-box"><b>Seit ${fmtDate(L.dateKey(raw))} ${L.timeOfDate(raw)} Uhr eingestempelt – das sind ${L.hours(m)}.</b> Ausstempeln vergessen? Bitte Beginn und Ende prüfen und korrigieren.</p>` : '';
+}
+
+/** Vor dem Sichern: mehr als 15 Stunden Arbeitszeit einmal nachfragen (zweites „Sichern“ bucht so). */
+export function longCheck(f, minutes) {
+  if (minutes <= L.LONG_RUN_MINUTES || f.dataset.long === String(minutes)) return '';
+  f.dataset.long = String(minutes);
+  return `Mehr als 15 Stunden (${L.hours(minutes)}) – Ausstempeln vergessen? Bitte Beginn und Ende prüfen. Stimmt es so, tippe noch einmal „Sichern“.`;
+}
+

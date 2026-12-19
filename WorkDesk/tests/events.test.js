@@ -28,3 +28,24 @@ test('Beispieldaten: einmalig, eigener Arbeitgeber im Event-Modus, nur 2026, kom
   st2.employers = st2.employers.filter(x => x.name !== 'Schützenfeste');
   assert.equal(EV.addSampleEvents(st2), false);
 });
+
+test('Event-Modus: offene Events gehen ins nächste Jahr mit, Erinnerung bei fehlendem Geld, 15-Stunden-Grenze', () => {
+  const st = L.seedState(); EV.addSampleEvents(st);
+  const e = st.employers.find(x => x.name === 'Schützenfeste');
+  const jan = new Date('2027-01-10T12:00:00');
+  const y27 = L.eventsYear(st, e, 2027, jan);
+  assert.deepEqual(y27.carried.map(i => i.ev.name), ['Schützenfest Olsberg', 'Kirmes Bestwig']); // offen → mitgenommen
+  assert.equal(y27.minutes, 0); assert.equal(y27.paid, 0); // nicht doppelt gezählt
+  assert.equal(L.eventsYear(st, e, 2026, jan).carried.length, 0);
+  assert.equal(L.eventsYear(st, e, 2028, jan).carried.length, 0); // nicht in die Zukunft
+  const ols = st.events.find(x => x.name === 'Schützenfest Olsberg');
+  ols.closedAt = '2026-12-01T10:00:00.000Z';
+  assert.deepEqual(L.overdueEvents(st, e, new Date('2026-12-20T12:00:00')), []); // 2 Wochen < 4
+  assert.deepEqual(L.overdueEvents(st, e, jan).map(o => [o.info.ev.name, o.weeks]), [['Schützenfest Olsberg', 5]]);
+  e.payReminderWeeks = 0; assert.equal(L.overdueEvents(st, e, jan).length, 0); // „nie“
+  e.payReminderWeeks = 6; assert.equal(L.overdueEvents(st, e, jan).length, 0);
+  ols.settled = true; e.payReminderWeeks = 4; assert.equal(L.overdueEvents(st, e, jan).length, 0); // erledigt
+  assert.equal(L.eventsYear(st, e, 2027, jan).carried.length, 1); // nur noch Kirmes
+  assert.equal(L.runMinutes('2026-12-19T06:00:00.000Z', new Date('2026-12-19T21:01:00.000Z')), 901);
+  assert.ok(L.runMinutes('2026-12-19T06:00:00.000Z', new Date('2026-12-19T21:00:00.000Z')) <= L.LONG_RUN_MINUTES);
+});
