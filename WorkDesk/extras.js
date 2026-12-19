@@ -43,7 +43,7 @@ export function homeHints(S, today = new Date()) {
       hints.push(`<a class="hint-row stale" href="#/a/${e.id}/abschluss/${monthKey(m)}"><span class="grow">⚠︎ <b>${esc(e.name)}</b> · ${monthTitle(m)} wurde nach der Abrechnung geändert (${what}) – bitte neu abrechnen</span><span class="chev">›</span></a>`);
     }
   }
-  for (const e of S.state.employers.filter(x => !x.archived && x.remindEnabled !== false)) {
+  for (const e of S.state.employers.filter(x => !x.archived && x.remindEnabled !== false && !x.docOnly)) { // Dokumentation: keine Abrechnungs-Erinnerung
     const has = (y, m) => L.entriesInMonth(S.state.entries, e.id, y, m).length > 0;
     if (e.monthlyReportRequired) {
       // die letzten 3 Monate, dazu der laufende am Monatsende
@@ -151,6 +151,7 @@ export async function wipe(ctx, employerId, removeEmployer = false) {
   st.reports = st.reports.filter(x => !mine(x));
   st.specials = st.specials.filter(x => !mine(x));
   st.running = (st.running || []).filter(x => !mine(x));
+  st.events = (st.events || []).filter(x => !mine(x));
   if (removeEmployer) st.employers = st.employers.filter(e => e.id !== employerId);
   ctx.commit(removeEmployer ? `${emp.name} gelöscht` : 'Werte gelöscht');
   ctx.purge(pdfIds);
