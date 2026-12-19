@@ -28,13 +28,13 @@ import {
   setTimePicker,
 } from './ui.js';
 import { monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsSection, toggleSpecialArchive } from './extras.js';
+import { reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints } from './route.js';
 import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.11';
+export const APP_VERSION = '1.13';
 
 let state;
 let loadFailed = false;
@@ -221,14 +221,15 @@ function viewEmployer(e) {
     'PDF und Excel öffnen sich zuerst als Vorschau. Teilen, senden oder sichern geht von dort aus.');
   html += e.monthlyReportRequired ? monthBox + yearBox : yearBox + monthBox;
   html += paymentsSection(S(), e, viewYear);
-  html += specialsSection(S(), e, viewYear);
+  html += specialsLink(S(), e);
   return html;
 }
 
 const docButtons = scope => `<div class="doc-row"><button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="pdf"><span class="doc-ico pdf">PDF</span>PDF</button>
   <button class="btn doc-btn" data-action="report" data-scope="${scope}" data-kind="xlsx"><span class="doc-ico xls">XLS</span>Excel / Numbers</button></div>`;
 
-const closingInfo = (e, m) => closingLinks(e, m, L.reportsFor(state.reports, e.id, m.year, m.month).at(-1));
+const closingInfo = (e, m) => closingLinks(e, m, L.reportsFor(state.reports, e.id, m.year, m.month).at(-1), undefined,
+  L.entriesInMonth(state.entries, e.id, m.year, m.month).reduce((s, x) => s + L.entryMinutes(x), 0), L.monthSpecialMinutes(state, e.id, monthKey(m)));
 
 // ---------- Monatsabschluss ----------
 
@@ -409,7 +410,7 @@ function closingData(e, m, c) {
   d.entries = kept;
   d.bankedDays = banked.filter(x => !x.splitPart).map(x => L.parseDate(x.date).day); // leere Zeilen in der Vorschau orange
   d.payLater = !!e.payLater;
-  d.settle = L.settleInfo(state, e, monthKey(m), c);
+  d.settle = e.payLater ? L.settleInfo(state, e, monthKey(m), c) : null;
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
   // Verlauf des Jahres: Buchungen ohne den bisherigen Abschluss dieses Monats, dazu die neue Veränderung
@@ -425,7 +426,7 @@ function closingData(e, m, c) {
   }
   d.overtime = {
     before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
-    allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note, banked,
+    allocations: c.allocations, credited: c.credited, specials, carryIn, history, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
     date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
   };
   return d;
@@ -474,6 +475,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   const report = {
     id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version, createdAt: now,
     workedMinutes: c.worked, paidMinutes: c.paid, wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
+    specialMinutes: L.monthSpecialMinutes(state, e.id, monthKey(m)), // zum Erkennen späterer Änderungen
     allocations: c.allocations, credited: c.credited, banked: c.banked, split: c.split,
     fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
   };
@@ -557,7 +559,8 @@ function render() {
   } else if (e && sub === 'abschluss' && /^\d{4}-\d{2}$/.test(arg || '')) {
     const [y, m] = arg.split('-').map(Number);
     html = viewClosing(S(), e, { year: y, month: m });
-  } else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
+  } else if (e && sub === 'sonderleistungen') html = specialsView(S(), e, header);
+  else if (e && sub === 'jahr' && /^\d{4}$/.test(arg || '')) {
     viewYear = Number(arg);
     html = viewYearTable(S(), e, viewYear);
   } else if (e) html = viewEmployer(e);
@@ -709,11 +712,11 @@ async function handleSignatureFile(input) {
 // ---------- Einträge ----------
 
 function noteSuggestions(emp) {
-  // die letzten 6 verschiedenen Tätigkeiten, dazu immer alle Standard-Tätigkeiten
+  // Standard-Tätigkeiten immer (zuerst, mit Stern); auf Wunsch die letzten N anderen
   const std = emp.activities.map(a => a.title).filter(Boolean);
-  const recent = [...new Set(state.entries.filter(e => e.employerId === emp.id && e.note?.trim())
-    .sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).map(e => e.note.trim()))].filter(n => !std.includes(n)).slice(0, 6);
-  return [...recent, ...std];
+  const recent = emp.suggestRecent === false ? [] : [...new Set(state.entries.filter(e => e.employerId === emp.id && e.note?.trim())
+    .sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).map(e => e.note.trim()))].filter(n => !std.includes(n)).slice(0, Number(emp.suggestCount) || 10);
+  return [...std.map(t => ({ t, std: true })), ...recent.map(t => ({ t }))];
 }
 
 /** Eintrag anlegen, bearbeiten oder nach „Gehen“ bestätigen. */
@@ -742,7 +745,7 @@ function entrySheet(existing, stamp, preset = {}) {
       <div class="row" id="sheet-pay-row" hidden><span>Verdienst</span><b id="sheet-pay">–</b></div></div>
     <h2 class="card-title">Bemerkung</h2><div class="card">
       <input name="note" class="note-input" placeholder="Was hast du gemacht?" value="${esc(v.note)}" autocomplete="off">
-      ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain" data-note="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}</div>
+      ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain${s.std ? ' std' : ''}" data-note="${esc(s.t)}">${s.std ? '<span class="star">★</span>' : ''}${esc(s.t)}</button>`).join('')}</div>` : ''}</div>
     <div data-travel ${emp0.travelEnabled ? '' : 'hidden'}>
       <h2 class="card-title">Fahrt</h2>${routeFields(route, state.settings)}</div>
     ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Eintrag löschen</button>' : ''}`;
@@ -962,7 +965,6 @@ const actions = {
     commit(`Sonderleistung „${x.description}“ gelöscht`);
     render();
   },
-  'special-archive': () => { toggleSpecialArchive(); render(); },
   'new-special': b => specialSheet(CTX, employerById(b.dataset.id), null, b.dataset.date),
   'edit-special': b => { const x = state.specials.find(s => s.id === b.dataset.id); specialSheet(CTX, employerById(x.employerId), x); },
   'closing-preview': () => previewClosing(),
@@ -1153,7 +1155,7 @@ document.addEventListener('change', ev => {
   } else if (t.id === 'logo-input') {
     handleLogoFile(CTX, t, host && employerById(host.dataset.employer), toast);
   } else if (host && t.dataset.field && (t.type === 'checkbox' || t.tagName === 'SELECT')) {
-    employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : t.dataset.field === 'allocationMaxMinutes' ? Number(t.value) : t.value;
+    employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : ['allocationMaxMinutes', 'suggestCount'].includes(t.dataset.field) ? Number(t.value) : t.value;
     commit(t.dataset.label || 'Einstellung');
     if ('rerender' in t.dataset) render();
   } else {
