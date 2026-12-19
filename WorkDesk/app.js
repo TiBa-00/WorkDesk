@@ -34,7 +34,7 @@ import { initNav, go } from './nav.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.9.7';
+export const APP_VERSION = '1.10';
 
 let state;
 let loadFailed = false;
@@ -141,10 +141,9 @@ function viewHome() {
   if (!isStandalone()) {
     html += `<div class="banner"><b>Tipp:</b> In Safari auf <b>Teilen → Zum Home-Bildschirm</b> tippen und WorkDesk nur noch von dort öffnen. Safari und das Home-Bildschirm-Symbol haben getrennte Daten.</div>`;
   }
-  const r = state.running;
-  if (r && employerById(r.employerId)) {
+  for (const r of state.running) {
     const re = employerById(r.employerId);
-    html += `<a class="running" href="#/a/${re.id}"><span class="pulse"></span><span class="grow">Eingestempelt bei <b>${esc(re.name)}</b> seit ${L.timeOfDate(new Date(r.rawStart))}</span><span class="chev">›</span></a>`;
+    if (re) html += `<a class="running" href="#/a/${re.id}"><span class="pulse"></span><span class="grow">Eingestempelt bei <b>${esc(re.name)}</b> seit ${L.timeOfDate(new Date(r.rawStart))}</span><span class="chev">›</span></a>`;
   }
   html += homeHints(S());
   const now = L.currentMonth(new Date());
@@ -180,15 +179,12 @@ function viewEmployer(e) {
   });
 
   // Zeiterfassung
-  const r = state.running;
+  const r = L.runFor(state, e.id);
   let stamp;
-  if (r && r.employerId === e.id) {
+  if (r) {
     stamp = `${runStartHtml(e, r)}
       <button class="btn primary big" data-action="stamp-out">Gehen</button>
       <button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`;
-  } else if (r && employerById(r.employerId)) {
-    const other = employerById(r.employerId);
-    stamp = `<p class="row-text muted">Du bist gerade bei <a href="#/a/${other.id}">${esc(other.name)}</a> eingestempelt.</p>`;
   } else {
     // Standard-Beginn eingestellt: direkt „Gehen“ (Beginn aus den Einstellungen bis jetzt)
     // Standard-Beginn eingestellt: „Kommen“ und „Gehen“ nebeneinander; nur „Gehen“ = Beginn aus den Einstellungen
@@ -798,7 +794,7 @@ function entrySheet(existing, stamp, preset = {}) {
         const entry = { ...L.DEFAULT_ENTRY, id: L.uuid(), createdAt: now, updatedAt: now, ...fields, history: [] };
         if (stamp) {
           Object.assign(entry, { rawStart: stamp.rawStart.toISOString(), rawEnd: stamp.rawEnd.toISOString(), roundedStart: v.start, roundedEnd: v.end });
-          state.running = null;
+          state.running = state.running.filter(x => x.employerId !== stamp.employerId);
         }
         state.entries.push(entry);
         commit(stamp ? 'Gehen gestempelt' : 'Eintrag angelegt');
@@ -983,16 +979,19 @@ const actions = {
   'year-next': () => { viewYear += 1; render(); },
   'stamp-in': b => {
     const emp = employerById(b.dataset.id);
-    state.running = { employerId: emp.id, rawStart: new Date().toISOString() };
+    // schon woanders eingestempelt: kurz nachfragen (gleichzeitig ist erlaubt)
+    const others = state.running.filter(x => x.employerId !== emp.id && employerById(x.employerId));
+    if (others.length && !confirm(`Achtung: Du bist schon bei ${others.map(x => `${employerById(x.employerId).name} (seit ${L.timeOfDate(new Date(x.rawStart))})`).join(' und ')} eingestempelt.\n\nTrotzdem zusätzlich bei ${emp.name} einstempeln?`)) return;
+    state.running = [...state.running.filter(x => x.employerId !== emp.id), { employerId: emp.id, rawStart: new Date().toISOString() }];
     commit('Kommen gestempelt');
     render();
     toast(`Kommen ${L.timeOfDate(new Date())} · ${emp.name}`);
   },
   'quick-out': b => { const e = employerById(b.dataset.id); entrySheet(null, null, { employerId: e.id, start: e.defaultStart, end: L.roundTime(L.timeOfDate(new Date()), e) }); },
-  'stamp-out': () => entrySheet(null, { employerId: state.running.employerId, rawStart: new Date(state.running.rawStart), rawEnd: new Date() }),
+  'stamp-out': () => { const r = L.runFor(state, pageEmployer()?.id); if (r) entrySheet(null, { employerId: r.employerId, rawStart: new Date(r.rawStart), rawEnd: new Date() }); },
   'stamp-cancel': () => {
     if (!confirm('Das laufende Stempeln verwerfen?')) return;
-    state.running = null;
+    state.running = state.running.filter(x => x.employerId !== pageEmployer()?.id);
     commit('Stempeln verworfen');
     render();
   },
