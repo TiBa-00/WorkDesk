@@ -511,3 +511,16 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .route-map-wrap { position: relative; margin: 10px 0 4px; }
 .route-map { width: 100%; aspect-ratio: 1 / 1; max-height: 420px; border-radius: 12px; overflow: hidden; background: #e8edf3; z-index: 0; }
 .route-map-wrap .map-reset { position: absolute; right: 8px; bottom: 26px; z-index: 500; background: var(--card); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+/* Kennzahlen im Kasten: ohne Trennlinien (sah aus wie eine angedeutete Tabelle) */
+.stats.card > div { border-top: 0 !important; border-left: 0 !important; }
+/* Jahresübersicht Events: aufklappbare Zeilen */
+.ev-list > .ev-fold > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 12px 0; cursor: pointer; }
+.ev-list > .ev-fold > summary::-webkit-details-marker { display: none; }
+.ev-list > .ev-fold > summary::after { content: '›'; color: var(--muted); font-size: 22px; opacity: .6; transition: transform .2s; }
+.ev-list > .ev-fold[open] > summary::after { transform: rotate(90deg); }
+.ev-list > .ev-fold > summary .chip-s { margin-right: 0; }
+.ev-more { padding: 0 0 6px 12px; border-left: 2px solid var(--sep); margin: 0 0 10px 2px; }
+.ev-more > * + * { border-top: .5px solid var(--sep); }
+.note-days { font-size: 14px; color: var(--muted); }
+.btn.big-pdf { margin-top: 18px; font-size: 18px; padding: 16px; }
+.ev-list > .ev-fold > summary > .grow { flex: 1; min-width: 0; }
