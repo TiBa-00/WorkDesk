@@ -35,7 +35,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.34';
+export const APP_VERSION = '1.35';
 
 let state;
 let loadFailed = false;
@@ -150,9 +150,10 @@ function viewHome() {
   html += homeHints(S());
   const now = L.currentMonth(new Date());
   const list = activeEmployers().map(e => {
-    const minutes = L.entriesInMonth(state.entries, e.id, now.year, now.month).reduce((s, x) => s + L.entryMinutes(x), 0);
+    const p = !e.monthlyReportRequired && L.period(e, L.periodKeyOf(e, now.year, now.month)); // nur Jahresabrechnung: Stunden im Jahr bzw. in der Saison
+    const minutes = (p ? state.entries.filter(x => x.employerId === e.id && L.inPeriod(p, x.date)) : L.entriesInMonth(state.entries, e.id, now.year, now.month)).reduce((s, x) => s + L.entryMinutes(x), 0);
     return `<a class="list-row emp" href="#/a/${e.id}">${logoHtml(e) || `<span class="dot big" style="background:${colorOf(e.color)}"></span>`}
-      <span class="grow"><b>${esc(e.name || 'Ohne Namen')}</b><small class="muted">${MONTHS[now.month - 1]}: ${L.decimalHours(minutes)} h</small></span><span class="chev">›</span></a>`;
+      <span class="grow"><b>${esc(e.name || 'Ohne Namen')}</b><small class="muted">${p ? p.name : MONTHS[now.month - 1]}: ${L.decimalHours(minutes)} h</small></span><span class="chev">›</span></a>`;
   }).join('');
   html += section('Arbeitgeber', (list || '<p class="row-text muted">Noch keiner angelegt.</p>')
     + `<button class="list-row plain accent" data-action="new-employer">+ Arbeitgeber hinzufügen</button>`) + homeEvents(S());
