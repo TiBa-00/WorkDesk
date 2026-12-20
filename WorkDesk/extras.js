@@ -318,9 +318,9 @@ export function otHint(e) {
   return `<p class="row-text small muted ot-hint">Die Stunden des laufenden Monats kommen erst mit der Abrechnung aufs Konto.${e.payLater ? ' „Geld erhalten“ wird sofort abgezogen.' : ''}</p>`;
 }
 
-/** Stand jeder Sonderleistung (chronologisch abgearbeitet); bei späterer Auszahlung inkl. noch nicht abgerechneter Stunden. */
+/** Stand jeder Sonderleistung (chronologisch abgearbeitet) – bei allen Arbeitgebern nur mit abgerechneten Stunden. */
 function specialStates(st, e) {
-  return L.specialLedger(st, e, { extra: e.payLater ? L.unbookedEvents(st, e) : [] }).items;
+  return L.specialLedger(st, e).items;
 }
 
 /** Offene Stunden gelten nach einem Lohnwechsel zum aktuellen Lohn (Konto wurde wertgleich umgerechnet). */
