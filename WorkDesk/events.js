@@ -21,7 +21,7 @@ const span = i => (i.first && i.last && i.first !== i.last ? `${fmtDate(i.first)
 const perHour = cents => (cents === null ? '–' : `${L.euro(cents)}/h`);
 // läuft → (abgeschlossen) nicht angezahlt / angezahlt → „Auszahlung abgeschlossen“ = erledigt (erst dann grün)
 const status = i => (i.ev.settled ? 'erledigt' : !i.ev.closed ? 'läuft' : i.paid ? 'angezahlt' : 'nicht angezahlt');
-const statusCls = i => (i.ev.settled ? 'ok' : 'warn'); // grün erst bei „Auszahlung abgeschlossen“, vorher orange
+const statusCls = i => (i.ev.settled ? 'ok' : i.ev.closed && !i.paid ? 'negative' : 'warn'); // grün erst bei „Auszahlung abgeschlossen“; fertig ohne Geld rot; sonst orange
 
 /** Auswahlfeld „Event“ im Buchungsfenster (nur bei Dokumentation). Offene Events, dazu das bisherige des Eintrags. */
 export function eventField(st, emp, v) {
@@ -345,7 +345,7 @@ function moneyBlock(doc, i, mx, W, y) {
   const label = (k, yy) => doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(110).text(k, mx, yy);
   state.forEach(([k, v], n) => {
     label(k, y);
-    doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...(n === 1 && !ev.settled ? [194, 65, 12] : [0, 0, 0])).text(v, kx, y);
+    doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...(n === 1 && !ev.settled ? (ev.closed && !i.paid ? [214, 58, 58] : [194, 65, 12]) : [0, 0, 0])).text(v, kx, y); // fertig ohne Geld: rot
     y += 5.6;
   });
   doc.setTextColor(0); y += 1.5;
