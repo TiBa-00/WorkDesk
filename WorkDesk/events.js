@@ -4,6 +4,7 @@
 import * as L from './logic.js';
 import { esc, section, fmtDate, openSheet, openViewer, loadJsPDF, toast, header } from './ui.js';
 import { buildXlsx, XLSX_MIME } from './xlsx.js';
+import { runStartHtml } from './extras.js';
 
 const today = () => L.dateKey(new Date());
 
@@ -122,6 +123,15 @@ function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
   const i = L.eventInfo(S.state, ev);
   const due = L.overdueEvents(S.state, e).find(o => o.info.ev.id === ev.id);
   if (due) html += `<p class="warn-box">Seit ${due.weeks} Wochen fertig gemeldet, die Auszahlung ist noch offen${i.paid ? ` (bisher ${L.euro(i.paid)})` : ' – noch kein Geld eingetragen'}. Nachfragen?</p>`;
+  // Kommen/Gehen direkt im Event (Stempeln gilt je Arbeitgeber: Gehen auch auf der Arbeitgeberseite, Hinweis auf der Startseite)
+  if (!ev.closed) {
+    const r = L.runFor(S.state, e.id), other = r && r.eventId !== ev.id && evsOf(S.state, e).find(x => x.id === r.eventId);
+    const box = r && r.eventId === ev.id
+      ? `${runStartHtml(e, r)}<button class="btn primary big" data-action="stamp-out">Gehen</button><button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`
+      : r ? `<p class="row-text">Du bist gerade auf <b>${other ? esc(other.name) : 'ein anderes Event'}</b> eingestempelt. Erst dort „Gehen“, dann kannst du hier „Kommen“.</p>${other ? `<a class="list-row plain accent" href="#/a/${e.id}/event/${other.id}"><span class="grow">Zu „${esc(other.name)}“</span><span class="chev">›</span></a>` : ''}`
+        : `<input type="hidden" id="stamp-event" value="${ev.id}"><button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
+    html += section('Zeiterfassung', `<div class="stamp-box">${box}</div>`);
+  }
   html += section('Überblick', `<div class="row"><span>Status</span><b class="${statusCls(i)}">${status(i)}</b></div>
     <div class="row"><span>Zeitraum</span><span>${span(i)}</span></div>
     <div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
