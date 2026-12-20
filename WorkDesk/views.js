@@ -156,7 +156,9 @@ export function viewEmployerSettings(S, e) {
   const colors = Object.entries(THEMES).map(([k, t]) => [k, t.name]);
   const settings = [...e.monthSettings].sort((a, b) => L.compareMonth(b, a));
   const bal = L.overtimeBalance(e, S.state.overtime);
-  const corrections = S.state.overtime.filter(t => t.employerId === e.id).sort((a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  const corrections = S.state.overtime.filter(t => t.employerId === e.id && t.kind !== 'payment').sort( // „Geld erhalten“ nur als Summe
+    (a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
+  const payMin = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment').reduce((t, x) => t + x.minutes, 0);
   const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => [k, t.name]);
 
   let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Einstellungen' }) + `<div data-employer="${e.id}">`;
@@ -235,13 +237,14 @@ export function viewEmployerSettings(S, e) {
     'Gilt, wenn bei der Abrechnung mehr ausgezahlt als gearbeitet wird. Jeder Tag bekommt mindestens 2 und höchstens 13 Stunden. Feiertage nach Bundesland in den Stammdaten.');
 
   html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
-     ${row('Anfangsbestand 01.01.2027', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
+     ${row('Übernommene Überstunden', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
      ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
      ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
         <span class="nowrap ${t.minutes < 0 ? 'negative' : 'muted'}">${L.signedHours(t.minutes)}</span>
         ${t.kind === 'wage' ? '<span class="muted">auto</span>' : `<button class="del" data-action="del-ot" data-id="${t.id}" aria-label="Korrektur entfernen">−</button>`}</div>`).join('')}
+     ${payMin ? row('Abgezogen durch „Geld erhalten“', L.signedHours(payMin), 'negative') : ''}
      <div class="row"><b>Kontostand</b><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
-     ${navButton('Anfangsbestand ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
+     ${navButton('Übernommene Überstunden ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
      <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
 
   html += tail;
@@ -501,14 +504,18 @@ export function viewYearTable(S, e, year) {
   return html;
 }
 
-/** Zahlungseingänge („Geld erhalten“) eines Jahres auf der Arbeitgeberseite. */
+/** Zahlungseingänge („Geld erhalten“) auf der Arbeitgeberseite – nur aus Monaten, die noch nicht abgerechnet sind
+ *  (danach stehen sie in der Abrechnungs-PDF und würden die Übersicht übers Jahr nur füllen). */
 export function paymentsSection(S, e, year) {
   const p = L.period(e, year);
-  const list = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment' && L.inPeriod(p, t.date)).sort((a, b) => a.date.localeCompare(b.date));
+  // abgerechnet = es gibt eine Abrechnung dieses Monats, die NACH der Zahlung erstellt wurde (die Zahlung steht also in der PDF);
+  // später eingetragene Zahlungen bleiben sichtbar, bis neu abgerechnet wird
+  const settled = t => L.reportsFor(S.state.reports, e.id, Number(t.date.slice(0, 4)), Number(t.date.slice(5, 7))).some(r => (r.createdAt || '') >= (t.createdAt || ''));
+  const list = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment' && L.inPeriod(p, t.date) && !settled(t)).sort((a, b) => a.date.localeCompare(b.date));
   if (!e.payLater && !list.length) return '';
-  return section(`Geld erhalten ${p.label}`,
+  return section('Geld erhalten (noch nicht abgerechnet)',
     (list.map(t => `<div class="row"><button class="del" data-action="payment-del" data-id="${t.id}" aria-label="Zahlung vom ${fmtDate(t.date)} löschen">−</button>
       <span class="grow">${fmtDate(t.date)} · ${L.euro(t.amountCents || 0)}${t.note ? `<small class="muted block">${esc(t.note)}</small>` : ''}</span><span class="negative nowrap">-${L.hours(-t.minutes)}</span></div>`).join('')
       || '<p class="row-text muted">Noch nichts eingetragen.</p>'),
-    'Wird vom Konto abgezogen und steht in der Jahresübersicht im Monat des Zahlungseingangs als „Lohn erhalten am …“.');
+    'Wird vom Konto abgezogen. Sobald der Monat der Zahlung abgerechnet ist, verschwindet sie hier – sie steht dann in der Abrechnungs-PDF und in der Jahresübersicht als „Lohn erhalten am …“.');
 }
