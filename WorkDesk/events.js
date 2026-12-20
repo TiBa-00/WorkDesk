@@ -429,6 +429,12 @@ function proofPDF(jsPDF, st, e, entries, title, sub, money = null) {
   if (y > 250) doc.addPage();
   doc.setLineWidth(0.3).line(mx, 272, mx + 75, 272);
   doc.setFontSize(8).setTextColor(110).text('Datum, Unterschrift', mx, 276);
+  const sig = e.autoSign ? st.settings.signature : null;
+  if (sig) { // Unterschrift automatisch einsetzen (wie bei den Stundenzetteln): Datum + Unterschrift auf der Linie
+    const k = Math.min(46 / sig.width, 11 / sig.height);
+    doc.setFontSize(10).setTextColor(0).text(fmtDate(today()), mx + 1, 270.4);
+    doc.addImage(sig.dataUrl, 'PNG', mx + 24, 272 - sig.height * k + 1.2, sig.width * k, sig.height * k);
+  }
   const n = doc.getNumberOfPages();
   for (let pg = 1; pg <= n; pg++) {
     doc.setPage(pg);
@@ -465,6 +471,7 @@ export function eventActions(ctx) {
   const evById = id => (st().events || []).find(x => x.id === id);
   const empById = id => st().employers.find(x => x.id === id);
   return {
+    'event-tpl-preview': b => previewEventTemplate(b.dataset.kind, st().settings),
     'event-new': b => nameSheet(ctx, empById(b.dataset.id), null),
     'event-rename': b => nameSheet(ctx, empById(b.dataset.id), evById(b.dataset.event)),
     'event-yearnote': b => yearNoteSheet(ctx, empById(b.dataset.id), Number(b.dataset.year)),
@@ -534,6 +541,20 @@ export function eventActions(ctx) {
  * Legt einmalig den Arbeitgeber „Schützenfeste“ im Event-Modus mit Beispiel-Events aus 2026 an (berührt 2027 nicht).
  * Kommt nicht wieder, wenn man ihn löscht (Merker in den Einstellungen). true = angelegt.
  */
+/** Vorschau der Event-Vorlagen (Einstellungen → Vorlagen) mit Beispieldaten – ändert nichts an deinen Daten. */
+export async function previewEventTemplate(kind, settings) {
+  try {
+    const st = { ...L.seedState(), settings: { ...settings, sampleEventsAdded: false } };
+    addSampleEvents(st);
+    const e = st.employers.find(x => x.name === 'Schützenfeste'), ev = st.events.find(x => x.name === 'Schützenfest Brilon');
+    const jsPDF = await loadJsPDF();
+    const doc = kind === 'year' ? eventsPDF(jsPDF, st, e, 2026)
+      : proofPDF(jsPDF, st, e, st.entries.filter(x => x.eventId === ev.id), 'Einsatznachweis', ev.name, L.eventInfo(st, ev));
+    const name = kind === 'year' ? 'Event-Jahresübersicht' : 'Einsatznachweis (ganzes Event)';
+    openViewer({ title: `Vorschau ${name}`, blob: new Blob([new Uint8Array(doc.output('arraybuffer'))], { type: 'application/pdf' }), fileName: `Vorschau ${name}.pdf` });
+  } catch (err) { toast('Vorschau fehlgeschlagen: ' + err.message, true); }
+}
+
 export function addSampleEvents(st) {
   if (st.settings.sampleEventsAdded || st.employers.some(e => e.name === 'Schützenfeste')) return false;
   st.settings.sampleEventsAdded = true;
