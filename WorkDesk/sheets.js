@@ -133,16 +133,16 @@ export function overtimeSheet(ctx, emp, mode) {
   const bal = L.overtimeBalance(emp, ctx.state.overtime);
   if (mode === 'opening') {
     openSheet({
-      title: 'Anfangsbestand', submitLabel: 'Sichern',
+      title: 'Übernommene Überstunden', submitLabel: 'Sichern',
       body: `<div class="card">${hoursFields(emp.openingOvertimeMinutes < 0 ? 'minus' : 'plus', emp.openingOvertimeMinutes, ['Guthaben', 'Minusstunden'])}
         <label class="field"><span>Quelle</span><input name="note" value="${esc(emp.openingOvertimeNote)}" placeholder="z. B. Liste 2026" autocomplete="off"></label></div>
-        <p class="card-foot">Stand zum 01.01.2027, z. B. aus deiner handschriftlichen Liste.</p>`,
+        <p class="card-foot">Überstunden aus der Zeit, bevor du die App genutzt hast – z. B. aus deiner handschriftlichen Liste.</p>`,
       onSubmit: f => {
         const value = readHours(f.elements);
         if (value === null) return 'Bitte ganze Stunden und Minuten (0–59) eintragen.';
         emp.openingOvertimeMinutes = value;
         emp.openingOvertimeNote = f.elements.note.value.trim();
-        ctx.commit('Anfangsbestand geändert');
+        ctx.commit('Übernommene Überstunden geändert');
         ctx.render();
       },
     });
