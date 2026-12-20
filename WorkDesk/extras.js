@@ -315,15 +315,7 @@ export function wireRunStart(ctx, toast) {
 /** Spätere Auszahlung: Überstundenkonto sofort inkl. noch nicht abgerechneter Stunden (z. B. Minus nach Sonderleistung wird gleich kleiner). */
 /** Kurzer Hinweis unter dem Überstundenkonto auf der Arbeitgeberseite: wann Stunden und Geld aufs Konto kommen. */
 export function otHint(e) {
-  return `<p class="row-text small muted ot-hint">${e.payLater
-    ? 'Die Stunden eines Monats werden erst mit der Abrechnung fest gebucht – hier sind sie schon vorläufig mitgezählt. „Geld erhalten“ wird sofort abgezogen.'
-    : 'Die Stunden des laufenden Monats kommen erst mit der Abrechnung aufs Konto.'}</p>`;
-}
-
-export function payLaterRow(e, booked, unbooked, wage) {
-  const bal = booked + unbooked;
-  return `<div class="row"><span>Überstundenkonto${unbooked ? `<small class="muted block">inkl. ${L.decimalHours(unbooked)} h noch nicht abgerechnet</small>` : ''}</span>
-    <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}${wage && bal ? `<small class="muted block">= ${L.euro(L.payCents(bal, wage))}</small>` : ''}</b></div>`;
+  return `<p class="row-text small muted ot-hint">Die Stunden des laufenden Monats kommen erst mit der Abrechnung aufs Konto.${e.payLater ? ' „Geld erhalten“ wird sofort abgezogen.' : ''}</p>`;
 }
 
 /** Stand jeder Sonderleistung (chronologisch abgearbeitet); bei späterer Auszahlung inkl. noch nicht abgerechneter Stunden. */
