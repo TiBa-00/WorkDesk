@@ -411,9 +411,9 @@ export function yearSpecialsReport(state, employer, year) {
   if (employer.template === 'yearly') return [];
   const p = period(employer, year), first = p.first, last = p.last;
   const prev = (() => { const d = new Date(`${first}T12:00:00`); d.setDate(0); return dateKey(d); })();
-  const extra = employer.payLater ? unbookedEvents(state, employer) : [];
-  const end = specialLedger(state, employer, { until: last, extra });
-  const start = specialLedger(state, employer, { until: prev, extra });
+  // nur abgerechnete Stunden (auch bei „Geld später erhalten“): offen bis zur Abrechnung, wie bei allen Arbeitgebern
+  const end = specialLedger(state, employer, { until: last });
+  const start = specialLedger(state, employer, { until: prev });
   return state.specials
     .filter(x => x.employerId === employer.id && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0)))
     .sort((a, b) => a.date.localeCompare(b.date))
