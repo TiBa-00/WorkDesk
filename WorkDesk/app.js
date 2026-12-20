@@ -28,14 +28,14 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { checkAllocations, longCheck, longRunNote, offerBackup, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
+import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, payLaterRow, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.31';
+export const APP_VERSION = '1.32';
 
 let state;
 let loadFailed = false;
@@ -208,8 +208,8 @@ function viewEmployer(e) {
   const limit = L.monthLimitMinutes(e, now.year, now.month);
   let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`, list.reduce((s, x) => s + L.entryCents(e, x), 0));
   const bal = L.overtimeBalance(e, state.overtime);
-  if (e.payLater) stats += payLaterRow(e, bal, L.unbookedMinutes(state, e), L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0);
-  else if (bal !== 0) stats += otRow(bal, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0);
+  if (e.payLater) stats += payLaterRow(e, bal, L.unbookedMinutes(state, e), L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0) + otHint(e);
+  else if (bal !== 0) stats += otRow(bal, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0) + otHint(e);
   html += e.monthlyReportRequired ? section(monthTitle(now), stats) : section(L.period(e, L.viewKey(e, now.year)).name, yearCard(S(), e, L.viewKey(e, now.year)) + stats.slice(stats.indexOf('<div class="row">') >= 0 ? stats.indexOf('<div class="row">') : stats.length));
 
   // Monat und Jahr
