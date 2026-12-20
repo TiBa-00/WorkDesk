@@ -196,7 +196,10 @@ export function viewEmployerSettings(S, e) {
     + toggle('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false)
     + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
     'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu.');
-  if (e.docOnly) return html + payRemind + acts + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
+  const sign = section('Unterschrift', toggle('autoSign', 'Unterschrift automatisch einsetzen', !!e.autoSign),
+    e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>'
+      : 'Setzt Datum und deine Unterschrift in die Einsatznachweise (einzelne Buchung, „Heute“, ganzes Event).');
+  if (e.docOnly) return html + payRemind + sign + acts + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
   html += section('Abrechnung',
     selectField('template', 'Vorlage', e.template, templates, true)
     + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
@@ -268,7 +271,8 @@ export function viewSettings(S) {
            <button class="btn danger-text" data-action="sig-remove">Entfernen</button></div>`
         : `<label class="btn">Unterschrift hochladen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>`),
       'PNG oder Foto der Unterschrift auf weißem Papier. Ränder und heller Hintergrund werden automatisch entfernt. Pro Arbeitgeber einschalten mit „Unterschrift automatisch einsetzen“.')
-    + section('Vorlagen', templates,
+    + section('Vorlagen', templates + `<div class="tpl"><div><b>Event-Modus</b><small class="muted">Jahresübersicht der Events und Einsatznachweis (ganzes Event mit Stand und Verdienst)</small></div>
+      <div class="btn-row"><button class="btn slim" data-action="event-tpl-preview" data-kind="year">Jahresübersicht</button><button class="btn slim" data-action="event-tpl-preview" data-kind="proof">Einsatznachweis</button></div></div>`,
       'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Für ein ganz neues Layout ein Foto des gewünschten Zettels schicken, dann wird es als weitere Vorlage eingebaut.')
     + section('Standardtexte', S.state.settings.presetTexts.map((t, i) =>
         `<div class="row"><button class="del" data-action="preset-del" data-index="${i}" aria-label="${esc(t)} löschen">−</button><span class="grow">${esc(t)}</span></div>`).join('')
