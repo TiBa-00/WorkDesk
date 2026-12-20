@@ -188,7 +188,15 @@ export function viewEmployerSettings(S, e) {
   const payRemind = section('Erinnerung', selectField('payReminderWeeks', 'Geld fehlt – erinnern', String(e.payReminderWeeks ?? 4),
     [['0', 'nie'], ['2', 'nach 2 Wochen'], ['4', 'nach 4 Wochen'], ['6', 'nach 6 Wochen'], ['8', 'nach 8 Wochen'], ['12', 'nach 12 Wochen']], true),
   'Ist ein Event fertig gemeldet und die Auszahlung so lange noch nicht abgeschlossen, erscheint ein Hinweis auf der Startseite und beim Event.');
-  if (e.docOnly) return html + payRemind + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
+  // Standard-Tätigkeiten und zuletzt verwendete Bemerkungen: auch im Event-Modus
+  const acts = section('Standard-Tätigkeiten',
+    e.activities.map(a =>
+      `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
+    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`
+    + toggle('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false)
+    + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
+    'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu.');
+  if (e.docOnly) return html + payRemind + acts + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
   html += section('Abrechnung',
     selectField('template', 'Vorlage', e.template, templates, true)
     + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
@@ -216,13 +224,7 @@ export function viewEmployerSettings(S, e) {
     + `<button class="list-row plain accent" data-action="new-month">+ Werte ab einem Monat festlegen</button>`,
     'Ein Eintrag gilt ab seinem Monat, bis ein neuerer folgt.');
 
-  html += section('Standard-Tätigkeiten',
-    e.activities.map(a =>
-      `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
-    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`
-    + toggle('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false)
-    + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
-    'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu.');
+  html += acts;
 
   html += section('Überstundenverrechnung',
     `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600, 780].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
