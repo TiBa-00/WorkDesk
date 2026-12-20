@@ -220,7 +220,7 @@ export function paymentSheet(ctx, e) {
     .map(([m, label]) => `<button type="button" class="chip plain" data-pay-all="${m}">${label}: ${L.hours(m)} = ${L.euro(L.payCents(m, wageFor(today)))}</button>`).join('');
   const form = openSheet({
     title: 'Geld erhalten', submitLabel: 'Buchen',
-    body: `<p class="card-foot">Überstundenkonto jetzt: <b class="${bal + unbooked < 0 ? 'negative' : ''}">${L.hours(bal + unbooked)}</b>${unbooked ? ` (davon ${L.hours(unbooked)} noch nicht abgerechnet)` : ''}</p>
+    body: `<p class="card-foot">Überstundenkonto: <b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b>${unbooked ? ` · dazu ${L.hours(unbooked)} noch nicht abgerechnet (kommen mit der Abrechnung aufs Konto)` : ''}</p>
       <div class="card">
       <label class="field"><span>Erhalten am</span><input type="date" name="date" value="${today}"></label>
       <div class="segmented"><button type="button" class="selected" data-pay-mode="euro">Betrag €</button><button type="button" data-pay-mode="hours">Stunden</button></div>
