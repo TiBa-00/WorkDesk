@@ -35,7 +35,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.28';
+export const APP_VERSION = '1.29';
 
 let state;
 let loadFailed = false;
@@ -760,6 +760,7 @@ function entrySheet(existing, stamp, preset = {}) {
       const note = el.note.value.trim(), eventId = eventOf(emp, el);
       if (eventId === '') return 'Bitte zuerst ein Event anlegen und wählen.';
       if (!note && !emp.docOnly) return 'Bitte eine kurze Bemerkung eintragen, was du gemacht hast.';
+      if (!note && !confirm('Ohne Bemerkung buchen?\n\nDu hast nicht eingetragen, was du gemacht hast.')) { el.note.focus(); return 'Trag eine Bemerkung ein – oder tippe „Sichern“ und bestätige „OK“.'; } // Event-Modus: erlaubt, aber nachfragen
       let newRoute = null;
       if (emp.travelEnabled) {
         const kmTenths = L.parseAmount(el.km.value, 10);
