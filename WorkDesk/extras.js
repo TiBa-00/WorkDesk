@@ -488,7 +488,7 @@ export async function previewTemplate(state, key, name) {
   try {
     const jsPDF = await loadJsPDF();
     const data = R.sampleData(key, name || 'Muster GmbH', state.settings.personName || 'Max Mustermann', state.settings);
-    openViewer({ title: `Vorschau ${L.TEMPLATE_INFO[key].name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${L.TEMPLATE_INFO[key].name}.pdf` });
+    openViewer({ title: `Vorschau ${L.TEMPLATE_INFO[key].name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `${L.safeFileName(`Vorschau ${L.TEMPLATE_INFO[key].name}`)}.pdf` });
   } catch (err) {
     toast('Vorschau fehlgeschlagen: ' + err.message, true);
   }
