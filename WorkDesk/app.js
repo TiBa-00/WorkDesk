@@ -28,14 +28,14 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, moneySheet, templateSheet } from './sheets.js';
-import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
+import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.41';
+export const APP_VERSION = '1.42';
 
 let state;
 let loadFailed = false;
@@ -301,7 +301,7 @@ function readClosing(e, m) {
     : 'Bitte die ausgezahlten Stunden als Zahl eintragen (z. B. 34,5).';
   // Weniger als gearbeitet: nur ganze Tage auf den Stundenzettel, der Rest aufs Konto (Überstundenblatt).
   const target = paid;
-  const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid, b.unit, b.eqOf) : null;
+  const pick = paid > 0 && paid < b.worked ? manualPick(b, paid) || L.pickPaidDays(b.list, paid, b.unit, b.eqOf) : null;
   if (pick) paid = pick.minutes;
   let diff = b.worked - paid;
   let need = Math.max(0, -diff);
@@ -332,7 +332,7 @@ function renderAllocList(emptyOk = false) {
       <input type="date" data-alloc="${i}" data-alloc-field="date" value="${esc(a.date)}">
       <input inputmode="decimal" class="alloc-hours" data-alloc="${i}" data-alloc-field="minutes" value="${L.formatAmount(a.minutes, 60, 2)}">
       <span class="muted">h</span><button class="del" data-action="alloc-remove" data-index="${i}" aria-label="Tag entfernen">−</button></div>`).join('')
-    || '<p class="row-text muted">Keine freien Tage gefunden. Bitte mit „+ Tag“ selbst eintragen.</p>';
+    || '<p class="row-text muted">Keine freien Tage gefunden. Bitte mit „+ Eigener Überstundentag“ eintragen.</p>';
 }
 
 function updateClosing(fromAllocInput = false) {
@@ -382,7 +382,7 @@ function updateClosing(fromAllocInput = false) {
   msg.hidden = !(small || (closingAlloc.error === 'days' && !closingAlloc.edited));
   msg.className = 'row-text small warn';
   msg.textContent = small
-    ? `Aufzustocken wären nur ${L.decimalHours(c.held)} h, also weniger als 2 Stunden. Dafür wird kein Tag erzeugt: Sie bleiben auf dem Überstundenkonto und werden nicht ausgezahlt. Mit „+ Tag“ kannst du selbst einen Tag eintragen.`
+    ? `Aufzustocken wären nur ${L.decimalHours(c.held)} h, also weniger als 2 Stunden. Dafür wird kein Tag erzeugt: Sie bleiben auf dem Überstundenkonto und werden nicht ausgezahlt. Mit „+ Eigener Überstundentag“ kannst du selbst einen Tag eintragen.`
     : 'Im Monat gibt es nicht genug freie Tage für die Verteilung (2 bis 13 h je Tag). Bitte Tage selbst eintragen oder weniger aufstocken.';
 }
 
@@ -717,7 +717,7 @@ function entrySheet(existing, stamp, preset = {}) {
       ${suggestions.length ? `<div class="chips small">${suggestions.map(s => `<button type="button" class="chip plain${s.std ? ' std' : ''}" data-note="${esc(s.t)}">${s.std ? '<span class="star">★</span>' : ''}${esc(s.t)}</button>`).join('')}</div>` : ''}</div>
     <div data-travel ${emp0.travelEnabled ? '' : 'hidden'}>
       <h2 class="card-title">Fahrt</h2>${routeFields(route, state.settings)}</div>
-    ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Eintrag löschen</button>' : ''}`;
+    ${markField(v, emp0)}${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Eintrag löschen</button>' : ''}`;
 
   const form = openSheet({
     title: existing ? 'Eintrag bearbeiten' : stamp || preset.end ? 'Gehen bestätigen' : 'Neuer Eintrag',
@@ -742,7 +742,7 @@ function entrySheet(existing, stamp, preset = {}) {
       if (wageCents === null) return 'Bitte den anderen Stundenlohn als Betrag eintragen (z. B. 20,00) oder leer lassen.';
       const note = el.note.value.trim(), eventId = eventOf(emp, el);
       if (eventId === '') return 'Bitte zuerst ein Event anlegen und wählen.';
-      if (!note && !confirm('Ohne Bemerkung buchen?\n\nDu hast nicht eingetragen, was du gemacht hast.')) { el.note.focus(); return 'Trag eine Bemerkung ein – oder tippe „Sichern“ und bestätige „OK“.'; } // ohne Bemerkung erlaubt, aber nachfragen
+      if (!note && !confirm('Ohne Bemerkung buchen?\n\nDu hast nicht eingetragen, was du gemacht hast.')) { el.note.focus(); return 'Trag eine Bemerkung ein – oder tippe „Sichern“ und bestätige „OK“.'; }
       let newRoute = null;
       if (emp.travelEnabled) {
         const kmTenths = L.parseAmount(el.km.value, 10);
@@ -753,7 +753,7 @@ function entrySheet(existing, stamp, preset = {}) {
         newRoute = existing.route; // Fahrtdaten bleiben erhalten, auch wenn Fahrtkosten später ausgeschaltet wurden
       }
       const now = new Date().toISOString();
-      const fields = { employerId, date, start, end, breakMinutes, note, route: newRoute, wageCents, ...(eventId !== null ? { eventId } : {}) };
+      const fields = { employerId, date, start, end, breakMinutes, note, route: newRoute, wageCents, marked: !!el.marked?.checked, ...(eventId !== null ? { eventId } : {}) };
       if (existing) {
         const target = state.entries.find(x => x.id === existing.id);
         const before = { employerId: target.employerId, date: target.date, start: target.start, end: target.end, breakMinutes: target.breakMinutes, note: target.note, route: target.route, wageCents: target.wageCents || 0 };
@@ -835,6 +835,7 @@ function addActivity(host) {
 const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.employer) || pageEmployer();
 
 const actions = {
+  ...pickActions(CTX, closingBase),
   ...eventActions(CTX),
   'undo': () => undo(),
   'set-paid': b => {
@@ -885,12 +886,14 @@ const actions = {
   'alloc-add': () => {
     const { e, m } = closingPage();
     const c = readClosing(e, m);
-    const open = typeof c === 'string' ? 0 : (c.held || c.need) - closingAlloc.items.reduce((s, a) => s + (a.minutes || 0), 0);
-    if (closingAlloc.key !== (typeof c === 'string' ? '' : c.key)) closingAlloc = { key: c.key, need: -1, items: [], edited: true };
-    closingAlloc.items.push({ date: `${monthKey(m)}-01`, minutes: Math.max(0, open) });
-    closingAlloc.edited = true;
-    renderAllocList();
-    updateClosing(true);
+    if (typeof c === 'string') return;
+    if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: [], edited: true };
+    allocSheet(e, m, c.list, closingAlloc.items, (c.held || c.need) - closingAlloc.items.reduce((s, a) => s + (a.minutes || 0), 0), it => {
+      closingAlloc.items.push(it);
+      closingAlloc.edited = true;
+      renderAllocList();
+      updateClosing(true);
+    });
   },
   'alloc-remove': b => { closingAlloc.items.splice(Number(b.dataset.index), 1); closingAlloc.edited = true; renderAllocList(); updateClosing(true); },
   'preset-add': () => openSheet({
