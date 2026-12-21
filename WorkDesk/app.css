@@ -602,3 +602,11 @@ table.grid tbody tr.empty.cl-alloc .pick-sub.alloc { color: #1d4ea8 !important; 
 .cal-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 8px; }
 .cal-l { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; }
 .cal-l.busy { background: color-mix(in srgb, var(--muted) 30%, var(--card)); } .cal-l.used { background: color-mix(in srgb, #3b82f6 25%, var(--card)); } .cal-l.grey { background: color-mix(in srgb, var(--muted) 18%, var(--card)); }
+.danger-btn { width: 100%; margin: 6px 0 4px; color: var(--danger, #d33); }
+.alloc-diff { margin-top: 12px; } .alloc-diff .btn { width: 100%; margin-top: 10px; }
+table.grid tbody tr.empty.cl-alloc { cursor: pointer; }
+/* 1.46: ±0,25 h neben „Ausgezahlt“ */
+#closing .paid-row { display: flex; gap: 8px; align-items: stretch; }
+#closing .paid-row input { flex: 1 1 auto; width: auto; min-width: 0; }
+.step-btn { flex: none; width: 74px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 12%, var(--card)); color: var(--accent); font: inherit; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; touch-action: manipulation; }
+.step-btn:active { background: color-mix(in srgb, var(--accent) 25%, var(--card)); }
