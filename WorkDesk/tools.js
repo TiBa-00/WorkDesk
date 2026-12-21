@@ -1,9 +1,41 @@
 // Rechenprüfung (Fenster und kurze Meldung) und kleinere Helfer – eigene Datei, damit app.js und extras.js
 // unter der Upload-Grenze bleiben.
+import * as L from './logic.js';
 import { esc, openSheet, toast } from './ui.js';
 import { fmtValue } from './check.js';
 
 // ---------- aus app.js ausgelagert (Platz) ----------
+/** Überstundentage der gerade offenen Abrechnung (bearbeitbar, bis die Abrechnung neu geöffnet wird). */
+export const alloc = { key: '', need: -1, items: [], edited: false, error: null };
+export function resetAlloc(key = '', edited = false) { Object.assign(alloc, { key, need: -1, items: [], edited, error: null }); }
+/** Für die Tabelle: gültige Überstundentage dieser Abrechnung (gleich nach dem Erzeugen, nicht erst nach der Vorschau). */
+export const allocFor = key => (alloc.key === key ? alloc.items.filter(a => a.date && a.minutes > 0) : []);
+
+export function renderAllocList(emptyOk = false) {
+  const list = document.getElementById('alloc-list');
+  if (!list) return;
+  if (emptyOk && !alloc.items.length) { list.innerHTML = ''; return; }
+  list.innerHTML = alloc.items.map((a, i) => `<div class="field alloc-row">
+      <input type="date" data-alloc="${i}" data-alloc-field="date" value="${esc(a.date)}">
+      <input inputmode="decimal" class="alloc-hours" data-alloc="${i}" data-alloc-field="minutes" value="${L.formatAmount(a.minutes, 60, 2)}">
+      <span class="muted">h</span><button class="del" data-action="alloc-remove" data-index="${i}" aria-label="Tag entfernen">−</button></div>`).join('')
+    || '<p class="row-text muted">Keine freien Tage gefunden. Bitte mit „+ Eigener Überstundentag“ eintragen.</p>';
+}
+
+/** Tabelle aus der Abrechnung: Überstundentag ändern/löschen (data-date) oder neu anlegen; data-need = Aufstockung vom Konto. */
+function allocFromTable(ctx, sheet, b) {
+  const [, eid, , ym] = location.hash.replace(/^#\/?/, '').split('#')[0].split('/');
+  const e = ctx.state.employers.find(x => x.id === eid);
+  if (!e || alloc.key !== `${eid}:${ym}`) return;
+  const [year, month] = ym.split('-').map(Number), need = Number(b.dataset.need) || 0;
+  const list = ctx.state.entries.filter(x => x.employerId === eid && x.date.startsWith(ym));
+  const i = b.dataset.date ? alloc.items.findIndex(a => a.date === b.dataset.date) : -1;
+  const others = alloc.items.filter((_, k) => k !== i);
+  const done = () => { alloc.edited = true; ctx.render(); };
+  sheet(e, { year, month }, list, others, need - others.reduce((s, a) => s + (a.minutes || 0), 0),
+    it => { if (i >= 0) alloc.items[i] = it; else alloc.items.push(it); done(); },
+    i >= 0 ? alloc.items[i] : null, () => { alloc.items.splice(i, 1); done(); });
+}
 /** Vorschläge für die Bemerkung: Standard-Tätigkeiten (★) zuerst, dann auf Wunsch die letzten N anderen. */
 export function noteSuggestions(state, emp) {
   const std = emp.activities.map(a => a.title).filter(Boolean);
@@ -13,8 +45,9 @@ export function noteSuggestions(state, emp) {
 }
 
 /** Weitere Aktionen (werden in app.js zu den übrigen gelegt). */
-export function moreActions(ctx) {
+export function moreActions(ctx, allocSheet) {
   return {
+    'alloc-edit': b => allocFromTable(ctx, allocSheet, b),
     'preset-add': () => openSheet({
       title: 'Standardtext', submitLabel: 'Hinzufügen',
       body: `<div class="card"><label class="field"><span>Text</span><input name="t" placeholder="z. B. TL Brilon" autocomplete="off"></label></div>
