@@ -165,6 +165,7 @@ export function buildPDF(jsPDF, d, overrides = null) {
   const doc = d.yearly && d.summary ? yearTablePDF(J, d)
     : d.yearly || d.template === 'yearly' ? overviewPDF(J, d)
     : d.template === 'sauerwald' ? sauerwaldPDF(J, d) : monthlyPDF(J, d);
+  doc.__mainPages = doc.getNumberOfPages(); // danach: Überstundenblatt bzw. Verrechnung (als eigene PDF teilbar)
   if (d.overtime && !d.payLater) addOvertimePage(doc, d);
   if (d.settle) addSettlePage(doc, d); // spätere Auszahlung: Verrechnung der Sonderleistungen auf eigenem Blatt
   addFreeTexts(doc, overrides?.__added, texts);
