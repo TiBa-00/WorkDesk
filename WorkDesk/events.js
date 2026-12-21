@@ -551,7 +551,7 @@ export async function previewEventTemplate(kind, settings) {
     const doc = kind === 'year' ? eventsPDF(jsPDF, st, e, 2026)
       : proofPDF(jsPDF, st, e, st.entries.filter(x => x.eventId === ev.id), 'Einsatznachweis', ev.name, L.eventInfo(st, ev));
     const name = kind === 'year' ? 'Event-Jahresübersicht' : 'Einsatznachweis (ganzes Event)';
-    openViewer({ title: `Vorschau ${name}`, blob: new Blob([new Uint8Array(doc.output('arraybuffer'))], { type: 'application/pdf' }), fileName: `Vorschau ${name}.pdf` });
+    openViewer({ title: `Vorschau ${name}`, blob: new Blob([new Uint8Array(doc.output('arraybuffer'))], { type: 'application/pdf' }), fileName: `${L.safeFileName(`Vorschau ${name}`)}.pdf` });
   } catch (err) { toast('Vorschau fehlgeschlagen: ' + err.message, true); }
 }
 
