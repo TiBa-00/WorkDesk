@@ -17,6 +17,7 @@ export const DEFAULT_EMPLOYER = {
   allocationMaxMinutes: 480, allocationOnHolidays: false,
   monthSettings: [], activities: [], seasonStart: 1,
   docOnly: false, // nur Dokumentation mit Events: kein Stundenlohn, keine Abrechnung, kein Überstundenkonto
+  splitPdf: false, // Monatsabrechnung: Überstundenblatt als eigene PDF teilen
   payReminderWeeks: 4, // Event-Modus: erinnern, wenn ein fertiges Event so viele Wochen ohne abgeschlossene Auszahlung ist (0 = nie)
 };
 
