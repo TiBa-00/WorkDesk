@@ -22,7 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
-import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection } from './extras.js';
+import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection, pickView } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -108,7 +108,7 @@ export function viewClosing(S, e, m) {
       <p class="row-text warn small" id="alloc-msg" hidden></p>
       <div id="alloc-list"></div>
       <div class="row"><span>Summe</span><b id="alloc-sum">–</b></div>
-      <div class="btn-row"><button class="btn slim" data-action="alloc-regen">Neu verteilen</button><button class="btn slim" data-action="alloc-add">+ Tag</button></div></div>
+      <div class="btn-row"><button class="btn slim" data-action="alloc-regen">Neu verteilen</button><button class="btn slim" data-action="alloc-add">+ Eigener Überstundentag</button></div></div>
       <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, je Tag 2 bis ${dh(Math.min(780, e.allocationMaxMinutes || 480))} h in Viertelstunden, zufällig ungleich verteilt („Neu verteilen“ würfelt neu). Im Stundenzettel stehen sie als „Überstundenverrechnung“, ohne Uhrzeit.</p></section>`;
 
   html += section('Sonderleistungen in diesem Monat',
@@ -423,10 +423,11 @@ function entryCells(emp, x, travel) {
     <td>${x.breakMinutes || ''}</td><td class="num">${L.decimalHours(v.minutes)}</td>`;
 }
 
-function rowAttrs(S, x) {
+function rowAttrs(S, x, pick = null) {
+  if (pick) return `data-action="pick-day" data-date="${x.date}" class="pick-row ${pick}${x.marked ? ' marked' : ''}"`; // Abrechnung: Tage wählen
   return S.selectMode
-    ? `data-action="toggle-select" data-id="${x.id}" class="${S.selected.has(x.id) ? 'picked' : ''}"`
-    : `data-action="edit-entry" data-id="${x.id}"`;
+    ? `data-action="toggle-select" data-id="${x.id}" class="${S.selected.has(x.id) ? 'picked' : ''}${x.marked ? ' marked' : ''}"`
+    : `data-action="edit-entry" data-id="${x.id}"${x.marked ? ' class="marked"' : ''}`;
 }
 
 const checkCell = (S, x) => (S.selectMode ? `<td class="check"><span class="box ${S.selected.has(x.id) ? 'on' : ''}"></span></td>` : '');
@@ -454,7 +455,12 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
     right: `<button class="pill-btn" data-action="toggle-select-mode">${S.selectMode ? 'Fertig' : 'Auswählen'}</button>`,
   });
   const cols = travel ? 7 : 6;
-  const banked = L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1)?.banked || [];
+  // Aus der Abrechnung geöffnet und weniger ausgezahlt als gearbeitet: Tage selbst wählen
+  const pv = fromClosing && !S.selectMode && !e.payLater ? pickView(S.state, e, m, closingBase(S, e, m)) : null;
+  if (pv) html = html.replace(/<button class="pill-btn" data-action="toggle-select-mode">[^<]*<\/button>/, '<button class="pill-btn" data-action="pick-auto">Automatisch</button>')
+    + `<div class="pick-hint"><b>Tage für die Abrechnung wählen</b><br>Tag <b>antippen</b> = nicht abrechnen (gelb, aufs Überstundenkonto).<br>Tag <b>doppelt antippen</b> = Tag aufteilen.</div>
+      <div class="pick-legend"><span><i class="lg-off"></i>aufs Konto</span><span><i class="lg-split"></i>aufgeteilt</span><span><i class="lg-mark"></i>markiert</span></div>`;
+  const banked = pv ? [] : L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1)?.banked || [];
   let body = '';
   for (let day = 1; day <= L.daysInMonth(m.year, m.month); day++) {
     const iso = `${monthKey(m)}-${String(day).padStart(2, '0')}`;
@@ -465,11 +471,22 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
     if (!items.length) {
       body += `<tr class="empty${weekend}" ${S.selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}"></td></tr>`;
     } else {
-      items.forEach((x, i) => { body += `<tr ${rowAttrs(S, x)}>${checkCell(S, x)}<td class="day">${i ? '' : label}</td>${entryCells(e, x, travel)}</tr>`; });
+      const st = pv ? pv.state(iso) || 'pick-on' : null;
+      const tag = st === 'off' ? '<span class="pick-tag off">Konto</span>' : st === 'split' ? '<span class="pick-tag split">geteilt</span>' : '';
+      const sub = st === 'split' ? `<span class="pick-sub">${L.decimalHours(pv.draft.split.keep)} h abrechnen · ${L.decimalHours(pv.days.find(d => d.date === iso).minutes - pv.draft.split.keep)} h aufs Konto</span>` : '';
+      items.forEach((x, i) => { body += `<tr ${rowAttrs(S, x, st)}>${checkCell(S, x)}<td class="day">${i ? '' : label + tag}</td>${entryCells(e, x, travel).replace('</td>', i ? '</td>' : `${sub}</td>`)}</tr>`; });
     }
   }
   html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Tag', travel)}<tbody>${body}</tbody>${tableFoot(S, e, list, 'Summe', travel)}</table></div>`;
   html += selectBar(S, list.filter(x => S.selected.has(x.id)).length);
+  if (pv) { // Leiste unten: Summe auf dem Stundenzettel gegen das Ziel, Übernehmen / Abbrechen
+    const dh = L.decimalHours, okv = pv.res.minutes === pv.target;
+    return html + `<div class="pick-bar"><div class="row"><span>Auf den Stundenzettel</span><b class="${pv.res.minutes > pv.target ? 'negative' : ''}">${dh(pv.res.minutes)} h ${okv ? '<span class="ok">✓</span>' : ''}</b></div>
+      <div class="row"><span class="muted">Ziel (Auszahlung)</span><span class="muted">${dh(pv.target)} h</span></div>
+      <div class="row"><span class="muted">Aufs Überstundenkonto</span><span class="muted">${dh(pv.worked - pv.res.minutes)} h</span></div>
+      ${okv ? '' : `<p class="row-text small warn">${pv.res.minutes > pv.target ? `${dh(pv.res.minutes - pv.target)} h zu viel – noch einen Tag antippen oder aufteilen.` : `${dh(pv.target - pv.res.minutes)} h unter dem Ziel.`}</p>`}
+      <div class="btns"><button class="btn" data-action="pick-cancel">Abbrechen</button><button class="btn primary" data-action="pick-apply">Übernehmen</button></div></div>`;
+  }
   const closed = L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1);
   if (closed) html += `<p class="card-foot warn">Dieser Monat ist abgeschlossen (Version ${closed.version}). Nach Änderungen bitte erneut abschließen, dann entsteht Version ${closed.version + 1}.</p>`;
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten, leeren Tag antippen zum Eintragen. Pause in Minuten.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
