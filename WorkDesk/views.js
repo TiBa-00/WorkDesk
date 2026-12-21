@@ -22,7 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
-import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection, pickView } from './extras.js';
+import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection, pickView, closingView } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -90,11 +90,12 @@ export function viewClosing(S, e, m) {
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
      <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
      <div class="chips small">
-       ${settle ? chip(settle, 'Minus ausgleichen, Rest auszahlen') : ''}
        ${over ? '' : chip(cap(b.worked), 'Gearbeitet')}
        ${b.limit !== null ? chip(b.limit, 'Bis zur Grenze') : ''}
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
-       <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
+       ${settle ? chip(settle, 'Minus ausgleichen, Rest auszahlen') : ''}
+       <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button>
+       <a class="chip plain pick-chip" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss/waehlen">Tage in der Tabelle wählen</a></div>
      ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorUnit(b.worked, b.unit)}">⚠ Über der Grenze (${dh(L.floorUnit(b.worked, b.unit))} h) · <u>alle auszahlen</u></button>` : ''}
      <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
@@ -297,6 +298,8 @@ export function viewSettings(S) {
         ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
         : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
       'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.'))
+    + section('Rechenprüfung', `<label class="row"><span>Vor jeder Vorschau nachrechnen</span><input type="checkbox" class="switch" data-action="toggle-check" ${S.state.settings.checkEnabled === false ? '' : 'checked'}></label>`,
+      'Bevor eine Abrechnung, ein Zwischen-PDF oder ein Jahresbericht als Vorschau erscheint, rechnet WorkDesk alles noch einmal unabhängig nach (dauert nur Tausendstelsekunden): Stundenzettel, Überstundenblatt, Konto, Euro-Beträge, Grenze, Sonderleistungen, Auslagen, Übertrag. Stimmt alles, siehst du unten kurz „Prüfung erfolgreich“. Stimmt etwas nicht, erscheint ein Fenster mit der Stelle.')
     + section('Erscheinungsbild', `<div class="swatches">${swatches}</div><div class="segmented">${modes}</div>`,
       'Das Symbol auf dem Home-Bildschirm bekommt die Farbe, die beim Hinzufügen eingestellt war.')
     + section('Daten',
@@ -456,7 +459,13 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   });
   const cols = travel ? 7 : 6;
   // Aus der Abrechnung geöffnet und weniger ausgezahlt als gearbeitet: Tage selbst wählen
-  const pv = fromClosing && !S.selectMode && !e.payLater ? pickView(S.state, e, m, closingBase(S, e, m)) : null;
+  const choose = fromClosing && /\/abschluss\/waehlen$/.test(location.hash.split('?')[0]);
+  const pv = choose && !S.selectMode && !e.payLater ? pickView(S.state, e, m, closingBase(S, e, m)) : null;
+  const cv = fromClosing && !choose ? closingView(L.closingKey(e.id, m.year, m.month)) : null; // Stand der Abrechnung zum Ansehen/Bearbeiten
+  if (choose && !pv) html += `<div class="pick-hint">${e.payLater ? 'Bei „Spätere Auszahlung“ geht die ganze Arbeitszeit aufs Konto – hier gibt es nichts zu wählen.'
+    : 'Tage wählen geht, wenn <b>weniger ausgezahlt</b> wird als gearbeitet. Wird mehr ausgezahlt, legst du in der Abrechnung mit „+ Eigener Überstundentag“ selbst Tage an.'}</div>`;
+  if (cv) html += `<div class="pick-hint">So wird gerade abgerechnet. Zeile antippen zum Bearbeiten. <a class="link-strong" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss/waehlen">Tage wählen ›</a></div>
+      <div class="pick-legend"><span><i class="lg-off"></i>aufs Konto</span><span><i class="lg-split"></i>aufgeteilt</span><span><i class="lg-alloc"></i>Überstundentag</span><span><i class="lg-mark"></i>markiert</span></div>`;
   if (pv) html = html.replace(/<button class="pill-btn" data-action="toggle-select-mode">[^<]*<\/button>/, '<button class="pill-btn" data-action="pick-auto">Automatisch</button>')
     + `<div class="pick-hint"><b>Tage für die Abrechnung wählen</b><br>Tag <b>antippen</b> = nicht abrechnen (gelb, aufs Überstundenkonto).<br>Tag <b>doppelt antippen</b> = Tag aufteilen.</div>
       <div class="pick-legend"><span><i class="lg-off"></i>aufs Konto</span><span><i class="lg-split"></i>aufgeteilt</span><span><i class="lg-mark"></i>markiert</span></div>`;
@@ -469,12 +478,17 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
     const items = list.filter(x => x.date === iso);
     const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
     if (!items.length) {
-      body += `<tr class="empty${weekend}" ${S.selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}"></td></tr>`;
+      const al = cv?.allocations.find(a => a.date === iso);
+      body += `<tr class="empty${weekend}${al ? ' cl-alloc' : ''}" ${S.selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}">${al ? `<span class="pick-sub alloc">Überstundentag ${L.decimalHours(al.minutes)} h (vom Konto)</span>` : ''}</td></tr>`;
     } else {
       const st = pv ? pv.state(iso) || 'pick-on' : null;
       const tag = st === 'off' ? '<span class="pick-tag off">Konto</span>' : st === 'split' ? '<span class="pick-tag split">geteilt</span>' : '';
       const sub = st === 'split' ? `<span class="pick-sub">${L.decimalHours(pv.draft.split.keep)} h abrechnen · ${L.decimalHours(pv.days.find(d => d.date === iso).minutes - pv.draft.split.keep)} h aufs Konto</span>` : '';
-      items.forEach((x, i) => { body += `<tr ${rowAttrs(S, x, st)}>${checkCell(S, x)}<td class="day">${i ? '' : label + tag}</td>${entryCells(e, x, travel).replace('</td>', i ? '</td>' : `${sub}</td>`)}</tr>`; });
+      // normale Tabelle aus der Abrechnung: gelb = aufs Konto (bzw. „Nichts auszahlen“), orange = geteilt
+      const cst = cv ? (cv.split?.date === iso ? 'split' : cv.banked.includes(iso) || cv.credited ? 'off' : '') : '';
+      const ctag = cst === 'off' ? '<span class="pick-tag off">Konto</span>' : cst === 'split' ? '<span class="pick-tag split">geteilt</span>' : '';
+      const csub = cst === 'split' ? `<span class="pick-sub">${L.decimalHours(cv.split.keep)} h abrechnen · Rest aufs Konto</span>` : '';
+      items.forEach((x, i) => { body += `<tr ${rowAttrs(S, x, st)}${cst ? ` data-cl="${cst}"` : ''}>${checkCell(S, x)}<td class="day">${i ? '' : label + tag + ctag}</td>${entryCells(e, x, travel).replace('</td>', i ? '</td>' : `${sub || csub}</td>`)}</tr>`; });
     }
   }
   html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Tag', travel)}<tbody>${body}</tbody>${tableFoot(S, e, list, 'Summe', travel)}</table></div>`;
