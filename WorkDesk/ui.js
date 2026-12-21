@@ -107,7 +107,22 @@ export function toast(message, error = false) {
   toastTimer = setTimeout(() => { el.className = ''; }, 3000);
 }
 
-export async function shareFile(blob, name) {
+/**
+ * Teilen-Fenster (iPhone) oder Download. Mit `parts` (z. B. Stundenzettel + Überstundenblatt) werden zwei Dateien
+ * geteilt – aber nur, wenn das Gerät beide auf einmal senden kann; sonst wie bisher die eine Datei `blob`.
+ */
+export async function shareFile(blob, name, parts = null) {
+  if (parts) {
+    const files = parts.map(p => new File([p.blob], p.name, { type: 'application/pdf' }));
+    if (navigator.canShare?.({ files })) {
+      try {
+        await navigator.share({ files });
+        return;
+      } catch (err) {
+        if (err.name !== 'NotAllowedError') throw err;
+      }
+    } else if (!navigator.canShare) { parts.forEach(p => download(p.blob, p.name)); return; } // ohne Teilen-Fenster (PC): zwei Downloads
+  }
   const types = [blob.type, 'application/octet-stream'];
   const file = types.map(type => new File([blob], name, { type })).find(f => navigator.canShare?.({ files: [f] }));
   if (file) {
@@ -118,12 +133,54 @@ export async function shareFile(blob, name) {
       if (err.name !== 'NotAllowedError') throw err;
     }
   }
+  download(blob, name);
+}
+
+function download(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// ---------- PDF in zwei Dateien teilen ----------
+const pdfStr = b => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return s; };
+const strBytes = s => { const b = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; };
+export const pdfPageCount = bytes => Number(/\/Type \/Pages[^>]*\/Count (\d+)/.exec(pdfStr(bytes))?.[1] || 0);
+
+/**
+ * Nur die Seiten from…to (1-basiert) eines von jsPDF erzeugten PDFs behalten. Geändert werden nur die Seitenliste,
+ * die Querverweis-Tabelle und startxref – der Inhalt der Seiten bleibt Byte für Byte gleich (auch bearbeitete Texte).
+ */
+export function pdfPages(bytes, from, to) {
+  const s = pdfStr(bytes);
+  const at = s.indexOf('/Type /Pages');
+  const objStart = s.lastIndexOf('\n', s.lastIndexOf(' 0 obj', at)) + 1, objEnd = s.indexOf('endobj', at);
+  const obj = s.slice(objStart, objEnd);
+  const kids = /\/Kids \[([^\]]*)\]/.exec(obj)[1].match(/\d+ 0 R/g).slice(from - 1, to);
+  const neu = obj.replace(/\/Kids \[[^\]]*\]/, `/Kids [${kids.join(' ')} ]`).replace(/\/Count \d+/, `/Count ${kids.length}`);
+  const delta = neu.length - obj.length;
+  const sx = s.lastIndexOf('startxref'), xref = parseInt(s.slice(sx + 9), 10);
+  const head = /^xref\s*\n0 (\d+)\s*\n/.exec(s.slice(xref));
+  const n = Number(head[1]);
+  const rows = s.slice(xref + head[0].length).split('\n').slice(0, n).map(r => {
+    const [, off, gen, kind] = /^(\d{10}) (\d{5}) ([nf])/.exec(r);
+    return `${String(kind === 'n' && Number(off) > objStart ? Number(off) + delta : Number(off)).padStart(10, '0')} ${gen} ${kind} `;
+  });
+  const trailer = s.slice(s.indexOf('trailer', xref), sx);
+  return strBytes(`${s.slice(0, objStart)}${neu}${s.slice(objEnd, xref)}xref\n0 ${n}\n${rows.join('\n')}\n${trailer}startxref\n${xref + delta}\n%%EOF`);
+}
+
+/** Zwei Dateien (Stundenzettel + zweites Blatt) – oder null, wenn es kein zweites Blatt gibt oder nicht geteilt werden soll. */
+export function pdfParts(bytes, split, name) {
+  if (!split || !bytes) return null;
+  const total = pdfPageCount(bytes);
+  if (total <= split.main) return null;
+  const second = name.includes('Stundenzettel') ? name.replace('Stundenzettel', split.word) : name.replace(/\.pdf$/, ` – ${split.word}.pdf`);
+  const pdf = b => new Blob([b], { type: 'application/pdf' });
+  return [{ blob: pdf(pdfPages(bytes, 1, split.main)), name }, { blob: pdf(pdfPages(bytes, split.main + 1, total)), name: second }];
 }
 
 let jsPDFPromise = null;
@@ -322,7 +379,7 @@ const inCell = (t, c) => leftEdge(t) >= c.left - 0.5 && leftEdge(t) < c.right &&
  * die danach mit setShare() auf „Teilen“ umgestellt werden kann.
  * Mit `build(overrides)` lassen sich Texte im PDF ändern und leere Zellen beschriften (reiner Text, keine Neuberechnung).
  */
-export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [] }) {
+export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [], split = null }) {
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
     <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div>
@@ -337,7 +394,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   let overrides = { __added: [] };
   let editing = false, nextId = 1;
   const share = () => {
-    shareFile(current.blob, fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+    shareFile(current.blob, fileName, pdfParts(current.bytes, split, fileName)).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   };
   const changes = () => Object.keys(overrides).length - 1 + overrides.__added.length;
   const hits = () => { if (editing) drawTextHits(body, current.texts, pick); };
@@ -502,8 +559,8 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   if (sheets) body.innerHTML = sheetsHtml(sheets);
   else renderPdf(current.blob, body);
   return {
-    setShare(newBlob, newName, newTitle) {
-      current = { ...current, blob: newBlob };
+    setShare(newBlob, newName, newTitle, newBytes = null) {
+      current = { ...current, blob: newBlob, bytes: newBytes }; // ohne Bytes: als eine Datei teilen
       fileName = newName;
       button.textContent = 'Teilen';
       button.classList.remove('action-btn');
