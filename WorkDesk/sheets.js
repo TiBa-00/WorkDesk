@@ -12,19 +12,22 @@ import {
   openViewer,
 } from './ui.js';
 
-export function specialSheet(ctx, e, existing, presetDate) {
+export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods') {
   const yearlyOnly = e.template === 'yearly'; // kein Überstundenkonto: Abzug in der Jahresabrechnung
-  const v = existing || { date: presetDate || L.dateKey(new Date()), description: '', amountCents: 0, kind: 'goods', offset: true, note: '' };
+  const v = existing || { date: presetDate || L.dateKey(new Date()), description: '', amountCents: 0, kind: presetKind, offset: true, note: '' };
+  // Auslagen gibt es bei der Jahresabrechnung in Euro über „€ Auslage …“, nicht als Sonderleistung
+  const kinds = Object.entries(L.SPECIAL_KINDS).filter(([k]) => !(yearlyOnly && k === 'advance'));
+  const adv = L.isAdvance(v);
   const form = openSheet({
-    title: existing ? 'Sonderleistung bearbeiten' : 'Sonderleistung erfassen', submitLabel: 'Sichern',
+    title: existing ? `${adv ? 'Auslage' : 'Sonderleistung'} bearbeiten` : adv ? 'Auslage erfassen' : 'Sonderleistung erfassen', submitLabel: 'Sichern',
     body: `<div class="card">
         <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label>
-        <label class="field"><span>Beschreibung</span><input name="description" value="${esc(v.description)}" placeholder="z. B. Tablet gekauft" autocomplete="off"></label>
+        <label class="field"><span>Beschreibung</span><input name="description" value="${esc(v.description)}" placeholder="${adv ? 'z. B. Diesel getankt' : 'z. B. Tablet gekauft'}" autocomplete="off"></label>
         <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(v.amountCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
-        <label class="field"><span>Art</span><select name="kind">${Object.entries(L.SPECIAL_KINDS).map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="field"><span>Art</span><select name="kind">${kinds.map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${yearlyOnly ? '<div class="row"><span>Verrechnung</span><b>wird vom Jahresverdienst abgezogen</b></div>' : `<div class="row"><span>Mit Überstundenkonto verrechnet</span><b id="special-hours">–</b></div><p class="row-text small muted" id="special-round"></p>`}
         <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="optional" autocomplete="off"></label></div>
-      <p class="card-foot">Stundenwert = Betrag ÷ Stundenlohn des Monats. Ob eine Sachleistung steuerlich anders zu behandeln ist, prüft WorkDesk nicht.</p>
+      ${yearlyOnly ? '' : '<p class="card-foot">Stundenwert = Betrag ÷ Stundenlohn des Monats.'}${yearlyOnly ? '<p class="card-foot">' : ' '}Ob eine Sachleistung steuerlich anders zu behandeln ist, prüft WorkDesk nicht.</p>
       ${existing ? '<button type="button" class="btn danger-text" data-sheet-delete>Sonderleistung löschen</button>' : ''}`,
     onSubmit: f => {
       const el = f.elements;
@@ -36,9 +39,10 @@ export function specialSheet(ctx, e, existing, presetDate) {
       const p = L.parseDate(el.date.value);
       const wage = L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0;
       const offset = !yearlyOnly; // Sonderleistungen werden immer mit dem Überstundenkonto verrechnet
+      const isAdv = el.kind.value === 'advance';
       if (offset && !wage) return `Für ${MONTHS[p.month - 1]} ${p.year} ist kein Stundenlohn hinterlegt.`;
       const item = existing ? ctx.state.specials.find(x => x.id === existing.id) : { id: L.uuid(), employerId: e.id, createdAt: new Date().toISOString() };
-      Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? L.specialMinutes(amountCents, wage, L.unit(e)) : 0, note: el.note.value.trim() });
+      Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? (isAdv ? -L.advanceMinutes(amountCents, wage, L.unit(e)) : L.specialMinutes(amountCents, wage, L.unit(e))) : 0, note: el.note.value.trim() });
       if (!existing) ctx.state.specials.push(item);
       ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== item.id);
       if (offset) ctx.state.overtime.push({ id: L.uuid(), employerId: e.id, date: item.date, minutes: -item.minutes, kind: 'special', specialId: item.id, reportKey: null, note: `Sonderleistung: ${description}`, createdAt: new Date().toISOString() });
@@ -53,6 +57,17 @@ export function specialSheet(ctx, e, existing, presetDate) {
     const wage = p ? L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0 : 0;
     const out = form.querySelector('#special-hours');
     if (!out) return; // Jahresabrechnung: kein Stundenwert
+    const isAdv = el.kind.value === 'advance';
+    document.querySelector('#sheet .sheet-head strong')?.replaceChildren(isAdv ? (existing ? 'Auslage bearbeiten' : 'Auslage erfassen') : (existing ? 'Sonderleistung bearbeiten' : 'Sonderleistung erfassen'));
+    out.previousElementSibling.textContent = isAdv ? 'Dem Überstundenkonto gutgeschrieben' : 'Mit Überstundenkonto verrechnet';
+    if (isAdv) { // vorgestreckt: Plusstunden, aufgerundet
+      const plus = cents && wage ? L.advanceMinutes(cents, wage, L.unit(e)) : null, ex = cents && wage ? cents * 60 / wage : 0;
+      out.textContent = plus !== null ? `+${L.hours(plus)} bei ${L.euro(wage)}/h` : '–';
+      form.querySelector('#special-round').textContent = (plus !== null && Math.abs(ex - plus) > 0.01
+        ? `Genau wären es ${L.formatAmount(Math.round(ex / 60 * 100), 100, 2)} h – zu deinen Gunsten auf ${L.unit(e) === 15 ? 'Viertelstunden' : 'Minuten'} aufgerundet. ` : '')
+        + 'Sofort gutgeschrieben. Sind noch Sonderleistungen offen, werden diese zuerst damit abgebaut.';
+      return;
+    }
     const min = cents && wage ? L.specialMinutes(cents, wage, L.unit(e)) : null, exact = cents && wage ? cents * 60 / wage : 0;
     out.textContent = min !== null ? `-${L.hours(min)} bei ${L.euro(wage)}/h` : '–';
     form.querySelector('#special-round').textContent = min !== null && Math.abs(exact - min) > 0.01
@@ -339,4 +354,88 @@ export function yearNotesSheet(ctx, emp, year) {
       ctx.render();
     },
   });
+}
+
+/**
+ * Jahresabrechnung in Euro (z. B. ViBa): „Geld erhalten“ (senkt Auszuzahlen), „Auslage“ (erhöht es), „Korrektur“ (±),
+ * „opening“ = übernommener Stand (Einstellungen), „set“ = Stand festlegen (bucht die Differenz als Korrektur). Immer mit Notiz.
+ */
+export function moneySheet(ctx, e, kind, id) {
+  if (e.template !== 'yearly' && kind === 'advance' && !id) return specialSheet(ctx, e, null, null, 'advance');
+  const old = id ? (ctx.state.money || []).find(x => x.id === id) : null;
+  const k = old?.kind || kind;
+  const today = L.dateKey(new Date());
+  const signed = k === 'correction' || k === 'opening' || k === 'set';
+  const stand = date => { const p = L.parseDate(date); return L.yearAccount(ctx.state, e, L.periodKeyOf(e, p.year, p.month)).due; };
+  const v = k === 'opening' ? { date: today, amountCents: e.openingCents || 0, note: e.openingCentsNote || '' }
+    : old || { date: today, amountCents: 0, note: '' };
+  const name = { opening: 'Übernommener Stand', set: 'Stand festlegen' }[k] || L.MONEY_KINDS[k];
+  const neg = v.amountCents < 0;
+  const form = openSheet({
+    title: old ? `${name} bearbeiten` : name, submitLabel: 'Sichern',
+    body: `<div class="card">
+        ${k === 'opening' ? '' : `<label class="field"><span>${{ received: 'Erhalten am', advance: 'Bezahlt am', set: 'Stand am' }[k] || 'Datum'}</span><input type="date" name="date" value="${esc(v.date)}"></label>`}
+        ${k === 'set' ? `<div class="row"><span>Stand bisher</span><b id="money-now">–</b></div>` : ''}
+        ${signed ? `<div class="segmented"><button type="button" data-sign="1" class="${neg ? '' : 'selected'}">Plus · ${esc(e.name)} schuldet dir</button><button type="button" data-sign="-1" class="${neg ? 'selected' : ''}">Minus · zu viel erhalten</button></div>` : ''}
+        <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(Math.abs(v.amountCents), 100, 2) : ''}" placeholder="z. B. 84,90" autocomplete="off"></label>
+        ${signed ? `<div class="row"><span>${k === 'opening' ? 'Stand zu Beginn' : k === 'set' ? 'Wird gebucht' : 'Auszuzahlen'}</span><b id="money-effect">–</b></div>`
+    : `<div class="row"><span>Auszuzahlen</span><b>${k === 'received' ? 'wird weniger' : 'wird mehr'}</b></div>`}
+        <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="${{ received: 'z. B. Überweisung Rechnung 1', advance: 'z. B. Druckerei, Papier', opening: 'z. B. offen aus 2026 laut Rechnung' }[k] || 'z. B. Abgleich mit Kontoauszug'}" autocomplete="off"></label></div>
+      <p class="card-foot">${{ received: `Geld, das du von ${esc(e.name)} bekommen hast.`, advance: `Geld, das du für ${esc(e.name)} vorgestreckt oder bezahlt hast.`,
+    opening: 'Was zu Beginn noch offen war (Plus) oder was du schon zu viel bekommen hast (Minus). Zählt ab dem ersten Jahr.',
+    set: 'Der neue Stand wird als Korrektur mit der Differenz gebucht und bleibt als eigene Zeile sichtbar.' }[k] || 'Korrigiert den Stand um diesen Betrag.'} Alles in Euro, nichts wird in Stunden umgerechnet.${k === 'opening' ? '' : ' Steht in der Jahresübersicht mit Datum und Notiz.'}</p>
+      ${old ? '<button type="button" class="btn danger-text" data-sheet-delete>Löschen</button>' : ''}`,
+    onSubmit: f => {
+      const r = read();
+      if (typeof r === 'string') return r;
+      const note = f.elements.note.value.trim();
+      if (k === 'opening') {
+        Object.assign(e, { openingCents: r.cents, openingCentsNote: note });
+        ctx.commit(`Übernommener Stand: ${L.signedEuro(r.cents)}`);
+        return ctx.render();
+      }
+      if (!ctx.state.money) ctx.state.money = [];
+      const item = old || { id: L.uuid(), employerId: e.id, kind: k === 'set' ? 'correction' : k, createdAt: new Date().toISOString() };
+      Object.assign(item, { date: r.date, amountCents: r.cents, note: note || (k === 'set' ? `Stand festgelegt auf ${L.signedEuro(r.target)}` : '') });
+      if (!old) ctx.state.money.push(item);
+      ctx.commit(`${name}: ${L.signedEuro(L.moneyEffect(item))}`);
+      ctx.render();
+    },
+  });
+  const el = form.elements;
+  let sign = neg ? -1 : 1;
+  function read() {
+    const date = k === 'opening' ? today : el.date.value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return 'Bitte ein Datum wählen.';
+    const amount = L.parseAmount(el.amount.value, 100);
+    if (amount === null || (!signed && !amount)) return 'Bitte einen Betrag größer 0 eintragen.';
+    if (k === 'correction' && !amount) return 'Bitte einen Betrag größer 0 eintragen.';
+    if (!signed) return { date, cents: amount };
+    if (k !== 'set') return { date, cents: sign * amount };
+    const target = sign * amount, cents = target - stand(date);
+    if (!cents) return 'Der Stand ist schon genau so – nichts zu buchen.';
+    return { date, cents, target };
+  }
+  const update = () => {
+    if (k === 'set' && /^\d{4}-\d{2}-\d{2}$/.test(el.date.value)) form.querySelector('#money-now').textContent = L.signedEuro(stand(el.date.value));
+    const out = form.querySelector('#money-effect');
+    if (!out) return;
+    const r = read();
+    out.textContent = typeof r === 'string' ? '–' : k === 'set' ? `Korrektur ${L.signedEuro(r.cents)}` : L.signedEuro(r.cents);
+  };
+  form.querySelectorAll('[data-sign]').forEach(b => b.addEventListener('click', () => {
+    sign = Number(b.dataset.sign);
+    form.querySelectorAll('[data-sign]').forEach(x => x.classList.toggle('selected', x === b));
+    update();
+  }));
+  form.addEventListener('input', update);
+  update();
+  form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
+    if (!confirm(`${name} über ${L.signedEuro(L.moneyEffect(old))} vom ${old.date.split('-').reverse().join('.')} löschen?`)) return;
+    ctx.state.money = ctx.state.money.filter(x => x.id !== old.id);
+    ctx.commit(`${name} gelöscht`);
+    document.getElementById('sheet').close();
+    ctx.render();
+  });
+  el.amount.focus();
 }
