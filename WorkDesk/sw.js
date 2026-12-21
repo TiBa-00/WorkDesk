@@ -1,6 +1,6 @@
 // Hält die App offline verfügbar. Bei neuer Version CACHE erhöhen.
-const CACHE = 'workdesk-v79';
-const FILES = ['./', 'index.html', 'app.css', 'app.js', 'ui.js', 'views.js', 'sheets.js', 'logic.js', 'store.js', 'reports.js', 'yearpdf.js', 'xlsx.js', 'route.js', 'extras.js', 'nav.js', 'events.js', 'map.js', 'vendor/jspdf.umd.min.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'manifest.webmanifest',
+const CACHE = 'workdesk-v80';
+const FILES = ['./', 'index.html', 'app.css', 'app.js', 'ui.js', 'views.js', 'sheets.js', 'logic.js', 'store.js', 'reports.js', 'yearpdf.js', 'check.js', 'tools.js', 'xlsx.js', 'route.js', 'extras.js', 'nav.js', 'events.js', 'map.js', 'vendor/jspdf.umd.min.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs', 'manifest.webmanifest',
   'icons/icon-blue-180.png', 'icons/icon-green-180.png', 'icons/icon-violet-180.png', 'icons/icon-orange-180.png',
   'icons/icon-red-180.png', 'icons/icon-teal-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
