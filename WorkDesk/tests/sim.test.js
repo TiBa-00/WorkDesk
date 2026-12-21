@@ -3,13 +3,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../logic.js';
+import * as R from '../reports.js';
+import { checkClosing, checkYear } from '../check.js';
 
 function rng(seed) { // mulberry32: gut gemischt, auch bei aufeinanderfolgenden Startwerten
   let a = seed >>> 0;
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const pad = n => String(n).padStart(2, '0');
-const stats = { minusAusgleich: 0, auswahl: 0, geteilt: 0, nachtGeteilt: 0, auslagen: 0, auslagenMitOffenerSonderleistung: 0, autoGeteilt: 0 };
+const stats = { pruefungen: 0, jahresPruefungen: 0, minusAusgleich: 0, auswahl: 0, geteilt: 0, nachtGeteilt: 0, auslagen: 0, auslagenMitOffenerSonderleistung: 0, autoGeteilt: 0 };
 
 /** closingBase wie in views.js */
 function base(state, e, m) {
@@ -43,6 +45,7 @@ function close(state, e, m, raw, R = null) {
     if (need > 0 && need < L.ALLOC_MIN) { paid = b.worked; diff = 0; }
     c = { ...b, paid, diff, banked: pick?.bank || [], split: pick?.split || null };
   }
+  appCheck(state, e, m, c);
   const report = { id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version: (b.last?.version || 0) + 1, createdAt: new Date().toISOString(),
     workedMinutes: c.worked, paidMinutes: c.paid, paidCents: L.closingCents(e, c.list, c, c.wage), wageCents: c.wage,
     specialMinutes: L.monthSpecialMinutes(state, e.id, `${m.year}-${pad(m.month)}`) };
@@ -50,6 +53,32 @@ function close(state, e, m, raw, R = null) {
   if (c.diff) state.overtime.push({ id: L.uuid(), employerId: e.id, date: b.monthEnd, minutes: c.diff, kind: 'closing', reportKey: c.key });
   state.reports.push(report);
   return { c, report };
+}
+
+/** Rechenprüfung der App (check.js) vor dem Buchen: PDF-Daten wie closingData in app.js – darf nie Alarm geben. */
+function appCheck(state, e, m, c) {
+  const ym = `${m.year}-${pad(m.month)}`;
+  c.after = c.before + c.diff;
+  c.credited = !e.payLater && c.paid === 0 && c.worked > 0;
+  c.need = e.payLater ? 0 : Math.max(0, -c.diff);
+  c.allocations = [];
+  if (c.need) {
+    const a = L.allocateCompensation(e, state.entries, m.year, m.month, c.need);
+    if (a.error) return; // ohne passende Tage bucht die App nicht – dann nichts zu prüfen
+    c.allocations = a.items;
+  }
+  const d = R.reportData(state, e, m.year, m.month, false);
+  const { kept, banked } = L.sheetEntries(d.entries, c);
+  d.entries = kept;
+  d.settle = e.payLater ? L.settleInfo(state, e, ym, c) : null;
+  const { history } = L.periodHistory(state, e, m, c.key, c.diff);
+  d.overtime = { banked, paidCents: L.closingCents(e, c.list, c, c.wage), history,
+    specials: state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(ym)),
+    conv: state.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(ym)), moves: L.monthMoves(state, e, ym, c.key) };
+  const res = checkClosing(state, e, m, c, d);
+  stats.pruefungen++;
+  const bad = res.filter(r => !r.ok);
+  assert.deepEqual(bad, [], `Rechenprüfung ${ym}: falscher Alarm`);
 }
 
 /** Zufällige eigene Auswahl wie in der Tabelle: Tage aufs Konto, evtl. ein Tag geteilt (Viertelstunden, auch „Halb“).
@@ -78,7 +107,8 @@ function sheetCheck(b, pick, paid) {
   assert.equal(sum(kept) + sum(banked), sum(b.list), 'Zettel + Blatt = alle gearbeiteten Minuten');
   assert.equal(kept.length + banked.length, b.list.length + (pick.split ? 1 : 0), 'jeder Eintrag genau einmal (geteilter Tag zweimal)');
   const eq = l => l.reduce((s, x) => s + (x.splitPart ? L.entryMinutes(x) : b.eqOf(x)), 0);
-  assert.equal(eq(kept), paid, 'Stundenzettel = ausgezahlt (wertgleich)');
+  if (paid > 0) assert.equal(eq(kept), paid, 'Stundenzettel = ausgezahlt (wertgleich)');
+  else assert.equal(banked.length, 0, 'kein Tag passt: wie „Nichts auszahlen“, alle Tage gelb auf dem Zettel');
   if (pick.split) {
     const k = kept.find(x => x.splitPart), r = banked.find(x => x.splitPart);
     stats.geteilt++; if (L.timeToMinutes(k.end) < L.timeToMinutes(k.start) || L.timeToMinutes(r.end) < L.timeToMinutes(r.start)) stats.nachtGeteilt++;
@@ -135,6 +165,11 @@ function check(state, e, msg, r) {
   assert.equal(ys[1].carryIn, ys[0].endBalance, `${msg}: Übertrag ${ys[0].period.label} → ${ys[1].period.label}`);
   assert.equal(ys[2].carryIn, ys[1].endBalance, `${msg}: Übertrag ${ys[1].period.label} → ${ys[2].period.label}`);
   assert.equal(ys[2].endBalance, bal, `${msg}: Ende = Kontostand`);
+  for (const k of [k1, k1 + 1]) { // Rechenprüfung des Jahresberichts darf nie Alarm geben
+    const bad = checkYear(state, e, k, R.reportData(state, e, k, 12, true)).filter(x => !x.ok);
+    stats.jahresPruefungen++;
+    assert.deepEqual(bad, [], `${msg}: Rechenprüfung Jahr ${k}: falscher Alarm`);
+  }
   // Monate lückenlos: jeder Monat 2027–2028 genau einmal in einem Zeitraum
   const seen = ys.flatMap(y => y.months.map(m => `${m.year}-${m.month}`));
   assert.equal(new Set(seen).size, 36, `${msg}: keine Lücke, kein Monat doppelt`);
@@ -245,5 +280,5 @@ test('Zufallssimulation: 300 Jahre Abrechnung ohne Doppelzählung', () => {
     }
   }
   console.log('Abdeckung', JSON.stringify(stats));
-  assert.ok(stats.auswahl > 300 && stats.geteilt > 300 && stats.nachtGeteilt > 10 && stats.auslagen > 300 && stats.auslagenMitOffenerSonderleistung > 30 && stats.autoGeteilt > 50 && stats.minusAusgleich > 100, 'neue Fälle wirklich oft genug geprüft');
+  assert.ok(stats.auswahl > 300 && stats.geteilt > 300 && stats.nachtGeteilt > 10 && stats.auslagen > 300 && stats.auslagenMitOffenerSonderleistung > 30 && stats.autoGeteilt > 50 && stats.minusAusgleich > 100 && stats.pruefungen > 4000 && stats.jahresPruefungen > 8000, 'neue Fälle wirklich oft genug geprüft');
 });
