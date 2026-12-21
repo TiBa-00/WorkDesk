@@ -1,7 +1,7 @@
 import * as L from './logic.js';
 import * as store from './store.js';
 import * as C from './check.js';
-import { noteSuggestions, moreActions, gate } from './tools.js';
+import { noteSuggestions, moreActions, gate, alloc as closingAlloc, resetAlloc, renderAllocList } from './tools.js';
 import * as R from './reports.js';
 import * as X from './xlsx.js';
 import {
@@ -37,7 +37,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.46';
+export const APP_VERSION = '1.47';
 
 let state;
 let loadFailed = false;
@@ -240,7 +240,6 @@ const closingInfo = (e, m) => closingLinks(e, m, L.reportsFor(state.reports, e.i
 // ---------- Monatsabschluss ----------
 
 /** Ausgleichstage der gerade offenen Abrechnung (bearbeitbar, bis die Seite verlassen wird). */
-let closingAlloc = { key: '', need: -1, items: [], edited: false };
 /** Entwurf der Eingaben je Monat, damit ein Abstecher in die Tabelle nichts löscht. */
 const closingDrafts = new Map();
 
@@ -326,17 +325,6 @@ function readClosing(e, m) {
 }
 
 
-function renderAllocList(emptyOk = false) {
-  const list = document.getElementById('alloc-list');
-  if (!list) return;
-  if (emptyOk && !closingAlloc.items.length) { list.innerHTML = ''; return; }
-  list.innerHTML = closingAlloc.items.map((a, i) => `<div class="field alloc-row">
-      <input type="date" data-alloc="${i}" data-alloc-field="date" value="${esc(a.date)}">
-      <input inputmode="decimal" class="alloc-hours" data-alloc="${i}" data-alloc-field="minutes" value="${L.formatAmount(a.minutes, 60, 2)}">
-      <span class="muted">h</span><button class="del" data-action="alloc-remove" data-index="${i}" aria-label="Tag entfernen">−</button></div>`).join('')
-    || '<p class="row-text muted">Keine freien Tage gefunden. Bitte mit „+ Eigener Überstundentag“ eintragen.</p>';
-}
-
 function updateClosing(fromAllocInput = false) {
   const host = document.getElementById('closing');
   if (!host) return;
@@ -366,7 +354,7 @@ function updateClosing(fromAllocInput = false) {
   document.querySelector('#closing .over-hint')?.classList.toggle('selected', overSel);
   cap.classList.toggle('over-ok', overSel);
   section.hidden = !c.need && !c.held;
-  if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: [], edited: false };
+  if (closingAlloc.key !== c.key) resetAlloc(c.key);
   if (c.need && !fromAllocInput && (closingAlloc.need !== c.need) && !closingAlloc.edited) {
     const result = L.allocateCompensation(e, state.entries, y, mo, c.need);
     closingAlloc.items = result.items;
@@ -465,7 +453,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer, main, marked) {
     });
   }
   state.reports.push(report);
-  closingAlloc = { key: '', need: -1, items: [], edited: false };
+  resetAlloc('');
   closingDrafts.delete(`${e.id}:${monthKey(m)}`);
   viewMonth = m;
   viewer.setShare(blob, report.fileName, `${monthTitle(m)} · abgerechnet`, bytes);
@@ -845,7 +833,7 @@ const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.emp
 
 const actions = {
   ...pickActions(CTX, closingBase),
-  ...moreActions(CTX),
+  ...moreActions(CTX, allocSheet),
   ...eventActions(CTX),
   'undo': () => undo(),
   'set-paid': b => {
@@ -856,6 +844,13 @@ const actions = {
     document.getElementById('close-euro').value = L.formatAmount(L.payCents(min, closingBase(S(), e, m).wage), 100, 2);
     updateClosing();
     saveClosingDraft();
+  },
+  'paid-step': b => { // ±0,25 h neben dem Feld; passt dann kein Vorschlag mehr, ist „Eigener Wert“ gewählt
+    const { e, m } = closingPage(), base = closingBase(S(), e, m), over = document.getElementById('closing').dataset.over === '1';
+    const min = Math.max(0, Math.round((paidFromInputs(base) ?? 0) / 15) * 15 + Number(b.dataset.step));
+    if (base.limit !== null && min > base.limit && !over) return toast(`Mehr als die Monatsgrenze (${L.decimalHours(base.limit)} h) nur über „alle auszahlen“.`);
+    actions['set-paid']({ dataset: { min } });
+    if (over) { document.getElementById('closing').dataset.over = '1'; updateClosing(); saveClosingDraft(); }
   },
   'paid-mode': b => {
     const { e, m } = closingPage();
@@ -897,7 +892,7 @@ const actions = {
     const { e, m } = closingPage();
     const c = readClosing(e, m);
     if (typeof c === 'string') return;
-    if (closingAlloc.key !== c.key) closingAlloc = { key: c.key, need: -1, items: [], edited: true };
+    if (closingAlloc.key !== c.key) resetAlloc(c.key, true);
     allocSheet(e, m, c.list, closingAlloc.items, (c.held || c.need) - closingAlloc.items.reduce((s, a) => s + (a.minutes || 0), 0), it => {
       closingAlloc.items.push(it);
       closingAlloc.edited = true;
@@ -1164,7 +1159,7 @@ function onRoute(prev) {
   // Abrechnung neu geöffnet (nicht aus der eigenen Tabelle zurück): Eingaben und Tage frisch erzeugen.
   const [page, id, sub, arg] = route();
   if (page === 'a' && sub === 'abschluss' && !prev.includes(`/${id}/monat/${arg}/abschluss`)) {
-    closingAlloc = { key: '', need: -1, items: [], edited: false };
+    resetAlloc('');
     closingDrafts.delete(`${id}:${arg}`);
   }
   render();
