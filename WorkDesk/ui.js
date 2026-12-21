@@ -178,7 +178,7 @@ export function pdfParts(bytes, split, name) {
   if (!split || !bytes) return null;
   const total = pdfPageCount(bytes);
   if (total <= split.main) return null;
-  const second = name.includes('Stundenzettel') ? name.replace('Stundenzettel', split.word) : name.replace(/\.pdf$/, ` – ${split.word}.pdf`);
+  const second = name.includes('Stundenzettel') ? name.replace('Stundenzettel', split.word) : name.replace(/\.pdf$/, `_${split.word}.pdf`);
   const pdf = b => new Blob([b], { type: 'application/pdf' });
   return [{ blob: pdf(pdfPages(bytes, 1, split.main)), name }, { blob: pdf(pdfPages(bytes, split.main + 1, total)), name: second }];
 }
