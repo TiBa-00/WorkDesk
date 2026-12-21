@@ -19,7 +19,7 @@ import {
   openViewer,
   processSignature,
   section,
-  shareFile,
+  shareFile, pdfParts,
   shiftMonth,
   timeRow,
   toast,
@@ -28,14 +28,14 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
+import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.35';
+export const APP_VERSION = '1.36';
 
 let state;
 let loadFailed = false;
@@ -426,7 +426,7 @@ function pdfBuilder(jsPDF, data) {
   return overrides => {
     const doc = R.buildPDF(jsPDF, data, overrides);
     const bytes = new Uint8Array(doc.output('arraybuffer'));
-    return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, texts: doc.__texts, geom: doc.__geom };
+    return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, texts: doc.__texts, geom: doc.__geom, main: doc.__mainPages };
   };
 }
 
@@ -443,8 +443,8 @@ async function previewClosing() {
   const final = pdfBuilder(jsPDF, d);
   const first = build(null);
   const viewer = openViewer({
-    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
-    action: { label: 'Buchen & senden', onClick: (cur, ov) => { const f = final(ov); finishClosing(e, m, c, d, f.bytes, f.blob, viewer); } },
+    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts, split: splitOf(e, first.main),
+    action: { label: 'Buchen & senden', onClick: (cur, ov) => { const f = final(ov); finishClosing(e, m, c, d, f.bytes, f.blob, viewer, f.main); } },
   });
 }
 
@@ -452,14 +452,14 @@ async function previewClosing() {
  * Buchen & senden: alles ohne Warten buchen, dann sofort das Teilen-Fenster öffnen
  * (iOS erlaubt Teilen nur direkt nach dem Tippen). Das PDF wird danach im Hintergrund gespeichert.
  */
-function finishClosing(e, m, c, d, bytes, blob, viewer) {
+function finishClosing(e, m, c, d, bytes, blob, viewer, main) {
   const version = (c.last?.version || 0) + 1;
   const now = new Date().toISOString();
   const report = {
     id: L.uuid(), employerId: e.id, year: m.year, month: m.month, version, createdAt: now,
     workedMinutes: c.worked, paidMinutes: c.paid, paidCents: L.closingCents(e, c.list, c, c.wage), wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
     specialMinutes: L.monthSpecialMinutes(state, e.id, monthKey(m)), // zum Erkennen späterer Änderungen
-    allocations: c.allocations, credited: c.credited, banked: c.banked, split: c.split,
+    allocations: c.allocations, credited: c.credited, banked: c.banked, split: c.split, mainPages: main, // Seiten des Stundenzettels (fürs Teilen als zwei PDFs)
     fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
   };
   pdfCache.set(report.id, bytes);
@@ -474,8 +474,8 @@ function finishClosing(e, m, c, d, bytes, blob, viewer) {
   closingAlloc = { key: '', need: -1, items: [], edited: false };
   closingDrafts.delete(`${e.id}:${monthKey(m)}`);
   viewMonth = m;
-  viewer.setShare(blob, report.fileName, `${monthTitle(m)} · abgerechnet`);
-  shareFile(blob, report.fileName).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); }).finally(() => offerBackup(CTX)); // danach: sichern anbieten
+  viewer.setShare(blob, report.fileName, `${monthTitle(m)} · abgerechnet`, bytes);
+  shareFile(blob, report.fileName, pdfParts(bytes, splitOf(e, main), report.fileName)).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); }).finally(() => offerBackup(CTX)); // danach: sichern anbieten
   commit(`Abrechnung ${monthTitle(m)}`);
   go(`#/a/${e.id}`);
   store.set(`pdf:${report.id}`, bytes).catch(err => toast('Das PDF konnte nicht im Archiv gespeichert werden: ' + err.message, true));
@@ -513,7 +513,8 @@ function openArchived(id) {
   const report = state.reports.find(r => r.id === id);
   const bytes = pdfCache.get(id);
   if (!report || !bytes) return toast('Dieses PDF ist auf diesem Gerät nicht vorhanden.', true);
-  openViewer({ title: `${reportTitle(report, employerById(report.employerId))} · Version ${report.version}`, blob: new Blob([bytes], { type: 'application/pdf' }), fileName: report.fileName });
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  openViewer({ title: `${reportTitle(report, employerById(report.employerId))} · Version ${report.version}`, blob, fileName: report.fileName, initial: { blob, bytes, texts: [], geom: null }, split: splitOf(employerById(report.employerId), report.mainPages) });
 }
 
 // ---------- Tabellen ----------
@@ -592,22 +593,12 @@ async function openReport(e, scope, kind, period) {
       const jsPDF = await loadJsPDF();
       const build = pdfBuilder(jsPDF, data);
       const first = build(null);
-      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first, presets: state.settings.presetTexts });
+      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first, presets: state.settings.presetTexts, split: !yearly && splitOf(e, first.main) });
     } else {
       openViewer({ title: `${title} · Excel`, blob: new Blob([X.reportXlsx(data)], { type: X.XLSX_MIME }), fileName: R.reportFileName(data, 'xlsx'), sheets: X.reportSheets(data) });
     }
   } catch (err) {
     toast('Erstellen fehlgeschlagen: ' + err.message, true);
-  }
-}
-
-async function previewTemplate(key, name) {
-  try {
-    const jsPDF = await loadJsPDF();
-    const data = R.sampleData(key, name || 'Muster GmbH', state.settings.personName || 'Max Mustermann', state.settings);
-    openViewer({ title: `Vorschau ${L.TEMPLATE_INFO[key].name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${L.TEMPLATE_INFO[key].name}.pdf` });
-  } catch (err) {
-    toast('Vorschau fehlgeschlagen: ' + err.message, true);
   }
 }
 
@@ -1003,7 +994,7 @@ const actions = {
       : b.dataset.year ? { year: Number(b.dataset.year) } : null;
     openReport(e, b.dataset.scope, b.dataset.kind, period);
   },
-  'preview-template': b => previewTemplate(b.dataset.template, b.dataset.name),
+  'preview-template': b => previewTemplate(state, b.dataset.template, b.dataset.name),
   'edit-template': b => templateSheet(CTX, b.dataset.template),
   'new-employer': () => openSheet({
     title: 'Neuer Arbeitgeber', submitLabel: 'Anlegen',
