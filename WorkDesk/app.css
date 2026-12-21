@@ -541,3 +541,25 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .ledger-sum span, .ledger-sum b { font-weight: 600; }
 .ledger-sum { border-top: 1px solid var(--line, color-mix(in srgb, var(--muted) 35%, transparent)); }
 .ledger-total { border-top: 2px solid currentColor; margin-top: 8px; }
+/* Markierter Arbeitstag (nur Vorschau/App) und Tage-Auswahl in der Abrechnung */
+.grid tr.marked td { background: #e3f6e6; }
+.grid tr.marked td:first-child { box-shadow: inset 4px 0 0 #2e9d4f; }
+.mark-card .row { background: color-mix(in srgb, #2e9d4f 12%, transparent); border-radius: 12px; padding: 12px; }
+.pick-hint { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-radius: 14px; padding: 12px 14px; margin: 0 0 10px; font-size: 15px; line-height: 1.35; }
+.pick-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+.pick-legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 4px; }
+.lg-off { background: #fff1b8; } .lg-split { background: #ffe0bd; } .lg-mark { background: #c8f0cd; }
+.grid tr.pick-row { touch-action: manipulation; cursor: pointer; }
+.grid tr.pick-row.off td { background: #fff1b8; }
+.grid tr.pick-row.split td { background: #ffe0bd; }
+/* markiert + gelb/orange: abwechselnd gestreift */
+.grid tr.pick-row.off.marked td { background: repeating-linear-gradient(90deg, #c8f0cd 0 14px, #fff1b8 14px 28px); }
+.grid tr.pick-row.split.marked td { background: repeating-linear-gradient(90deg, #c8f0cd 0 14px, #ffe0bd 14px 28px); }
+.pick-tag { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; }
+.pick-tag.off { background: #f5c518; color: #5a4500; } .pick-tag.split { background: #ff9f43; color: #fff; }
+.pick-sub { display: block; font-size: 12.5px; color: #9a5b00; font-weight: 600; }
+.pick-bar { position: sticky; bottom: 0; margin: 14px -4px 0; background: var(--card); border-radius: 18px; box-shadow: 0 -4px 18px rgba(0,0,0,.12); padding: 12px 14px; display: grid; gap: 8px; z-index: 3; }
+.pick-bar .row { padding: 0; border: 0; }
+.pick-bar .btns { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.link-strong { font-weight: 600; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
