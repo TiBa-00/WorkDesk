@@ -1,6 +1,7 @@
 // Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
 import * as L from './logic.js';
-import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section, openSheet } from './ui.js';
+import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section, openSheet, loadJsPDF, openViewer, toast } from './ui.js';
+import * as R from './reports.js';
 import * as store from './store.js';
 
 const pad = n => String(n).padStart(2, '0');
@@ -481,4 +482,18 @@ export function longCheck(f, minutes) {
   f.dataset.long = String(minutes);
   return `Mehr als 15 Stunden (${L.hours(minutes)}) – Ausstempeln vergessen? Bitte Beginn und Ende prüfen. Stimmt es so, tippe noch einmal „Sichern“.`;
 }
+
+/** Vorschau einer Vorlage mit Musterdaten (Einstellungen → Vorlagen). */
+export async function previewTemplate(state, key, name) {
+  try {
+    const jsPDF = await loadJsPDF();
+    const data = R.sampleData(key, name || 'Muster GmbH', state.settings.personName || 'Max Mustermann', state.settings);
+    openViewer({ title: `Vorschau ${L.TEMPLATE_INFO[key].name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${L.TEMPLATE_INFO[key].name}.pdf` });
+  } catch (err) {
+    toast('Vorschau fehlgeschlagen: ' + err.message, true);
+  }
+}
+
+/** Schalter „Überstundenblatt als eigene PDF“: Seiten des Stundenzettels und Name der zweiten Datei (nur Monatsabrechnung). */
+export const splitOf = (e, main) => (e?.splitPdf && !e.docOnly && main ? { main, word: e.payLater ? 'Verrechnung' : 'Überstundenblatt' } : null);
 
