@@ -1,5 +1,7 @@
 import * as L from './logic.js';
 import * as store from './store.js';
+import * as C from './check.js';
+import { noteSuggestions, moreActions, gate } from './tools.js';
 import * as R from './reports.js';
 import * as X from './xlsx.js';
 import {
@@ -35,7 +37,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.43';
+export const APP_VERSION = '1.44';
 
 let state;
 let loadFailed = false;
@@ -427,6 +429,7 @@ async function previewClosing() {
   const err = checkAllocations(c, m);
   if (err) return toast(err, true);
   const d = closingData(e, m, c);
+  if (!await gate(CTX, C.checkClosing(state, e, m, c, d), previewClosing)) return;
   const jsPDF = await loadJsPDF();
   // Vorschau: Ausgleichstage blau markiert. Beim Buchen wird ohne Markierung neu erzeugt (mit allen Textänderungen).
   const build = pdfBuilder(jsPDF, { ...d, previewMarks: true });
@@ -475,6 +478,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer, main, marked) {
 /** Jahresabschluss: Vorschau (Texte änderbar), „Abschließen & senden“ archiviert das PDF als neue Version. */
 async function previewYearClosing(e, year) {
   const d = R.reportData(state, e, year, 12, true);
+  if (!await gate(CTX, C.checkYear(state, e, year, d), () => previewYearClosing(e, year))) return;
   const build = pdfBuilder(await loadJsPDF(), d);
   const first = build(null);
   const viewer = openViewer({
@@ -581,6 +585,7 @@ async function openReport(e, scope, kind, period) {
   try {
     if (kind === 'pdf') {
       if (!yearly && !done) previewOvertime(state, e, { year, month }, data); // Zwischenstand-Überstundenblatt
+      if (!await gate(CTX, yearly ? C.checkYear(state, e, year, data) : C.checkMonth(state, e, { year, month }, data), () => openReport(e, scope, kind, period))) return;
       const jsPDF = await loadJsPDF();
       const build = pdfBuilder(jsPDF, { ...data, previewMarks: true }), final = pdfBuilder(jsPDF, data); // ansehen markiert, teilen weiß
       const first = build(null);
@@ -679,14 +684,6 @@ async function handleSignatureFile(input) {
 
 // ---------- Einträge ----------
 
-function noteSuggestions(emp) {
-  // Standard-Tätigkeiten immer (zuerst, mit Stern); auf Wunsch die letzten N anderen
-  const std = emp.activities.map(a => a.title).filter(Boolean);
-  const recent = emp.suggestRecent === false ? [] : [...new Set(state.entries.filter(e => e.employerId === emp.id && e.note?.trim())
-    .sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start)).map(e => e.note.trim()))].filter(n => !std.includes(n)).slice(0, Number(emp.suggestCount) || 10);
-  return [...std.map(t => ({ t, std: true })), ...recent.map(t => ({ t }))];
-}
-
 /** Eintrag anlegen, bearbeiten oder nach „Gehen“ bestätigen. */
 function entrySheet(existing, stamp, preset = {}) {
   const emp0 = employerById(existing?.employerId || stamp?.employerId || preset.employerId) || activeEmployers()[0];
@@ -696,7 +693,7 @@ function entrySheet(existing, stamp, preset = {}) {
   if (!existing) v.eventId = stamp?.eventId || preset.eventId;
   const employers = state.employers.filter(e => !e.archived || e.id === v.employerId);
   const route = v.route || { from: 'Zuhause', stops: [], roundTrip: true, kmTenths: 0 };
-  const suggestions = noteSuggestions(emp0);
+  const suggestions = noteSuggestions(state, emp0);
 
   let body = `<div class="card">
       <label class="field"><span>Arbeitgeber</span><select name="employerId">${employers.map(e => `<option value="${e.id}" ${e.id === v.employerId ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></label>
@@ -836,6 +833,7 @@ const hostEmployer = b => employerById(b.closest('[data-employer]')?.dataset.emp
 
 const actions = {
   ...pickActions(CTX, closingBase),
+  ...moreActions(CTX),
   ...eventActions(CTX),
   'undo': () => undo(),
   'set-paid': b => {
@@ -896,18 +894,6 @@ const actions = {
     });
   },
   'alloc-remove': b => { closingAlloc.items.splice(Number(b.dataset.index), 1); closingAlloc.edited = true; renderAllocList(); updateClosing(true); },
-  'preset-add': () => openSheet({
-    title: 'Standardtext', submitLabel: 'Hinzufügen',
-    body: `<div class="card"><label class="field"><span>Text</span><input name="t" placeholder="z. B. TL Brilon" autocomplete="off"></label></div>
-      <p class="card-foot">Erscheint beim Bearbeiten eines PDFs in der Auswahl.</p>`,
-    onSubmit: f => {
-      const t = f.elements.t.value.trim();
-      if (!t) return 'Bitte einen Text eingeben.';
-      if (!state.settings.presetTexts.includes(t)) state.settings.presetTexts.push(t);
-      commit(`Standardtext „${t}“ hinzugefügt`);
-      render();
-    },
-  }),
   'preset-del': b => {
     const t = state.settings.presetTexts[Number(b.dataset.index)];
     state.settings.presetTexts = state.settings.presetTexts.filter(x => x !== t);
