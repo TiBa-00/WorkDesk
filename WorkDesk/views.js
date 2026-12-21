@@ -460,14 +460,16 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   const cols = travel ? 7 : 6;
   // Aus der Abrechnung geöffnet und weniger ausgezahlt als gearbeitet: Tage selbst wählen
   const choose = fromClosing && /\/abschluss\/waehlen$/.test(location.hash.split('?')[0]);
-  const pv = choose && !S.selectMode && !e.payLater ? pickView(S.state, e, m, closingBase(S, e, m)) : null;
+  const pv = choose && !e.payLater ? pickView(S.state, e, m, closingBase(S, e, m)) : null;
+  if (pv) S.selectMode = false; // Auswahl-Tabelle: nur Tage antippen, nichts bearbeiten
   const cv = fromClosing && !choose ? closingView(L.closingKey(e.id, m.year, m.month)) : null; // Stand der Abrechnung zum Ansehen/Bearbeiten
   if (choose && !pv) html += `<div class="pick-hint">${e.payLater ? 'Bei „Spätere Auszahlung“ geht die ganze Arbeitszeit aufs Konto – hier gibt es nichts zu wählen.'
-    : 'Tage wählen geht, wenn <b>weniger ausgezahlt</b> wird als gearbeitet. Wird mehr ausgezahlt, legst du in der Abrechnung mit „+ Eigener Überstundentag“ selbst Tage an.'}</div>`;
+    : 'In diesem Monat gibt es noch keine Arbeitstage zum Wählen.'}</div>`;
   if (cv) html += `<div class="pick-hint">So wird gerade abgerechnet. Zeile antippen zum Bearbeiten. <a class="link-strong" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss/waehlen">Tage wählen ›</a></div>
       <div class="pick-legend"><span><i class="lg-off"></i>aufs Konto</span><span><i class="lg-split"></i>aufgeteilt</span><span><i class="lg-alloc"></i>Überstundentag</span><span><i class="lg-mark"></i>markiert</span></div>`;
-  if (pv) html = html.replace(/<button class="pill-btn" data-action="toggle-select-mode">[^<]*<\/button>/, '<button class="pill-btn" data-action="pick-auto">Automatisch</button>')
-    + `<div class="pick-hint"><b>Tage für die Abrechnung wählen</b><br>Tag <b>antippen</b> = nicht abrechnen (gelb, aufs Überstundenkonto).<br>Tag <b>doppelt antippen</b> = Tag aufteilen.</div>
+  if (pv) html = html.replace(/<button class="pill-btn" data-action="toggle-select-mode">[^<]*<\/button>/, '<button class="pill-btn" data-action="pick-auto">Zurücksetzen</button>')
+      .replace(/<a class="arrow"[^>]*>[‹›]<\/a>/g, '') // kein Monatswechsel in der Auswahl
+    + `<div class="pick-hint"><b>Tage für die Abrechnung wählen</b><br>Tag <b>antippen</b> = nicht auszahlen (gelb, aufs Überstundenkonto).<br>Tag <b>doppelt antippen</b> = Tag aufteilen (orange).<br>Was auf dem Stundenzettel bleibt, wird ausgezahlt. Zeiten änderst du über „Tabelle“ in der Abrechnung.</div>
       <div class="pick-legend"><span><i class="lg-off"></i>aufs Konto</span><span><i class="lg-split"></i>aufgeteilt</span><span><i class="lg-mark"></i>markiert</span></div>`;
   const banked = pv ? [] : L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1)?.banked || [];
   let body = '';
@@ -479,7 +481,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
     const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
     if (!items.length) {
       const al = cv?.allocations.find(a => a.date === iso);
-      body += `<tr class="empty${weekend}${al ? ' cl-alloc' : ''}" ${S.selectMode ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}">${al ? `<span class="pick-sub alloc">Überstundentag ${L.decimalHours(al.minutes)} h (vom Konto)</span>` : ''}</td></tr>`;
+      body += `<tr class="empty${weekend}${al ? ' cl-alloc' : ''}" ${S.selectMode || pv ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}">${al ? `<span class="pick-sub alloc">Überstundentag ${L.decimalHours(al.minutes)} h (vom Konto)</span>` : ''}</td></tr>`;
     } else {
       const st = pv ? pv.state(iso) || 'pick-on' : null;
       const tag = st === 'off' ? '<span class="pick-tag off">Konto</span>' : st === 'split' ? '<span class="pick-tag split">geteilt</span>' : '';
@@ -494,11 +496,11 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Tag', travel)}<tbody>${body}</tbody>${tableFoot(S, e, list, 'Summe', travel)}</table></div>`;
   html += selectBar(S, list.filter(x => S.selected.has(x.id)).length);
   if (pv) { // Leiste unten: Summe auf dem Stundenzettel gegen das Ziel, Übernehmen / Abbrechen
-    const dh = L.decimalHours, okv = pv.res.minutes === pv.target;
-    return html + `<div class="pick-bar"><div class="row"><span>Auf den Stundenzettel</span><b class="${pv.res.minutes > pv.target ? 'negative' : ''}">${dh(pv.res.minutes)} h ${okv ? '<span class="ok">✓</span>' : ''}</b></div>
-      <div class="row"><span class="muted">Ziel (Auszahlung)</span><span class="muted">${dh(pv.target)} h</span></div>
-      <div class="row"><span class="muted">Aufs Überstundenkonto</span><span class="muted">${dh(pv.worked - pv.res.minutes)} h</span></div>
-      ${okv ? '' : `<p class="row-text small warn">${pv.res.minutes > pv.target ? `${dh(pv.res.minutes - pv.target)} h zu viel – noch einen Tag antippen oder aufteilen.` : `${dh(pv.target - pv.res.minutes)} h unter dem Ziel.`}</p>`}
+    const dh = L.decimalHours, r = pv.res.minutes, over = r > pv.cap;
+    return html + `<div class="pick-bar"><div class="row"><span>Wird ausgezahlt (Stundenzettel)</span><b class="${over ? 'negative' : ''}">${dh(r)} h · ${L.euro(L.payCents(r, closingBase(S, e, m).wage))}</b></div>
+      <div class="row"><span class="muted">Aufs Überstundenkonto</span><span class="muted">${dh(pv.worked - r)} h</span></div>
+      ${pv.cap < pv.worked ? `<div class="row"><span class="muted">Monatsgrenze</span><span class="muted">${dh(pv.cap)} h</span></div>` : ''}
+      ${over ? `<p class="row-text small warn">${dh(r - pv.cap)} h über der Monatsgrenze – noch einen Tag antippen oder aufteilen.</p>` : ''}
       <div class="btns"><button class="btn" data-action="pick-cancel">Abbrechen</button><button class="btn primary" data-action="pick-apply">Übernehmen</button></div></div>`;
   }
   const closed = L.reportsFor(S.state.reports, e.id, m.year, m.month).at(-1);
