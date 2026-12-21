@@ -35,7 +35,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.37';
+export const APP_VERSION = '1.38';
 
 let state;
 let loadFailed = false;
@@ -443,7 +443,7 @@ async function previewClosing() {
   const final = pdfBuilder(jsPDF, d);
   const first = build(null);
   const viewer = openViewer({
-    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts, split: splitOf(e, first.main),
+    title: `Vorschau ${monthTitle(m)}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts, favorites: e.activities.map(a => a.title), split: splitOf(e, first.main),
     action: { label: 'Buchen & senden', onClick: (cur, ov) => { const f = final(ov); finishClosing(e, m, c, d, f.bytes, f.blob, viewer, f.main); } },
   });
 }
@@ -487,7 +487,7 @@ async function previewYearClosing(e, year) {
   const build = pdfBuilder(await loadJsPDF(), d);
   const first = build(null);
   const viewer = openViewer({
-    title: `${L.yearWord(e)}abschluss ${L.period(e, year).label}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts,
+    title: `${L.yearWord(e)}abschluss ${L.period(e, year).label}`, blob: first.blob, fileName: R.reportFileName(d, 'pdf'), build, initial: first, presets: state.settings.presetTexts, favorites: e.activities.map(a => a.title),
     action: {
       label: 'Abschließen & senden',
       onClick: cur => {
@@ -593,7 +593,7 @@ async function openReport(e, scope, kind, period) {
       const jsPDF = await loadJsPDF();
       const build = pdfBuilder(jsPDF, data);
       const first = build(null);
-      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first, presets: state.settings.presetTexts, split: !yearly && splitOf(e, first.main) });
+      openViewer({ title, blob: first.blob, fileName: R.reportFileName(data, 'pdf'), build, initial: first, presets: state.settings.presetTexts, favorites: e.activities.map(a => a.title), split: !yearly && splitOf(e, first.main) });
     } else {
       openViewer({ title: `${title} · Excel`, blob: new Blob([X.reportXlsx(data)], { type: X.XLSX_MIME }), fileName: R.reportFileName(data, 'xlsx'), sheets: X.reportSheets(data) });
     }
