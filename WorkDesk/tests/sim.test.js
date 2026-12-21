@@ -9,6 +9,7 @@ function rng(seed) { // mulberry32: gut gemischt, auch bei aufeinanderfolgenden 
   return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const pad = n => String(n).padStart(2, '0');
+const stats = { minusAusgleich: 0, auswahl: 0, geteilt: 0, nachtGeteilt: 0, auslagen: 0, auslagenMitOffenerSonderleistung: 0, autoGeteilt: 0 };
 
 /** closingBase wie in views.js */
 function base(state, e, m) {
@@ -25,15 +26,18 @@ function base(state, e, m) {
 }
 
 /** readClosing + finishClosing wie in app.js (ohne Oberfläche) */
-function close(state, e, m, raw) {
+function close(state, e, m, raw, R = null) {
   const b = base(state, e, m);
   let c;
   if (e.payLater) c = { ...b, paid: 0, diff: b.worked, banked: [], split: null };
   else {
     let paid = L.floorUnit(raw, b.unit);
     if (b.limit !== null && paid > b.limit) paid = b.limit;
-    const pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid, b.unit, b.eqOf) : null;
+    let pick = paid > 0 && paid < b.worked ? L.pickPaidDays(b.list, paid, b.unit, b.eqOf) : null;
+    if (pick && R && R() < 0.5) { const own = randomSelection(b, paid, R); if (own) { pick = own; stats.auswahl++; } } // eigene Auswahl in der Tabelle
+    else if (pick?.split) stats.autoGeteilt++;
     if (pick) paid = pick.minutes;
+    if (pick) sheetCheck(b, pick, paid);
     let diff = b.worked - paid;
     const need = Math.max(0, -diff);
     if (need > 0 && need < L.ALLOC_MIN) { paid = b.worked; diff = 0; }
@@ -46,6 +50,43 @@ function close(state, e, m, raw) {
   if (c.diff) state.overtime.push({ id: L.uuid(), employerId: e.id, date: b.monthEnd, minutes: c.diff, kind: 'closing', reportKey: c.key });
   state.reports.push(report);
   return { c, report };
+}
+
+/** Zufällige eigene Auswahl wie in der Tabelle: Tage aufs Konto, evtl. ein Tag geteilt (Viertelstunden, auch „Halb“).
+ *  Wie in der App: nie mehr als das Ziel, mindestens ein Tag mit Stunden. Sonst null (dann automatisch). */
+function randomSelection(b, target, R) {
+  const days = L.selectionDays(b.list, b.eqOf);
+  for (let tries = 0; tries < 20; tries++) {
+    const off = days.filter(() => R() < 0.5).map(d => d.date);
+    const cand = days.filter(d => d.splittable && d.minutes >= 30);
+    let split = null;
+    if (cand.length && R() < 0.6) {
+      const d = cand[Math.floor(R() * cand.length)];
+      const keep = R() < 0.3 ? L.halfKeep(d.minutes) : L.roundQuarter(15 + R() * (d.minutes - 30));
+      if (keep > 0 && keep < d.minutes) split = { date: d.date, keep };
+    }
+    const res = L.selectionResult(days, { off, split });
+    if (res.minutes > 0 && res.minutes <= target) return res;
+  }
+  return null;
+}
+
+/** Stundenzettel + Überstundenblatt = gearbeitet; geteilter Tag: vorne auf den Zettel, Rest aufs Blatt, Uhrzeiten passen. */
+function sheetCheck(b, pick, paid) {
+  const { kept, banked } = L.sheetEntries(b.list, { banked: pick.bank, split: pick.split });
+  const sum = l => l.reduce((s, x) => s + L.entryMinutes(x), 0);
+  assert.equal(sum(kept) + sum(banked), sum(b.list), 'Zettel + Blatt = alle gearbeiteten Minuten');
+  assert.equal(kept.length + banked.length, b.list.length + (pick.split ? 1 : 0), 'jeder Eintrag genau einmal (geteilter Tag zweimal)');
+  const eq = l => l.reduce((s, x) => s + (x.splitPart ? L.entryMinutes(x) : b.eqOf(x)), 0);
+  assert.equal(eq(kept), paid, 'Stundenzettel = ausgezahlt (wertgleich)');
+  if (pick.split) {
+    const k = kept.find(x => x.splitPart), r = banked.find(x => x.splitPart);
+    stats.geteilt++; if (L.timeToMinutes(k.end) < L.timeToMinutes(k.start) || L.timeToMinutes(r.end) < L.timeToMinutes(r.start)) stats.nachtGeteilt++;
+    assert.equal(L.entryMinutes(k), pick.split.keep, 'geteilter Tag: Teil auf dem Zettel');
+    assert.equal(k.end, r.start, 'geteilter Tag: Rest beginnt, wo der Zettel endet');
+    assert.ok(r.note.endsWith('(aufgeteilt / Rest)'), 'geteilter Tag: Rest gekennzeichnet');
+  }
+  for (const d of pick.bank) assert.ok(!kept.some(x => x.date === d), 'Tag aufs Konto steht nicht auf dem Zettel');
 }
 
 /** Kontoauszug des Überstundenblatts (wie closingData + addOvertimePage / addSettlePage) muss aufgehen. */
@@ -63,7 +104,7 @@ function statement(state, e, r, msg) {
     const st = L.settleInfo(state, e, prefix, c);
     assert.ok(st, `${msg}: Verrechnungsblatt immer da`);
     assert.equal(st.startBalance, prevBal, `${msg}: Übertrag = Stand Ende Vormonat`);
-    const sum = st.startBalance - st.received.reduce((s, x) => s + x.special.minutes, 0) + st.payments.reduce((s, t) => s + t.minutes, 0)
+    const sum = st.startBalance - st.received.reduce((s, x) => s + x.special.minutes, 0) - st.advances.reduce((s, x) => s + x.minutes, 0) + st.payments.reduce((s, t) => s + t.minutes, 0)
       + st.others.reduce((s, t) => s + t.minutes, 0) + st.worked;
     assert.equal(sum, st.endBalance, `${msg}: Kontoauszug (später) geht auf`);
     assert.equal(st.endBalance, prevBal + state.overtime.filter(t => t.date.startsWith(prefix)).reduce((s, t) => s + t.minutes, 0), `${msg}: Neuer Stand = alle Buchungen`);
@@ -139,8 +180,9 @@ test('Zufallssimulation: 300 Jahre Abrechnung ohne Doppelzählung', () => {
       const n = Math.floor(R() * 12);
       const days = [...new Set(Array.from({ length: n }, () => 1 + Math.floor(R() * 28)))];
       for (const d of days) {
-        const start = 6 * 60 + Math.floor(R() * 16) * 15, len = 60 + Math.floor(R() * 40) * 15;
-        state.entries.push({ ...L.DEFAULT_ENTRY, id: L.uuid(), employerId: 'e', date: `${ym}-${pad(d)}`, start: L.minutesToTime(start), end: L.minutesToTime(Math.min(start + len, 23 * 60 + 45)),
+        const night = R() < 0.15; // Nachtschicht über Mitternacht
+        const start = night ? 20 * 60 + Math.floor(R() * 12) * 15 : 6 * 60 + Math.floor(R() * 16) * 15, len = 60 + Math.floor(R() * 40) * 15;
+        state.entries.push({ ...L.DEFAULT_ENTRY, id: L.uuid(), employerId: 'e', date: `${ym}-${pad(d)}`, start: L.minutesToTime(start), end: L.minutesToTime(night ? start + len : Math.min(start + len, 23 * 60 + 45)),
           breakMinutes: R() < 0.3 ? 30 : 0, note: 'x', ...(R() < 0.15 ? { wageCents: pick([1000, 2000, 2500, 3400]) } : {}) });
       }
       if (R() < 0.15) { // Sonderleistung
@@ -150,13 +192,30 @@ test('Zufallssimulation: 300 Jahre Abrechnung ohne Doppelzählung', () => {
         state.specials.push(x);
         state.overtime.push({ id: L.uuid(), employerId: 'e', date, minutes: -minutes, kind: 'special', specialId: x.id, reportKey: null });
       }
+      if (R() < 0.15) { // Auslage (vom Mitarbeiter vorgestreckt): sofort Plusstunden, auf den Takt aufgerundet
+        const date = `${ym}-${pad(1 + Math.floor(R() * 28))}`, wage = L.settingsFor(e, year, month).hourlyWageCents;
+        const amountCents = 500 + Math.floor(R() * 300) * 100, plus = L.advanceMinutes(amountCents, wage, L.unit(e));
+        assert.ok(L.payCents(plus, wage) >= amountCents && L.payCents(plus - L.unit(e), wage) < amountCents, 'Auslage: aufgerundet, aber höchstens einen Takt');
+        const x = { id: L.uuid(), employerId: 'e', date, description: 'A', amountCents, kind: 'advance', offset: true, wageCents: wage, minutes: -plus };
+        stats.auslagen++; if ([...L.specialLedger(state, e).items.values()].some(it => it.remaining)) stats.auslagenMitOffenerSonderleistung++;
+        state.specials.push(x);
+        state.overtime.push({ id: L.uuid(), employerId: 'e', date, minutes: plus, kind: 'special', specialId: x.id, reportKey: null });
+      }
       // Monatsende/Anfang nächster Monat: Lohn-Umrechnung wie beim Öffnen der App
       const next = month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`;
       L.syncWageConversions(state, `${ym}-28`);
-      const b = base(state, e, m);
-      const raw = pick([b.worked, 0, Math.floor(b.worked * R()), b.worked + Math.floor(R() * 20) * 15, b.worked + 600]);
+      // Korrektur vor dem Abrechnen (die Abrechnung rechnet immer mit dem aktuellen Stand)
       if (R() < 0.12) state.overtime.push({ id: L.uuid(), employerId: 'e', date: `${ym}-${pad(1 + Math.floor(R() * 28))}`, minutes: pick([-120, 60, 135, 300]), kind: 'correction', reportKey: null, note: 'Korrektur' });
-      const r = close(state, e, m, raw);
+      const b = base(state, e, m);
+      // „Minus ausgleichen, Rest auszahlen“: Konto im Minus, mehr gearbeitet als das Minus → gearbeitet − Minus
+      const settle = !payLater && b.before < 0 && b.worked > -b.before && R() < 0.5;
+      const raw = settle ? b.worked + b.before : pick([b.worked, 0, Math.floor(b.worked * R()), b.worked + Math.floor(R() * 20) * 15, b.worked + 600]);
+      const r = close(state, e, m, raw, R);
+      if (settle) { // nie mehr ausgezahlt als das Ziel → Konto danach nie im Minus
+        stats.minusAusgleich++;
+        assert.ok(r.c.before + r.c.diff >= 0, `Lauf ${run} ${ym}: Minus ausgleichen lässt kein Minus übrig (${r.c.before} + ${r.c.diff})`);
+        assert.ok(r.c.paid <= L.floorUnit(raw, b.unit), `Lauf ${run} ${ym}: nie mehr als gearbeitet − Minus ausgezahlt`);
+      }
       statement(state, e, r, `Lauf ${run} ${ym}`);
       L.syncWageConversions(state, next);
       assert.equal(L.syncWageConversions(state, next), false, 'Umrechnung idempotent');
@@ -185,4 +244,6 @@ test('Zufallssimulation: 300 Jahre Abrechnung ohne Doppelzählung', () => {
       }
     }
   }
+  console.log('Abdeckung', JSON.stringify(stats));
+  assert.ok(stats.auswahl > 300 && stats.geteilt > 300 && stats.nachtGeteilt > 10 && stats.auslagen > 300 && stats.auslagenMitOffenerSonderleistung > 30 && stats.autoGeteilt > 50 && stats.minusAusgleich > 100, 'neue Fälle wirklich oft genug geprüft');
 });
