@@ -525,3 +525,19 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .btn.big-pdf { margin-top: 18px; font-size: 18px; padding: 16px; }
 .ev-list > .ev-fold > summary > .grow { flex: 1; min-width: 0; }
 .pre-line { white-space: pre-line; }
+/* Jahresabrechnung in Euro: großer Stand oben, zwei Geld-Knöpfe */
+.yc-balance { display: grid; justify-items: center; gap: 2px; padding: 16px 10px 14px; margin: 4px 0 6px; border-radius: 16px; background: color-mix(in srgb, var(--muted) 10%, transparent); text-align: center; }
+.yc-balance span { color: var(--muted); font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.yc-balance b { font-size: 38px; line-height: 1.1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yc-balance small { color: var(--muted); font-size: 15px; }
+.yc-balance.pos { background: color-mix(in srgb, #1f9d5c 13%, transparent); }
+.yc-balance.pos b { color: #1f9d5c; }
+.yc-balance.neg { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.yc-balance.neg b { color: var(--danger); }
+.yc-specials { margin-top: 2px; }
+.money-pair .btn { padding: 14px 8px; font-size: 16px; }
+.stamp-box .money-btn.advance-btn { background: color-mix(in srgb, #c77700 14%, var(--card)); color: #b36b00; border-color: color-mix(in srgb, #c77700 45%, transparent); }
+.ledger-head { font-weight: 650; padding-top: 14px; }
+.ledger-sum span, .ledger-sum b { font-weight: 600; }
+.ledger-sum { border-top: 1px solid var(--line, color-mix(in srgb, var(--muted) 35%, transparent)); }
+.ledger-total { border-top: 2px solid currentColor; margin-top: 8px; }
