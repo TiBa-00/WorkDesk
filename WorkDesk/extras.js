@@ -113,34 +113,86 @@ export function bankedInfo(c) {
     `zusammen ${dh(c.worked - c.paid)} h aufs Konto`].filter(Boolean).join(' · ');
 }
 
-/** Startseite eines Arbeitgebers ohne Monatsabrechnung (z. B. ViBa): Jahreszahlen statt Monat. */
+/** Startseite eines Arbeitgebers ohne Monatsabrechnung (z. B. ViBa): Jahreszahlen statt Monat.
+ *  Vorlage „Jahr“: alles in Euro – oben groß der Stand (Plus = noch auszuzahlen, Minus = mehr erhalten als verdient). */
 export function yearCard(S, e, year) {
   const p = L.period(e, year);
   const list = S.state.entries.filter(x => x.employerId === e.id && L.inPeriod(p, x.date));
-  const r = L.earnings(e, list);
-  const sp = L.specialsIn(S.state, e.id, p), po = L.payout(r.total, sp);
+  const euroOnly = e.template === 'yearly';
+  const po = euroOnly ? L.yearAccount(S.state, e, year) : { ...L.payout(L.earnings(e, list).total, L.specialsIn(S.state, e.id, p)), earnings: L.earnings(e, list), specials: L.specialsIn(S.state, e.id, p) };
+  const r = po.earnings, sp = po.specials;
   const box = (label, value) => `<div><span>${label}</span><b>${value}</b></div>`;
-  return `<div class="year-card">
+  const stand = euroOnly ? `<div class="yc-balance ${po.due < 0 ? 'neg' : po.due > 0 ? 'pos' : ''}"><span>Stand</span><b>${L.signedEuro(po.due)}</b>
+      <small>${po.due > 0 ? 'noch auszuzahlen' : po.due < 0 ? 'mehr erhalten als verdient' : 'alles ausgeglichen'}</small></div>` : '';
+  return `${stand}<div class="year-card">
     <div class="yc-total"><span>Gesamtverdienst ${p.label}</span><b>${L.euro(r.total)}</b></div>
     <div class="yc-grid">${box('Stunden', `${L.decimalHours(r.minutes)} h`)}${box('Lohn für Stunden', L.euro(r.pay))}
       ${e.travelEnabled || r.km ? box('Kilometer', `${L.kmText(r.km)} km`) + box('Fahrtkosten', L.euro(r.travel)) : ''}
-      ${sp.length ? box('Sonderleistungen', `- ${L.euro(po.deducted)}`) + box('Auszuzahlen', L.euro(po.due)) : ''}</div>
-    <p class="yc-sub">${r.count} ${r.count === 1 ? 'Einsatz' : 'Einsätze'} · ${new Set(list.map(x => x.date)).size} Arbeitstage</p></div>`;
+      ${po.carry ? box(po.carryText, L.signedEuro(po.carry)) : ''}
+      ${sp.length ? box('Sonderleistungen', `- ${L.euro(po.deducted)}`) : ''}
+      ${po.received ? box('Geld erhalten', `- ${L.euro(po.received)}`) : ''}${po.advanced ? box('Auslagen', `+ ${L.euro(po.advanced)}`) : ''}${po.corrected ? box('Korrekturen', L.signedEuro(po.corrected)) : ''}
+      ${euroOnly || sp.length ? box('Auszuzahlen', L.euro(po.due)) : ''}</div>
+    <p class="yc-sub">${r.count} ${r.count === 1 ? 'Einsatz' : 'Einsätze'} · ${new Set(list.map(x => x.date)).size} Arbeitstage</p>
+    ${sp.length ? `<p class="yc-sub yc-specials">Sonderleistungen ${p.label}: ${sp.map(x => `${esc(x.description)} (${L.euro(x.amountCents)})`).join(', ')}</p>` : ''}</div>`;
 }
 
-/** Aufschlüsselung nach Stundenlohn / Kilometersatz (Jahrestabelle). */
-export function breakdownHtml(e, entries, specials = []) {
+/** Knöpfe unter „Kommen/Gehen“: „€ Geld erhalten …“ (Jahresabrechnung in Euro / Spätere Auszahlung) und – mit Schalter „Auslagen“ – „€ Auslage …“. */
+export function moneyButtons(e) {
+  if (e.docOnly) return '';
+  const recv = e.template === 'yearly' ? `<button class="btn money-btn" data-action="money" data-id="${e.id}" data-kind="received">€ Geld erhalten …</button>`
+    : e.payLater ? `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>` : '';
+  const adv = L.advancesOn(e) ? `<button class="btn money-btn advance-btn" data-action="money" data-id="${e.id}" data-kind="advance">€ Auslage …</button>` : '';
+  return recv && adv ? `<div class="stamp-pair money-pair">${recv}${adv}</div>` : recv + adv;
+}
+
+/** Liste „Geld erhalten & Auslagen“ eines Jahres (antippen = bearbeiten/löschen). */
+export function moneyList(S, e, year) {
+  if (e.template !== 'yearly' || e.docOnly) return '';
+  const p = L.period(e, year), list = L.moneyIn(S.state, e.id, p);
+  if (!list.length) return '';
+  return `<section><h2 class="card-title">Geld erhalten & Auslagen ${p.label}</h2><div class="card">${list.map(x => `<button class="list-row plain" data-action="money" data-id="${e.id}" data-mid="${x.id}">
+      <span class="grow">${L.shortDate(x.date)} · ${L.MONEY_KINDS[x.kind]}${x.note ? `<small class="muted block">${esc(x.note)}</small>` : ''}</span>
+      <b class="nowrap ${L.moneyEffect(x) < 0 ? 'negative' : 'ok'}">${L.signedEuro(L.moneyEffect(x))}</b><span class="chev">›</span></button>`).join('')}</div>
+    <p class="card-foot">Geld erhalten senkt „Auszuzahlen“, Auslagen erhöhen es, Korrekturen wie eingetragen. Antippen zum Ändern oder Löschen.</p></section>`;
+}
+
+/** Einstellungen bei der Jahresabrechnung in Euro: übernommener Stand, Korrekturen, aktueller Stand (statt Überstundenkonto). */
+export function euroAccountSection(S, e) {
+  const now = new Date(), key = L.periodKeyOf(e, now.getFullYear(), now.getMonth() + 1);
+  const due = L.yearAccount(S.state, e, key).due;
+  const cls = c => (c < 0 ? 'negative' : '');
+  const fixes = (S.state.money || []).filter(x => x.employerId === e.id && x.kind === 'correction').sort((a, b) => a.date.localeCompare(b.date));
+  const btn = (label, kind) => `<button class="list-row plain" data-action="money" data-id="${e.id}" data-kind="${kind}"><span class="grow">${label}</span><span class="chev">›</span></button>`;
+  return `<section id="stand"><h2 class="card-title">Stand in Euro</h2><div class="card">
+     <div class="row"><span>Übernommener Stand</span><b class="${cls(e.openingCents || 0)}">${L.signedEuro(e.openingCents || 0)}</b></div>
+     ${e.openingCentsNote ? `<div class="row"><span>Quelle</span><b>${esc(e.openingCentsNote)}</b></div>` : ''}
+     ${fixes.map(x => `<button class="list-row plain" data-action="money" data-id="${e.id}" data-mid="${x.id}"><span class="grow">${L.shortDate(x.date)}${x.date.slice(0, 4)} · ${esc(x.note || 'Korrektur')}</span><b class="nowrap ${cls(x.amountCents)}">${L.signedEuro(x.amountCents)}</b><span class="chev">›</span></button>`).join('')}
+     <div class="row"><b>Stand ${L.period(e, key).label}</b><b class="${cls(due)}">${L.signedEuro(due)}</b></div>
+     ${btn('Übernommenen Stand ändern', 'opening')}${btn('Korrektur buchen', 'correction')}${btn('Stand festlegen', 'set')}</div>
+    <p class="card-foot">Plus = ${esc(e.name)} schuldet dir noch Geld, Minus = du hast mehr bekommen als verdient. Alles in Euro, ohne Stunden. Jede Korrektur bleibt als eigene Zeile sichtbar (antippen zum Ändern oder Löschen).</p></section>`;
+}
+
+/** Aufschlüsselung nach Stundenlohn / Kilometersatz (Jahrestabelle). acct: yearAccount() bei der Jahresabrechnung in Euro. */
+export function breakdownHtml(e, entries, acct = null) {
   const r = L.earnings(e, entries);
-  if (!r.count && !specials.length) return '';
+  const specials = acct?.specials || [], money = acct?.money || [];
+  if (!r.count && !specials.length && !money.length && !acct?.carry) return '';
   const rows = [...r.wages.map(w => `<div class="row"><span>${L.decimalHours(w.minutes)} h × ${L.euro(w.wageCents)}</span><b>${L.euro(w.cents)}</b></div>`),
     ...r.rates.map(k => `<div class="row"><span>${L.kmText(k.kmTenths)} km × ${L.formatAmount(k.rateMillis, 1000, 2)} €</span><b>${L.euro(k.cents)}</b></div>`),
     `<div class="row"><b>Gesamtverdienst</b><b>${L.euro(r.total)}</b></div>`];
-  if (specials.length) { // Sonderleistungen / Sonderausgaben: bereits erhalten → abziehen
-    rows.push(...specials.map(x => `<div class="row"><span>${L.shortDate(x.date)} ${esc(x.description)}<small class="muted block">${esc(L.SPECIAL_KINDS[x.kind] || 'Sonderleistung')}</small></span><b>- ${L.euro(x.amountCents)}</b></div>`),
-      `<div class="row"><b>Auszuzahlen</b><b>${L.euro(L.payout(r.total, specials).due)}</b></div>`);
+  if (acct) { // Verrechnung in Abschnitten: Sonderleistungen, Geld erhalten, Auslagen, Korrekturen – je mit Zwischensumme
+    if (acct.carry) rows.push(`<div class="row"><span>${acct.carryText}</span><b>${L.signedEuro(acct.carry)}</b></div>`);
+    const item = (date, text, sub, amount) => `<div class="row"><span>${L.shortDate(date)} ${esc(text)}${sub ? `<small class="muted block">${esc(sub)}</small>` : ''}</span><b class="nowrap">${amount}</b></div>`;
+    const group = (title, list, sumLabel, sum) => (list.length ? `<p class="row-text ledger-head">${title}</p>${list.join('')}<div class="row ledger-sum"><span>${sumLabel}</span><b>${sum}</b></div>` : '');
+    const m = k => money.filter(x => x.kind === k);
+    rows.push(group('Sonderleistungen (bereits erhalten)', specials.map(x => item(x.date, x.description, [(L.SPECIAL_KINDS[x.kind] || '').replace(/ \(.*\)$/, ''), x.note].filter(Boolean).join(' · '), `- ${L.euro(x.amountCents)}`)), 'Summe Sonderleistungen', `- ${L.euro(acct.deducted)}`),
+      group('Geld erhalten', m('received').map(x => item(x.date, x.note || 'Geld erhalten', '', `- ${L.euro(x.amountCents)}`)), 'Summe Geld erhalten', `- ${L.euro(acct.received)}`),
+      group('Auslagen (vorgestreckt)', m('advance').map(x => item(x.date, x.note || 'Auslage', '', `+ ${L.euro(x.amountCents)}`)), 'Summe Auslagen', `+ ${L.euro(acct.advanced)}`),
+      group('Korrekturen', m('correction').map(x => item(x.date, x.note || 'Korrektur', '', L.signedEuro(x.amountCents))), 'Summe Korrekturen', L.signedEuro(acct.corrected)),
+      `<div class="row ledger-total"><b>Auszuzahlen</b><b class="${acct.due < 0 ? 'negative' : ''}">${L.euro(acct.due)}</b></div>`);
   }
   return `<section><h2 class="card-title">Aufschlüsselung</h2><div class="card">${rows.join('')}</div>
-    <p class="card-foot">${r.wages.length > 1 || r.rates.length > 1 ? 'Im Jahr gab es verschiedene Sätze; jeder steht in einer eigenen Zeile.' : 'Stunden und Kilometer mit dem jeweiligen Satz.'}</p></section>`;
+    <p class="card-foot">${r.wages.length > 1 || r.rates.length > 1 ? 'Im Jahr gab es verschiedene Sätze; jeder steht in einer eigenen Zeile.' : 'Stunden und Kilometer mit dem jeweiligen Satz.'}${acct ? ' Alles in Euro, nichts wird in Stunden umgerechnet. Ein Rest (auch ein Minus) geht ins nächste Jahr.' : ''}</p></section>`;
 }
 
 /**
@@ -164,6 +216,7 @@ export async function wipe(ctx, employerId, removeEmployer = false) {
   st.specials = st.specials.filter(x => !mine(x));
   st.running = (st.running || []).filter(x => !mine(x));
   st.events = (st.events || []).filter(x => !mine(x));
+  st.money = (st.money || []).filter(x => !mine(x));
   if (removeEmployer) st.employers = st.employers.filter(e => e.id !== employerId);
   ctx.commit(removeEmployer ? `${emp.name} gelöscht` : 'Werte gelöscht');
   ctx.purge(pdfIds);
@@ -329,6 +382,7 @@ function specialStates(st, e) {
 const nowWage = (e, x) => { const m = L.currentMonth(new Date()); return L.settingsFor(e, m.year, m.month)?.hourlyWageCents || x.wageCents; };
 function specialStatusText(e, x, items) {
   if (e.template === 'yearly') return `vom Jahresverdienst ${x.date.slice(0, 4)} abgezogen`;
+  if (L.isAdvance(x)) return 'Auslage · dem Überstundenkonto gutgeschrieben';
   if (!x.offset) return 'nicht verrechnet';
   const it = items.get(x.id);
   if (!it) return '';
@@ -339,7 +393,7 @@ function specialRow(e, x, items) {
   const it = items.get(x.id), open = e.template !== 'yearly' && x.offset && it?.remaining;
   return `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
     <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}
-      <small class="muted block">${L.euro(x.amountCents)}${x.offset && x.minutes ? ` = ${L.hours(x.minutes)}` : ''} · <span class="${open ? 'warn' : 'ok'}">${specialStatusText(e, x, items)}</span></small></span>
+      <small class="muted block">${L.euro(x.amountCents)}${x.offset && x.minutes ? ` = ${L.isAdvance(x) ? L.signedHours(-x.minutes) : L.hours(x.minutes)}` : ''} · <span class="${open ? 'warn' : 'ok'}">${specialStatusText(e, x, items)}</span></small></span>
     <span class="chev">›</span></button></div>`;
 }
 
@@ -367,13 +421,15 @@ export function specialsView(S, e, header) {
       'Gearbeitete Stunden werden der Reihe nach mit der ältesten offenen Sonderleistung verrechnet. Ist das Überstundenkonto beim Erhalt im Plus, wird sofort verrechnet.');
   }
   html += `<button class="btn" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sachleistung</button>`;
+  if (e.template !== 'yearly') html += `<button class="btn advance-line" data-action="money" data-id="${e.id}" data-kind="advance">+ Auslage (vorgestreckt)</button>`;
   const keyOf = d => L.periodKeyOf(e, Number(d.slice(0, 4)), Number(d.slice(5, 7)));
   const nowKey = L.viewKey(e, now), firstKey = Math.min(nowKey, ...list.map(x => keyOf(x.date)), ...st.entries.filter(x => x.employerId === e.id).map(x => keyOf(x.date)));
   for (let y = nowKey; y >= firstKey; y--) {
     const p = L.period(e, y);
     const yl = list.filter(x => L.inPeriod(p, x.date));
-    const sum = yl.reduce((s, x) => s + x.amountCents, 0);
-    html += `<details class="year-fold" ${y === nowKey ? 'open' : ''}><summary><b>${L.isSeason(e) ? p.name : p.label}</b><span class="muted">${yl.length ? `${yl.length} · ${L.euro(sum)}` : 'keine'}</span></summary>
+    const sp = yl.filter(x => !L.isAdvance(x)), adv = yl.filter(L.isAdvance);
+    const sum = sp.reduce((s, x) => s + x.amountCents, 0), advSum = adv.reduce((s, x) => s + x.amountCents, 0);
+    html += `<details class="year-fold" ${y === nowKey ? 'open' : ''}><summary><b>${L.isSeason(e) ? p.name : p.label}</b><span class="muted">${yl.length ? [sp.length ? `${sp.length} · ${L.euro(sum)}` : '', adv.length ? `Auslagen ${L.euro(advSum)}` : ''].filter(Boolean).join(' · ') : 'keine'}</span></summary>
       <div class="card">${yl.length ? yl.map(x => specialRow(e, x, items)).join('') : '<p class="row-text muted">Keine Einträge.</p>'}</div></details>`;
   }
   return html;
