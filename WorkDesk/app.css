@@ -589,3 +589,16 @@ table.grid tbody tr:is([data-cl="off"], [data-cl="split"]) td, table.grid tbody 
 table.grid tbody tr.empty.cl-alloc td { color: #1d2433 !important; opacity: 1; }
 .grid tr.pick-row:is(.off, .split) .pick-sub, table.grid tbody tr[data-cl="split"] .pick-sub { color: #8a4f00 !important; }
 table.grid tbody tr.empty.cl-alloc .pick-sub.alloc { color: #1d4ea8 !important; }
+/* 1.46: Kalender „Eigener Überstundentag“ */
+.cal { margin: 4px 0 10px; }
+.cal-head { font-weight: 700; text-align: center; margin: 4px 0 8px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.cal-wd { font-size: 12px; color: var(--muted); padding-bottom: 2px; }
+.cal-day { font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; aspect-ratio: 1; min-height: 38px; border: 0; border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--card)); color: var(--text); cursor: pointer; touch-action: manipulation; }
+.cal-day.grey { background: color-mix(in srgb, var(--muted) 18%, var(--card)); color: var(--muted); }
+.cal-day.busy { background: color-mix(in srgb, var(--muted) 30%, var(--card)); color: var(--muted); text-decoration: line-through; opacity: .6; }
+.cal-day.used { background: color-mix(in srgb, #3b82f6 25%, var(--card)); color: var(--muted); opacity: .7; }
+.cal-day.sel { background: var(--accent); color: #fff; opacity: 1; font-weight: 700; }
+.cal-legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.cal-l { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; }
+.cal-l.busy { background: color-mix(in srgb, var(--muted) 30%, var(--card)); } .cal-l.used { background: color-mix(in srgb, #3b82f6 25%, var(--card)); } .cal-l.grey { background: color-mix(in srgb, var(--muted) 18%, var(--card)); }
