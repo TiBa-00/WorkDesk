@@ -736,27 +736,45 @@ function splitSheet(ctx, e, day, pv) {
 export function allocSheet(e, m, list, items, open, onAdd) {
   const key = `${m.year}-${String(m.month).padStart(2, '0')}`, dh = L.decimalHours;
   const maxDay = Math.min(L.ALLOC_MAX || 780, e.allocationMaxMinutes || 480);
-  const busy = new Set(list.map(x => x.date)), used = new Set(items.map(a => a.date));
-  const hol = L.holidays(m.year, e.stateCode);
-  let free = '';
-  for (let d = 1; d <= L.daysInMonth(m.year, m.month) && !free; d++) { const iso = `${key}-${String(d).padStart(2, '0')}`; if (!busy.has(iso) && !used.has(iso)) free = iso; }
+  const worked = new Map(); list.forEach(x => worked.set(x.date, (worked.get(x.date) || 0) + L.entryMinutes(x)));
+  const used = new Set(items.map(a => a.date));
+  const hol = L.holidays(m.year, e.stateCode), n = L.daysInMonth(m.year, m.month);
+  const iso = d => `${key}-${String(d).padStart(2, '0')}`;
+  const sunday = date => L.parseDate(date).weekday === 0;
+  const special = date => (hol.has(date) ? `Feiertag (${hol.get(date)})` : sunday(date) ? 'Sonntag' : '');
+  // Vorschlag: erster freier Werktag, sonst erster freier Tag
+  const days = Array.from({ length: n }, (_, k) => iso(k + 1)).filter(d => !worked.has(d) && !used.has(d));
+  let date = days.find(d => !special(d)) || days[0] || '';
+  // Monatskalender: Arbeitstage und schon vergebene Überstundentage gesperrt, Sonn- und Feiertage grau (mit Warnung wählbar)
+  const first = (L.parseDate(iso(1)).weekday + 6) % 7;
+  let cells = '<span></span>'.repeat(first);
+  for (let d = 1; d <= n; d++) {
+    const t = iso(d), cls = worked.has(t) ? 'busy' : used.has(t) ? 'used' : special(t) ? 'grey' : '';
+    cells += `<button type="button" class="cal-day ${cls}" data-cal-day="${t}">${d}</button>`;
+  }
   let warned = '';
   const form = openSheet({
     title: 'Eigener Überstundentag', submitLabel: 'Hinzufügen',
-    body: `<div class="card"><label class="field"><span>Datum</span><input type="date" name="date" value="${free}" min="${key}-01" max="${key}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}"></label>
+    body: `<div class="card"><div class="field"><span>Datum</span><b id="cal-date"></b></div>
+        <div class="cal"><div class="cal-head">${MONTHS[m.month - 1]} ${m.year}</div>
+          <div class="cal-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<span class="cal-wd">${w}</span>`).join('')}${cells}</div>
+          <div class="cal-legend"><span><i class="cal-l busy"></i>gearbeitet</span><span><i class="cal-l used"></i>schon Überstundentag</span><span><i class="cal-l grey"></i>Sonn-/Feiertag</span></div>
+          <p class="row-text small" id="cal-info"></p></div>
+        <input type="hidden" name="date" value="${date}">
         <label class="field"><span>Stunden</span><input name="hours" inputmode="decimal" value="${open > 0 ? L.formatAmount(Math.min(open, maxDay), 60, 2) : ''}" autocomplete="off"></label>
         <div class="row"><span>Noch zu verteilen</span><b>${dh(Math.max(0, open))} h</b></div></div>
       <div class="warn-box" id="alloc-warn" hidden></div>
-      <p class="card-foot">Erscheint im Stundenzettel als „Überstundenverrechnung“ (in der Vorschau blau). Auch Tage außerhalb der Regeln (unter 2 h, über ${dh(maxDay)} h, Feiertag) sind möglich – dann kommt erst eine Warnung.</p>`,
+      <p class="card-foot">Erscheint im Stundenzettel als „Überstundenverrechnung“ (in der Vorschau blau). An Arbeitstagen geht das nicht – der Stundenzettel hat pro Tag nur eine Zeile. Sonn- und Feiertage sowie Tage außerhalb der Regeln (unter 2 h, über ${dh(maxDay)} h) sind möglich – dann kommt erst eine Warnung.</p>`,
     onSubmit: f => {
-      const date = f.elements.date.value, v = L.parseAmount(f.elements.hours.value, 60);
+      const v = L.parseAmount(f.elements.hours.value, 60);
+      date = f.elements.date.value;
       if (!date.startsWith(key)) return `Bitte einen Tag im ${MONTHS[m.month - 1]} wählen.`;
-      if (busy.has(date)) return `Am ${fmtDate(date)} hast du gearbeitet. Bitte einen freien Tag wählen.`;
+      if (worked.has(date)) return `Am ${fmtDate(date)} hast du gearbeitet. Bitte einen freien Tag wählen.`;
       if (used.has(date)) return `Der ${fmtDate(date)} ist schon ein Überstundentag.`;
       if (v === null || v <= 0) return 'Bitte die Stunden als Zahl eintragen (z. B. 6,5).';
-      const minutes = q15(v);
-      const w = [minutes < L.ALLOC_MIN ? `nur ${dh(minutes)} h – üblich sind mindestens 2 h` : '', minutes > maxDay ? `${dh(minutes)} h – mehr als die eingestellten höchstens ${dh(maxDay)} h pro Tag` : '',
-        minutes > open ? `mehr als noch zu verteilen ist (${dh(Math.max(0, open))} h)` : '', hol.has(date) ? `${fmtDate(date)} ist ein Feiertag (${hol.get(date)})` : ''].filter(Boolean);
+      const minutes = q15(v), sp = special(date);
+      const w = [sp ? `${fmtDate(date)} ist ein ${sp}` : '', minutes < L.ALLOC_MIN ? `nur ${dh(minutes)} h – üblich sind mindestens 2 h` : '', minutes > maxDay ? `${dh(minutes)} h – mehr als die eingestellten höchstens ${dh(maxDay)} h pro Tag` : '',
+        minutes > open ? `mehr als noch zu verteilen ist (${dh(Math.max(0, open))} h)` : ''].filter(Boolean);
       if (w.length && warned !== `${date}:${minutes}`) {
         warned = `${date}:${minutes}`;
         const box = form.querySelector('#alloc-warn'); box.textContent = `⚠ ${w.join('; ')}. Trotzdem so übernehmen? Dann nochmal auf „Hinzufügen“ tippen.`; box.hidden = false;
@@ -765,6 +783,26 @@ export function allocSheet(e, m, list, items, open, onAdd) {
       onAdd({ date, minutes });
     },
   });
+  const info = form.querySelector('#cal-info');
+  const show = (msg = '') => {
+    form.elements.date.value = date;
+    form.querySelectorAll('.cal-day').forEach(b => b.classList.toggle('sel', b.dataset.calDay === date));
+    const p = date && L.parseDate(date);
+    form.querySelector('#cal-date').textContent = date ? `${L.WEEKDAYS_SHORT[p.weekday]} ${fmtDate(date)}` : '–';
+    const sp = date && special(date);
+    info.textContent = msg || (sp ? `⚠ ${sp} – beim Hinzufügen kommt eine Warnung.` : '');
+    info.className = `row-text small${msg || sp ? ' warn' : ''}`;
+  };
+  form.querySelector('.cal-grid').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-cal-day]');
+    if (!b) return;
+    const t = b.dataset.calDay;
+    if (worked.has(t)) return show(`Am ${fmtDate(t)} hast du gearbeitet (${dh(worked.get(t))} h) – dafür geht kein Überstundentag, der Stundenzettel hat pro Tag nur eine Zeile.`);
+    if (used.has(t)) return show(`Der ${fmtDate(t)} ist schon ein Überstundentag.`);
+    date = t; warned = ''; form.querySelector('#alloc-warn').hidden = true;
+    show();
+  });
+  show();
 }
 
 /** Aktionen der Tabellen-Auswahl (werden in app.js zu den übrigen Aktionen gelegt). */
