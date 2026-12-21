@@ -379,7 +379,7 @@ const inCell = (t, c) => leftEdge(t) >= c.left - 0.5 && leftEdge(t) < c.right &&
  * die danach mit setShare() auf „Teilen“ umgestellt werden kann.
  * Mit `build(overrides)` lassen sich Texte im PDF ändern und leere Zellen beschriften (reiner Text, keine Neuberechnung).
  */
-export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [], split = null }) {
+export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [], split = null, favorites = [] }) {
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
     <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div>
@@ -427,7 +427,10 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     }
     const uniq = list => [...new Set(list.map(x => x.trim()).filter(Boolean))];
     col = uniq(col).filter(t => t !== header);
-    return { col, own: uniq(presets), kind: columnKind(col, header) };
+    const kind = columnKind(col, header);
+    // Textspalten (z. B. Bemerkung): dazu die Standard-Tätigkeiten des Arbeitgebers (★), ohne Doppelte
+    const fav = kind === 'text' ? uniq(favorites).filter(t => !col.includes(t)) : [];
+    return { col, fav, own: uniq(presets).filter(t => !col.includes(t) && !fav.includes(t)), kind };
   }
   // Angetipptes Feld markieren (solange das Eingabefenster offen ist) und oberhalb des Fensters zeigen.
   function markField(page, rect) {
@@ -445,7 +448,7 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   const textRect = t => ({ left: leftEdge(t) - 0.6, right: leftEdge(t) + Math.max(t.width, 4) + 0.6, top: t.y - t.size * 0.3528 * 1.05, bottom: t.y + t.size * 0.3528 * 0.3 });
 
   function textSheet({ title: sheetTitle, value, submitLabel, page, cell, mark, extra = '', onSubmit }) {
-    const { col, own, kind } = suggestions(page, cell);
+    const { col, fav, own, kind } = suggestions(page, cell);
     const opts = list => list.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
     // Uhrzeit- und Stundenspalten: Ziffernfeld statt Buchstabentastatur, bei Uhrzeiten zusätzlich das Uhrzeit-Rad.
     const numeric = kind !== 'text';
@@ -457,9 +460,10 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
     const wheel = (n, label, v) => `<div class="field"><span>${label}</span>${timePicker(n, toTimeInput(v), false)}</div>`;
     const wheels = kind === 'time' ? wheel('w1', 'Uhrzeit (Rad)', v1)
       : kind === 'range' ? wheel('w1', 'Von (Rad)', v1) + wheel('w2', 'Bis (Rad)', v2) : '';
-    const select = col.length || own.length
+    const select = col.length || fav.length || own.length
       ? `<div class="card"><label class="field"><span>Auswahl</span><select name="pick"><option value="">Text wählen …</option>
           ${col.length ? `<optgroup label="Steht schon in dieser Spalte">${opts(col)}</optgroup>` : ''}
+          ${fav.length ? `<optgroup label="★ Standard-Tätigkeiten">${opts(fav)}</optgroup>` : ''}
           ${own.length ? `<optgroup label="Meine Standardtexte">${opts(own)}</optgroup>` : ''}</select></label></div>` : '';
     markField(page, mark || cell);
     const form = openSheet({
