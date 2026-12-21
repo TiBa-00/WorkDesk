@@ -23,10 +23,10 @@ test('Abrechnungsdaten und Dateinamen', () => {
   const d = R.reportData(s, sauer, 2027, 1, false);
   assert.equal(d.entries.length, 2);
   assert.equal(d.wageCents, 1700);
-  assert.equal(R.reportFileName(d, 'pdf'), 'Sauerwald-Transporte Stundenzettel Januar 2027.pdf');
+  assert.equal(R.reportFileName(d, 'pdf'), 'Sauerwald-Transporte_Stundenzettel_Januar_2027.pdf');
   const y = R.reportData(s, viba, 2027, 1, true);
   assert.equal(y.entries[0].route.rateMillis, 300);
-  assert.equal(R.reportFileName(y, 'xlsx'), 'ViBa Grafik Jahresübersicht 2027.xlsx');
+  assert.equal(R.reportFileName(y, 'xlsx'), 'ViBa_Grafik_Jahresübersicht_2027.xlsx');
 });
 
 test('Excel-Dateien entstehen', () => {

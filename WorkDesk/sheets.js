@@ -307,7 +307,7 @@ export function templateSheet(ctx, key) {
     const settings = { ...state.settings, templateTexts: { ...state.settings.templateTexts, [key]: { title: form.elements.title.value, notes: form.elements.notes.value } } };
     const data = R.sampleData(key, 'Muster GmbH', state.settings.personName || 'Max Mustermann', settings);
     document.getElementById('sheet').close();
-    openViewer({ title: `Vorschau ${info.name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `Vorschau ${info.name}.pdf` });
+    openViewer({ title: `Vorschau ${info.name}`, blob: R.buildPDF(jsPDF, data).output('blob'), fileName: `${L.safeFileName(`Vorschau ${info.name}`)}.pdf` });
     document.getElementById('viewer').addEventListener('close', () => templateSheetWith(ctx, key, settings.templateTexts[key]), { once: true });
   };
 }
