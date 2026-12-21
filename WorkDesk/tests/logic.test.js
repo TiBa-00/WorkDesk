@@ -179,7 +179,7 @@ test('Ein Tag pro Monat darf geteilt werden: mindestens 6 h bleiben, Uhrzeit wir
   assert.ok(r.split && r.split.keep >= 360 && r.split.keep % 15 === 0);
   const { kept, banked } = L.sheetEntries(days, { ...r, banked: r.bank });
   const k = kept.find(x => x.date === r.split.date), b = banked.find(x => x.date === r.split.date);
-  assert.equal(k.end, b.start); assert.ok(b.note.endsWith('(Rest)'));
+  assert.equal(k.end, b.start); assert.ok(b.note.endsWith('(aufgeteilt / Rest)'));
   assert.equal(kept.reduce((s, x) => s + L.entryMinutes(x), 0), 2115);
   assert.equal(kept.reduce((s, x) => s + L.entryMinutes(x), 0) + banked.reduce((s, x) => s + L.entryMinutes(x), 0), 45 * 60);
   // Tage bis 6 h werden nie geteilt
@@ -381,3 +381,28 @@ test('PDF-Text: Zeichen ohne Glyphe werden ersetzt oder weggelassen', () => {
   assert.equal(L.pdfSafe('Fest 🎉 in Győr ✓'), 'Fest  in Gyor ');
 });
 
+
+test('Auslage: aufgerundet, sofort gutgeschrieben, baut offene Sonderleistungen zuerst ab', () => {
+  // 45 € ÷ 17 €/h = 2,647 h → auf Viertelstunden AUFgerundet 2,75 h; glatte Beträge bleiben glatt
+  assert.equal(L.advanceMinutes(4500, 1700, 15), 165);
+  assert.equal(L.advanceMinutes(3400, 1700, 15), 120);
+  assert.equal(L.advanceMinutes(100, 1700, 1), 4); // 3,53 min → 4 min
+  assert.equal(L.advanceMinutes(100, 0, 15), null);
+  // Sonderleistung 300 € zu 17 €/h = 17,5 h offen; Auslage 45 € = +2,75 h baut davon ab
+  const e = { id: 'E', openingOvertimeMinutes: 0, template: 'sauerwald' };
+  const st = {
+    specials: [{ id: 'tab', employerId: 'E', date: '2026-12-02', offset: true, minutes: 1050, kind: 'goods', amountCents: 30000 },
+      { id: 'die', employerId: 'E', date: '2026-12-10', offset: true, minutes: -165, kind: 'advance', amountCents: 4500 }],
+    overtime: [{ employerId: 'E', date: '2026-12-02', minutes: -1050, specialId: 'tab' }, { employerId: 'E', date: '2026-12-10', minutes: 165, specialId: 'die' }], reports: [], entries: [],
+  };
+  const r = L.specialLedger(st, e);
+  assert.equal(r.items.get('tab').remaining, 1050 - 165);
+  assert.equal(r.items.has('die'), false); // Auslage ist keine offene Schuld
+  assert.equal(r.balance, -885);
+  assert.equal(L.overtimeBalance(e, st.overtime), -885);
+  // Jahresübersicht: Auslage nicht bei den Sonderleistungen, sondern eigene Liste
+  const ys = L.yearSpecialsReport(st, e, 2026), ya = L.yearAdvancesReport(st, e, 2026);
+  assert.deepEqual(ys.map(x => x.special.id), ['tab']);
+  assert.deepEqual(ya.map(x => x.id), ['die']);
+  assert.equal(L.specialSignedCents(st.specials[1]), -4500);
+});
