@@ -27,15 +27,15 @@ import {
   wireTimePickers,
   setTimePicker,
 } from './ui.js';
-import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, templateSheet } from './sheets.js';
-import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
+import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, moneySheet, templateSheet } from './sheets.js';
+import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.40';
+export const APP_VERSION = '1.41';
 
 let state;
 let loadFailed = false;
@@ -189,7 +189,6 @@ function viewEmployer(e) {
       <button class="btn primary big" data-action="stamp-out">Gehen</button>
       <button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`;
   } else {
-    // Standard-Beginn eingestellt: direkt „Gehen“ (Beginn aus den Einstellungen bis jetzt)
     // Standard-Beginn eingestellt: „Kommen“ und „Gehen“ nebeneinander; nur „Gehen“ = Beginn aus den Einstellungen
     stamp = e.defaultStart ? `<div class="stamp-pair"><button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button><button class="btn primary big" data-action="quick-out" data-id="${e.id}">Gehen</button></div><p class="row-text small muted center">Nur „Gehen“: Beginn ${e.defaultStart} Uhr (Einstellung), Ende jetzt – vor dem Sichern änderbar</p>`
       : `<button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
@@ -197,7 +196,7 @@ function viewEmployer(e) {
   const todays = state.entries.filter(x => x.employerId === e.id && x.date === L.dateKey(new Date()));
   if (todays.length) stamp += todays.map(x => `<button class="list-row plain today-row" data-action="edit-entry" data-id="${x.id}"><span class="grow">Heute: <b>${L.shortTime(x.start)}–${L.shortTime(x.end)}</b> ${esc(x.note || '')}</span><span class="chev">›</span></button>`).join('');
   stamp += `<button class="btn" data-action="new-entry" data-id="${e.id}">Manuell eintragen</button>`;
-  if (e.payLater) stamp += `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>`;
+  stamp += moneyButtons(e);
   if (e.docOnly) return html + docEmployer(S(), e, stamp, r); // nur Dokumentation: Events statt Abrechnung
   html += section('Zeiterfassung', `<div class="stamp-box">${stamp}</div>`);
 
@@ -926,6 +925,7 @@ const actions = {
     go(b.getAttribute('href'));
   },
   'payment-new': b => paymentSheet(CTX, employerById(b.dataset.id)),
+  money: b => moneySheet(CTX, employerById(b.dataset.id), b.dataset.kind, b.dataset.mid),
   'payment-del': b => {
     const t = state.overtime.find(x => x.id === b.dataset.id);
     if (!t || !confirm(`Zahlung vom ${fmtDate(t.date)} über ${L.euro(t.amountCents || 0)} löschen? Die Stunden kommen wieder aufs Konto.`)) return;
