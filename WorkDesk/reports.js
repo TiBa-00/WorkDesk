@@ -282,9 +282,7 @@ function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6
 }
 
 /** Dauerhinweis unten auf jedem Überstundenblatt: warum aus Euro-Beträgen glatte Stunden werden. */
-const roundingNote = d => (L.unit(d.employer) === 15
-  ? 'Hinweis: Alle Stundenwerte sind auf Viertelstunden (15 Minuten) gerundet. Euro-Beträge (Sonderleistungen, erhaltenes Geld, Umrechnung bei neuem Stundenlohn) werden dafür in Stunden umgerechnet und immer zugunsten des Mitarbeiters auf die Viertelstunde gerundet – deshalb ergibt z. B. ein Betrag von 222,00 € eine glatte Stundenzahl.'
-  : 'Hinweis: Alle Stundenwerte sind auf volle Minuten gerundet. Euro-Beträge (Sonderleistungen, erhaltenes Geld, Umrechnung bei neuem Stundenlohn) werden dafür in Stunden umgerechnet und immer zugunsten des Mitarbeiters gerundet.');
+const roundingNote = d => `Hinweis: Alle Stunden sind auf ${L.unit(d.employer) === 15 ? 'Viertelstunden' : 'volle Minuten'} gerundet. Euro-Beträge werden in Stunden umgerechnet und immer zugunsten des Mitarbeiters gerundet.`;
 
 /** Kopf der Überstunden-Seiten: Titel links, rechts Stundenlohn und neuer Stand (klein). */
 function otHeader(doc, d, title, sub, right) {
