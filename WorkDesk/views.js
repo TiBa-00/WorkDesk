@@ -22,7 +22,7 @@ import {
   shiftMonth,
   hoursMeter,
 } from './ui.js';
-import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection } from './extras.js';
+import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -95,7 +95,6 @@ export function viewClosing(S, e, m) {
        ${b.limit !== null ? chip(b.limit, 'Bis zur Grenze') : ''}
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
        <button class="chip plain accent-chip" data-action="custom-paid">Eigener Wert …</button></div>
-     ${b.before < 0 ? `<button class="btn" data-action="set-paid" data-min="0">Nichts auszahlen, Minus ausgleichen</button>` : ''}
      ${over ? `<button class="over-hint" data-action="pay-over-limit" data-min="${L.floorUnit(b.worked, b.unit)}">⚠ Über der Grenze (${dh(L.floorUnit(b.worked, b.unit))} h) · <u>alle auszahlen</u></button>` : ''}
      <p class="row-text warn small" id="close-capped" hidden></p>
      <div class="row"><span>Ausgezahlt</span><b id="close-amount">–</b></div>
@@ -113,7 +112,7 @@ export function viewClosing(S, e, m) {
       <p class="card-foot">Vorschlag nach Priorität Samstag, Freitag, Montag, Donnerstag, Dienstag, Mittwoch, Sonntag, nur an freien Tagen${e.allocationOnHolidays ? '' : ', ohne Feiertage'}, je Tag 2 bis ${dh(Math.min(780, e.allocationMaxMinutes || 480))} h in Viertelstunden, zufällig ungleich verteilt („Neu verteilen“ würfelt neu). Im Stundenzettel stehen sie als „Überstundenverrechnung“, ohne Uhrzeit.</p></section>`;
 
   html += section('Sonderleistungen in diesem Monat',
-    (specials.map(x => `<div class="row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button><span class="grow">${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="negative nowrap">-${L.hours(x.minutes)}</span></div>`).join('')
+    (specials.map(x => `<div class="row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button><span class="grow">${L.isAdvance(x) ? 'Auslage: ' : ''}${esc(x.description)} · ${L.euro(x.amountCents)}</span><span class="${L.isAdvance(x) ? 'ok' : 'negative'} nowrap">${L.signedHours(-x.minutes)}</span></div>`).join('')
       || '<p class="row-text muted">Keine.</p>')
     + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}" data-date="${monthKey(m)}-${String(Math.min(new Date().getDate(), L.daysInMonth(m.year, m.month))).padStart(2, '0')}">+ Sonderleistung erfassen</button>`,
     'Bereits mit dem Überstundenkonto verrechnet. Sie erscheinen auf dem Überstunden-Blatt für deinen Chef.');
@@ -226,7 +225,10 @@ export function viewEmployerSettings(S, e) {
 
   html += takt + begin;
   html += reminderSection(e, toggle, selectField, section);
-  html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
+  if (!e.docOnly) html += section('Auslagen', toggle('advancesEnabled', 'Auslagen', L.advancesOn(e)), e.template === 'yearly'
+    ? 'An: Neben „€ Geld erhalten“ erscheint der Knopf „€ Auslage …“. Damit trägst du Geld ein, das du vorgestreckt oder bezahlt hast – es erhöht „Auszuzahlen“ und steht mit Notiz in der Jahresübersicht.'
+    : 'An: Auf der Startseite erscheint der Knopf „€ Auslage …“. Vorgestrecktes Geld wird sofort in Stunden umgerechnet (auf Viertelstunden aufgerundet, zu deinen Gunsten) und dem Überstundenkonto gutgeschrieben – offene Sonderleistungen werden zuerst damit abgebaut. Auch ohne Schalter kannst du Auslagen unter „Sonderleistungen“ eintragen.');
+  if (e.template !== 'yearly') html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
     'Für Arbeitgeber, die nicht sofort oder nicht den genauen Betrag zahlen (z. B. bar, später). Beim Abrechnen geht die ganze Arbeitszeit aufs Konto, als wäre noch nichts bezahlt. Unter „Zeiterfassung“ erscheint dann der Knopf „€ Geld erhalten“: Betrag eintragen, er wird in Stunden umgerechnet und vom Konto abgezogen.');
 
   html += section('Stundenlohn, Grenze, Kilometersatz',
@@ -237,12 +239,14 @@ export function viewEmployerSettings(S, e) {
 
   html += acts;
 
-  html += section('Überstundenverrechnung',
+  // Jahresabrechnung in Euro (z. B. ViBa): kein Überstundenkonto, keine Ausgleichstage – Stand in Euro
+  if (e.template === 'yearly') html += euroAccountSection(S, e);
+  else html += section('Überstundenverrechnung',
     `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600, 780].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
     + toggle('allocationOnHolidays', 'Auch an Feiertagen', e.allocationOnHolidays),
     'Gilt, wenn bei der Abrechnung mehr ausgezahlt als gearbeitet wird. Jeder Tag bekommt mindestens 2 und höchstens 13 Stunden. Feiertage nach Bundesland in den Stammdaten.');
 
-  html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
+  if (e.template !== 'yearly') html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
      ${row('Übernommene Überstunden', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
      ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
      ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
@@ -487,6 +491,10 @@ export function viewYearTable(S, e, year) {
   if (e.template !== 'yearly') html += yearSummaryTable(S, e, year);
   const ys = L.yearSpecialsReport(S.state, e, year);
   if (ys.length) html += `<h2 class="card-title">Sonderleistungen ${p.label}</h2><div class="card">${ys.map(r => `<div class="row"><span>${fmtDate(r.special.date)} · ${esc(r.special.description)}${r.carried ? ' <small class="muted">(Vorjahr)</small>' : ''}<small class="muted block">${L.euro(r.special.amountCents)}${r.special.offset ? ` = ${L.hours(r.special.minutes)}` : ''}</small></span><b class="${r.remaining ? 'negative' : ''} small">${L.specialStatus(r)}</b></div>`).join('')}</div>`;
+  const ya = L.yearAdvancesReport(S.state, e, year);
+  if (ya.length) html += `<h2 class="card-title">Auslagen ${p.label}</h2><div class="card">${ya.map(x => `<button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}<small class="muted block">${L.euro(x.amountCents)}${x.note ? ` · ${esc(x.note)}` : ''}</small></span><b class="ok nowrap">${L.signedHours(-x.minutes)}</b><span class="chev">›</span></button>`).join('')}
+    <div class="row ledger-total"><b>Summe Auslagen</b><b class="nowrap">${L.euro(ya.reduce((s, x) => s + x.amountCents, 0))} · ${L.signedHours(-ya.reduce((s, x) => s + x.minutes, 0))}</b></div></div>
+    <p class="card-foot">Vom Mitarbeiter vorgestreckt, sofort dem Überstundenkonto gutgeschrieben (auf Viertelstunden aufgerundet).</p>`;
   html += `<h2 class="card-title">Einsätze</h2>`;
   const cols = (travel ? 7 : 6) + (S.selectMode ? 1 : 0);
   let body = '';
@@ -503,7 +511,7 @@ export function viewYearTable(S, e, year) {
   }
   html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Datum', travel)}<tbody>${body}</tbody>${tableFoot(S, e, all, `${p.name} · ${all.length} Einsätze`, travel)}</table></div>`;
   html += selectBar(S, all.filter(x => S.selected.has(x.id)).length);
-  if (!e.monthlyReportRequired || travel) html += breakdownHtml(e, all, e.template === 'yearly' ? L.specialsIn(S.state, e.id, p) : []);
+  if (!e.monthlyReportRequired || travel) html += breakdownHtml(e, all, e.template === 'yearly' ? L.yearAccount(S.state, e, year) : null);
   html += `<p class="card-foot">${S.selectMode ? 'Zeilen antippen, um sie auszuwählen.' : `Zeile antippen zum Bearbeiten. Monatsnamen antippen für die Monatstabelle.${travel ? ' Gesamt € = Lohn + Fahrtkosten des Tages.' : ''}`}</p>`;
   html += `<div class="btn-row"><button class="btn primary" data-action="report" data-scope="year" data-kind="pdf" data-year="${year}">PDF ansehen</button>
     <button class="btn" data-action="report" data-scope="year" data-kind="xlsx" data-year="${year}">Excel ansehen</button></div>`;
@@ -513,6 +521,7 @@ export function viewYearTable(S, e, year) {
 /** Zahlungseingänge („Geld erhalten“) auf der Arbeitgeberseite – nur aus Monaten, die noch nicht abgerechnet sind
  *  (danach stehen sie in der Abrechnungs-PDF und würden die Übersicht übers Jahr nur füllen). */
 export function paymentsSection(S, e, year) {
+  if (e.template === 'yearly') return moneyList(S, e, year);
   const p = L.period(e, year);
   // abgerechnet = es gibt eine Abrechnung dieses Monats, die NACH der Zahlung erstellt wurde (die Zahlung steht also in der PDF);
   // später eingetragene Zahlungen bleiben sichtbar, bis neu abgerechnet wird
