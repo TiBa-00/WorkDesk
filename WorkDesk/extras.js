@@ -622,31 +622,41 @@ function pickInfo(c) {
 }
 
 /**
- * Tabelle in der Abrechnung: Zustand für die Ansicht (null = keine Auswahl möglich, z. B. alles ausgezahlt).
- * Ergebnis: { key, target, days, draft, res, state(date) → 'off' | 'split' | '' }.
+ * Tabelle in der Abrechnung („Tage in der Tabelle wählen“): nur antippen (aufs Konto) und doppelt antippen (aufteilen).
+ * Geht bei jeder Wahl in der Abrechnung; was auf dem Stundenzettel bleibt, wird ausgezahlt – höchstens bis zur Monatsgrenze.
+ * Start: eigene Auswahl, sonst die Tage der gerade gewählten Auszahlung. null = nichts zu wählen (Spätere Auszahlung, keine Arbeit).
+ * Ergebnis: { key, target (Ziel aus der Abrechnung oder null), cap, worked, unit, days, draft, res, state(date) → 'off' | 'split' | '' }.
  */
 export function pickView(state, e, m, b) {
   const key = L.closingKey(e.id, m.year, m.month), info = closingInfo.get(key);
-  if (!info || !(info.target > 0 && info.target < info.worked)) { pickDraft = null; return null; }
-  const days = pickDays(b);
+  const days = info && !e.payLater ? pickDays(b) : [];
+  if (!days.length) { pickDraft = null; return null; }
+  const cap = info.limit === null || info.limit === undefined || info.target > info.limit ? info.worked : Math.min(info.worked, info.limit);
+  const goal = info.target > 0 && info.target < info.worked ? info.target : null;
   const own = closingPicks.get(key) || null;
-  // Entwurf neu, wenn Monat, Ziel oder die übernommene Auswahl (from) sich geändert haben – z. B. verworfen, weil der Betrag geändert wurde
-  if (!pickDraft || pickDraft.key !== key || pickDraft.target !== info.target || pickDraft.from !== own) {
-    const auto = L.pickPaidDays(b.list, info.target, b.unit, b.eqOf);
-    pickDraft = own?.target === info.target ? { key, target: info.target, from: own, off: [...own.off], split: own.split && { ...own.split } }
-      : { key, target: info.target, from: own, off: auto.bank, split: auto.split };
+  // Entwurf neu, wenn Monat, Auszahlung oder die übernommene Auswahl (from) sich geändert haben
+  if (!pickDraft || pickDraft.key !== key || pickDraft.base !== info.target || pickDraft.from !== own) {
+    let start;
+    if (own?.target === info.target) start = { off: [...own.off], split: own.split && { ...own.split } };
+    else if (goal) { const auto = L.pickPaidDays(b.list, goal, b.unit, b.eqOf); start = { off: auto.bank, split: auto.split }; }
+    else start = { off: info.target === 0 ? days.map(d => d.date) : [], split: null }; // „Nichts auszahlen“: alle gelb, sonst alle abrechnen
+    pickDraft = { key, base: info.target, from: own, ...start };
   }
   const res = pickResult(days, pickDraft);
-  return { key, target: info.target, worked: info.worked, days, draft: pickDraft, res,
+  return { key, target: goal, cap, worked: info.worked, limit: info.limit, unit: b.unit, days, draft: pickDraft, res,
     state: date => (pickDraft.split?.date === date ? 'split' : pickDraft.off.includes(date) ? 'off' : '') };
 }
+/** Auszahlung aus der Tabellen-Auswahl, die die Abrechnung beim nächsten Anzeigen übernimmt. */
+const pickedPaid = new Map();
+export const takePickedPaid = key => { const v = pickedPaid.get(key); pickedPaid.delete(key); return v; };
 
 /** Fenster „Tag aufteilen“: Halb, ganz abrechnen, ganz aufs Konto, passend zum Ziel, eigene Eingabe (auf Viertelstunden gerundet). */
 function splitSheet(ctx, e, day, pv) {
   const total = day.minutes, x = day.list[0], dh = L.decimalHours;
   const maxDay = Math.min(L.ALLOC_MAX || 780, e.allocationMaxMinutes || 480);
   const others = pickResult(pv.days, { ...pv.draft, off: pv.draft.off.filter(d => d !== day.date).concat(day.date), split: pv.draft.split?.date === day.date ? null : pv.draft.split });
-  const fitKeep = Math.max(0, Math.min(total, Math.floor((pv.target - others.minutes) / 15) * 15));
+  const goal = pv.target ?? (pv.cap < pv.worked ? pv.cap : null); // „Passend“: Ziel aus der Abrechnung bzw. Monatsgrenze
+  const fitKeep = goal === null ? 0 : Math.max(0, Math.min(total, Math.floor((goal - others.minutes) / 15) * 15));
   const cur = pv.draft.split?.date === day.date ? pv.draft.split.keep : pv.draft.off.includes(day.date) ? 0 : total;
   let mode = 'keep', warned = '';
   const p = L.parseDate(day.date);
@@ -657,7 +667,7 @@ function splitSheet(ctx, e, day, pv) {
       <div class="card"><div class="segmented"><button type="button" class="selected" data-split-mode="keep">Eingabe = abrechnen</button><button type="button" data-split-mode="bank">Eingabe = aufs Konto</button></div>
         <label class="field"><span><b id="split-label">Davon abrechnen (Stundenzettel)</b></span><input name="hours" inputmode="decimal" value="${L.formatAmount(cur, 60, 2)}" autocomplete="off"></label>
         <div class="chips small"><button type="button" class="chip plain" data-split-set="half">Halb</button><button type="button" class="chip plain" data-split-set="${total}">Ganz abrechnen</button>
-          <button type="button" class="chip plain" data-split-set="0">Ganz aufs Konto</button>${fitKeep > 0 && fitKeep < total ? `<button type="button" class="chip plain" data-split-set="${fitKeep}">Passend zum Ziel: ${dh(fitKeep)} h</button>` : ''}</div>
+          <button type="button" class="chip plain" data-split-set="0">Ganz aufs Konto</button>${fitKeep > 0 && fitKeep < total ? `<button type="button" class="chip plain" data-split-set="${fitKeep}">Passend ${pv.target === null ? 'zur Grenze' : 'zum Ziel'}: ${dh(fitKeep)} h</button>` : ''}</div>
         <p class="row-text small muted" id="split-round"></p>
         <div class="row"><span>Auf den Stundenzettel</span><b id="split-keep">–</b></div>
         <div class="row"><span>Aufs Überstundenkonto</span><b id="split-bank">–</b></div></div>
@@ -791,10 +801,17 @@ export function pickActions(ctx, closingBase) {
     'pick-apply': () => {
       const { e, m, pv } = view();
       if (!pv) return;
-      if (!pv.res.minutes) { toast('Mindestens ein Tag muss abgerechnet werden. Soll gar nichts ausgezahlt werden, wähle in der Abrechnung „Nichts auszahlen“.'); return; }
-      if (pv.res.minutes > pv.target) { toast(`Auf dem Stundenzettel sind ${L.decimalHours(pv.res.minutes)} h – mehr als die Auszahlung (${L.decimalHours(pv.target)} h). Bitte noch einen Tag antippen.`); return; }
-      if (pv.res.minutes < pv.target && !confirm(`Auf dem Stundenzettel sind nur ${L.decimalHours(pv.res.minutes)} h, ausgezahlt werden sollten ${L.decimalHours(pv.target)} h.\n\nSo übernehmen? Dann werden ${L.decimalHours(pv.res.minutes)} h ausgezahlt.`)) return;
-      closingPicks.set(pv.key, { target: pv.target, off: [...pv.draft.off], split: pv.draft.split && { ...pv.draft.split } });
+      const r = pv.res.minutes, dh = L.decimalHours;
+      if (r > pv.cap) { toast(`Auf dem Stundenzettel sind ${dh(r)} h – mehr als die Monatsgrenze (${dh(pv.cap)} h). Bitte noch einen Tag antippen oder aufteilen.`); return; }
+      // Was auf dem Stundenzettel bleibt, wird ausgezahlt. Alles gelb = „Nichts auszahlen“, nichts gelb = alles abrechnen.
+      const paid = L.floorUnit(r, pv.unit), none = !pv.draft.off.length && !pv.draft.split;
+      if (none && pv.draft.base >= pv.worked) { // nichts gelb: gewählte Auszahlung (z. B. bis zur Grenze) bleibt
+        closingPicks.delete(pv.key); pickDraft = null;
+        location.hash = `#/a/${e.id}/abschluss/${m.year}-${String(m.month).padStart(2, '0')}`; return;
+      }
+      if (!r || none) closingPicks.delete(pv.key);
+      else closingPicks.set(pv.key, { target: paid, off: [...pv.draft.off], split: pv.draft.split && { ...pv.draft.split } });
+      pickedPaid.set(pv.key, { paid: r ? paid : 0, over: pv.limit !== null && pv.limit !== undefined && paid > pv.limit });
       pickDraft = null;
       location.hash = `#/a/${e.id}/abschluss/${m.year}-${String(m.month).padStart(2, '0')}`;
     },
