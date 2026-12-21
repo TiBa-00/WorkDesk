@@ -542,9 +542,6 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .ledger-sum { border-top: 1px solid var(--line, color-mix(in srgb, var(--muted) 35%, transparent)); }
 .ledger-total { border-top: 2px solid currentColor; margin-top: 8px; }
 /* Markierter Arbeitstag (nur Vorschau/App) und Tage-Auswahl in der Abrechnung */
-.grid tr.marked td { background: #e3f6e6; }
-.grid tr.marked td:first-child { box-shadow: inset 4px 0 0 #2e9d4f; }
-.mark-card .row { background: color-mix(in srgb, #2e9d4f 12%, transparent); border-radius: 12px; padding: 12px; }
 .pick-hint { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-radius: 14px; padding: 12px 14px; margin: 0 0 10px; font-size: 15px; line-height: 1.35; }
 .pick-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin: 0 0 10px; }
 .pick-legend i { display: inline-block; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px; margin-right: 4px; }
@@ -563,3 +560,26 @@ button.redo-link { background: none; border: 0; width: 100%; font: inherit; curs
 .pick-bar .btns { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
 .link-strong { font-weight: 600; }
 button.link { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; cursor: pointer; }
+
+/* 1.44: Markierung in allen Tabellen (stärker als die blaue Eintragszeile), Stand der Abrechnung in der normalen Tabelle */
+table.grid tbody tr.marked td { background: color-mix(in srgb, #2e9d4f 18%, var(--card)); }
+table.grid tbody tr.marked td:first-child { box-shadow: inset 4px 0 0 #2e9d4f; }
+table.grid tbody tr[data-cl="off"] td { background: #fff1b8; }
+table.grid tbody tr[data-cl="split"] td { background: #ffe0bd; }
+table.grid tbody tr[data-cl="off"].marked td { background: repeating-linear-gradient(90deg, #c8f0cd 0 14px, #fff1b8 14px 28px); }
+table.grid tbody tr[data-cl="split"].marked td { background: repeating-linear-gradient(90deg, #c8f0cd 0 14px, #ffe0bd 14px 28px); }
+table.grid tbody tr.empty.cl-alloc td { background: #d6e6ff; }
+.pick-sub.alloc { color: #2459b8; display: inline; }
+.lg-alloc { background: #c8defe; }
+/* Schalter „Arbeitstag markieren“: mehr Luft */
+.mark-card { margin: 22px 0 18px; padding: 8px; }
+.mark-card .row { background: color-mix(in srgb, #2e9d4f 12%, transparent); border-radius: 12px; padding: 16px 14px; gap: 16px; align-items: center; border: 0; }
+.mark-card .row small { margin-top: 6px; line-height: 1.4; }
+.chips .pick-chip { text-decoration: none; border-style: dashed; }
+/* Rechenprüfung: kurze Meldung unten in der Vorschau */
+.check-pill { position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 1000; background: rgba(32, 33, 36, .94); color: #fff;
+  border-radius: 999px; padding: 14px 22px; font-size: 16px; font-weight: 600; white-space: nowrap; box-shadow: 0 8px 26px rgba(0, 0, 0, .28); transition: opacity .4s; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis; }
+.check-pill b { color: #4ade80; margin-right: 6px; }
+.check-pill.gone { opacity: 0; }
+.check-actions .btn { width: 100%; }
+.check-ok summary { list-style: none; cursor: pointer; }
