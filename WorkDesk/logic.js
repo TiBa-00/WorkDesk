@@ -13,6 +13,7 @@ export const DEFAULT_EMPLOYER = {
   monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '', quarterHours: true, suggestRecent: true, suggestCount: 10,
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
+  openingCents: 0, openingCentsNote: '', advancesEnabled: null, // null = automatisch (an bei Jahresabrechnung in Euro) // Jahresabrechnung in Euro: übernommener Stand (Plus = sie schuldet dir)
   template: 'monthly', signEmployee: true, signEmployer: true, autoSign: false,
   allocationMaxMinutes: 480, allocationOnHolidays: false,
   monthSettings: [], activities: [], seasonStart: 1,
@@ -104,6 +105,7 @@ function normalizeEmployer(e) {
   // Saison: Startmonat des Jahresberichts. Skiverleih/Liftstation einmalig auf November voreingestellt (Saison Nov–Okt).
   if (e.seasonStart === undefined && /ski|lift/i.test(e.name || '')) out.seasonStart = 11;
   out.seasonStart = Math.min(12, Math.max(1, Math.round(Number(out.seasonStart)) || 1));
+  out.advancesEnabled = typeof out.advancesEnabled === 'boolean' ? out.advancesEnabled : null;
   out.payReminderWeeks = [0, 2, 4, 6, 8, 12].includes(Number(out.payReminderWeeks)) ? Number(out.payReminderWeeks) : 4;
   out.id = typeof e.id === 'string' && e.id ? e.id : uuid();
   out.monthSettings = (Array.isArray(e.monthSettings) ? e.monthSettings : [])
@@ -133,6 +135,9 @@ export function normalizeData(raw = {}) {
     specials: list(raw.specials).filter(x => typeof x.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date))
       .map(x => ({ id: x.id || uuid(), employerId: x.employerId, date: x.date, description: x.description || '', amountCents: x.amountCents || 0,
         kind: x.kind || 'goods', offset: x.offset !== false, minutes: x.minutes || 0, wageCents: x.wageCents || 0, note: x.note || '', createdAt: x.createdAt || null })),
+    // Jahresabrechnung in Euro (z. B. ViBa): Geld erhalten (senkt „Auszuzahlen“) und Auslagen (erhöhen es), je mit Notiz
+    money: list(raw.money).filter(x => typeof x.employerId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && Number.isFinite(x.amountCents) && MONEY_KINDS[x.kind])
+      .map(x => ({ id: x.id || uuid(), employerId: x.employerId, date: x.date, kind: x.kind, amountCents: x.amountCents, note: x.note || '', createdAt: x.createdAt || null })),
     // Dokumentation: Events mit Zahlungen (Geld bekommen); Einträge verweisen über eventId darauf
     events: list(raw.events).filter(ev => typeof ev.employerId === 'string')
       .map(ev => ({ id: ev.id || uuid(), employerId: ev.employerId, name: String(ev.name || 'Event'), closed: !!ev.closed, closedAt: ev.closedAt || null,
@@ -166,7 +171,7 @@ export function normalizeState(raw) {
 export function backupData(state) {
   return JSON.parse(JSON.stringify({
     employers: state.employers, entries: state.entries, overtime: state.overtime, reports: state.reports, specials: state.specials, running: state.running, settings: state.settings,
-    events: state.events || [],
+    events: state.events || [], money: state.money || [],
   }));
 }
 
@@ -416,9 +421,16 @@ export function yearSpecialsReport(state, employer, year) {
   const end = specialLedger(state, employer, { until: last });
   const start = specialLedger(state, employer, { until: prev });
   return state.specials
-    .filter(x => x.employerId === employer.id && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0)))
+    .filter(x => x.employerId === employer.id && !isAdvance(x) && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0)))
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(x => ({ special: x, carried: x.date < first, ...(end.items.get(x.id) || { total: 0, remaining: 0, doneDate: null }) }));
+}
+
+/** Auslagen (vom Mitarbeiter vorgestreckt) eines Jahres bzw. einer Saison, nach Datum. */
+export function yearAdvancesReport(state, employer, year) {
+  if (employer.template === 'yearly') return [];
+  const p = period(employer, year);
+  return (state.specials || []).filter(x => x.employerId === employer.id && isAdvance(x) && inPeriod(p, x.date)).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Status-Text einer Sonderleistung in der Jahresübersicht. */
@@ -457,6 +469,7 @@ export function settleInfo(state, employer, monthPrefix, c, always = !!employer.
   return {
     startBalance: start.balance, endBalance: end.balance, worked: c.diff, wage: c.wage, first, last, rows,
     received: rows.filter(r => r.special.date >= first),
+    advances: state.specials.filter(x => x.employerId === employer.id && isAdvance(x) && x.offset && x.date >= first && x.date <= last).sort((a, b) => a.date.localeCompare(b.date)),
     payments: state.overtime.filter(t => inMonth(t) && t.kind === 'payment'),
     others: state.overtime.filter(t => inMonth(t) && t.kind !== 'payment' && !t.specialId),
   };
@@ -470,10 +483,43 @@ export const runFor = (state, employerId) => (state.running || []).find(x => x.e
 export const specialsIn = (state, employerId, prefix) => (state.specials || [])
   .filter(x => x.employerId === employerId && (typeof prefix === 'string' ? x.date.startsWith(prefix) : inPeriod(prefix, x.date))).sort((a, b) => a.date.localeCompare(b.date));
 
-/** Jahresabrechnung ohne Überstundenkonto: Verdienst minus erhaltene Sonderleistungen = noch auszuzahlen. */
-export function payout(total, specials) {
+/** Jahresabrechnung ohne Überstundenkonto (alles in Euro): Übertrag + Verdienst − Sonderleistungen − Geld erhalten + Auslagen = noch auszuzahlen. */
+export function payout(total, specials, money = [], carry = 0) {
   const deducted = sumBy(specials, x => x.amountCents);
-  return { deducted, due: total - deducted };
+  const received = sumBy(money.filter(x => x.kind === 'received'), x => x.amountCents);
+  const advanced = sumBy(money.filter(x => x.kind === 'advance'), x => x.amountCents);
+  const corrected = sumBy(money.filter(x => x.kind === 'correction'), x => x.amountCents);
+  return { deducted, received, advanced, corrected, carry, due: carry + total - deducted - received + advanced + corrected };
+}
+
+/** Schalter „Auslagen“ (Knopf „€ Auslage …“): selbst gesetzt, sonst an bei der Jahresabrechnung in Euro. */
+export const advancesOn = e => (typeof e.advancesEnabled === 'boolean' ? e.advancesEnabled : e.template === 'yearly');
+export const MONEY_KINDS = { received: 'Geld erhalten', advance: 'Auslage', correction: 'Korrektur' };
+/** Wirkung auf „Auszuzahlen“ in Cent (Korrektur mit Vorzeichen). */
+export const moneyEffect = x => (x.kind === 'received' ? -x.amountCents : x.amountCents);
+/** Geld erhalten / Auslagen eines Zeitraums aus period(), nach Datum sortiert. */
+export const moneyIn = (state, employerId, p) => (state.money || [])
+  .filter(x => x.employerId === employerId && inPeriod(p, x.date)).sort((a, b) => a.date.localeCompare(b.date) || String(a.createdAt).localeCompare(String(b.createdAt)));
+/** Betrag mit Vorzeichen: „+ 12,00 €“, „− 5,00 €“, „0,00 €“. */
+export const signedEuro = c => `${c > 0 ? '+ ' : c < 0 ? '− ' : ''}${euro(Math.abs(c))}`;
+
+/**
+ * Stand einer Jahresabrechnung in Euro (Vorlage „Jahr“): der Rest des Vorjahres wird übertragen (auch ein Minus).
+ * Ergebnis: payout() + { earnings, specials, money, period, carryText }.
+ */
+export function yearAccount(state, e, key) {
+  const mine = x => x.employerId === e.id;
+  const first = [...state.entries.filter(mine), ...(state.specials || []).filter(mine), ...(state.money || []).filter(mine)].reduce((m, x) => (x.date < m ? x.date : m), '9999');
+  const from = first === '9999' ? key : Math.min(key, periodKeyOf(e, Number(first.slice(0, 4)), Number(first.slice(5, 7))));
+  let carry = e.openingCents || 0, res = null; // übernommener Stand zählt ab dem ersten Jahr
+  for (let k = from; k <= key; k++) {
+    const p = period(e, k);
+    const r = earnings(e, state.entries.filter(x => mine(x) && inPeriod(p, x.date)));
+    const specials = specialsIn(state, e.id, p), money = moneyIn(state, e.id, p);
+    res = { ...payout(r.total, specials, money, carry), earnings: r, specials, money, period: p, carryText: k === from ? 'Übernommener Stand' : `Übertrag aus ${p.prevLabel}` };
+    carry = res.due;
+  }
+  return res;
 }
 
 /** Wert des Übertrags ins neue Jahr (Kontostand Ende Jahr × letzter Stundenlohn des Jahres). */
@@ -660,7 +706,7 @@ export function sheetEntries(entries, c) {
     if (c.split?.date === e.date) {
       const cut = minutesToTime(timeToMinutes(e.start) + c.split.keep);
       kept.push({ ...e, end: cut, breakMinutes: 0, splitPart: true });
-      banked.push({ ...e, start: cut, note: `${e.note || ''} (Rest)`.trim(), splitPart: true });
+      banked.push({ ...e, start: cut, note: `${e.note || ''} (aufgeteilt / Rest)`.trim(), splitPart: true });
     } else if (c.banked?.includes(e.date)) banked.push(e);
     else kept.push(e);
   }
@@ -779,7 +825,8 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
     const wage = report?.wageCents ?? settingsFor(employer, y, month)?.hourlyWageCents ?? 0;
     const prefix = `${y}-${String(month).padStart(2, '0')}-`;
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
-    const specialMinutes = sumBy(specials, x => x.minutes);
+    // Sonderleistungen zählen als ausgezahlt; Auslagen (vom Mitarbeiter vorgestreckt) gehen als Plus aufs Konto
+    const specialMinutes = sumBy(specials.filter(x => !isAdvance(x)), x => x.minutes), advanceMinutes = -sumBy(specials.filter(isAdvance), x => x.minutes);
     const conv = inYear.filter(t => t.kind === 'wage' && t.date.startsWith(prefix));
     const notes = [yearNotes(employer, year).months[month], report?.note, ...conv.map(t => `Überstundenkonto zum ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}. umgerechnet: ${t.note.replace('Neuer Stundenlohn: ', '')}`),
       ...ownList.map(x => `${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${x.note || 'Eintrag'}: ${decimalHours(entryMinutes(x))} h mit anderem Stundenlohn ${formatAmount(x.wageCents, 100, 2)} €${wage ? ` = ${decimalHours(equivMinutes(employer, x, wage))} h zu ${formatAmount(wage, 100, 2)} €` : ''}`), ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
@@ -787,13 +834,15 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
     const payments = inYear.filter(t => t.kind === 'payment' && t.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
     const paymentMinutes = -sumBy(payments, t => t.minutes);
     if (payments.length) notes.push('Lohn erhalten ' + payments.map(t => `am ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${formatAmount(t.amountCents || 0, 100, 2)} €`).join(', '));
+    // kurz im Monat: erhaltene Sonderleistungen und Auslagen (ausführlich unten in der Jahresübersicht)
+    for (const x of specials) notes.push(`${isAdvance(x) ? 'Auslage' : 'Sonderleistung'} ${x.date.slice(8, 10)}.${x.date.slice(5, 7)}.: ${x.description} ${formatAmount(x.amountCents, 100, 2)} € (${signedHours(-x.minutes)})`);
     const closed = !!report || specials.length > 0 || payments.length > 0;
     months.push({
-      month, year: y, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes,
+      month, year: y, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes, advanceMinutes,
       workedCents: sumBy(list, x => payCents(entryMinutes(x), hasOwnWage(x) ? x.wageCents : wage)), ownWage: list.some(hasOwnWage),
-      specialCents: sumBy(specials, x => x.amountCents), paymentCents: sumBy(payments, t => t.amountCents || 0), open: list.length > 0 && !report,
+      specialCents: sumBy(specials.filter(x => !isAdvance(x)), x => x.amountCents), advanceCents: sumBy(specials.filter(isAdvance), x => x.amountCents), paymentCents: sumBy(payments, t => t.amountCents || 0), open: list.length > 0 && !report,
       paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes + paymentMinutes : null,
-      overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes - paymentMinutes : null,
+      overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes - paymentMinutes + advanceMinutes : null,
       reportPaid: report ? report.paidMinutes : null, reportPaidCents: report?.paidCents ?? null,
     });
   }
@@ -922,7 +971,13 @@ export function splitUneven(total, count, lo, hi, random = Math.random) {
   return best.parts;
 }
 
-export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', money: 'Geldzahlung / Vorschuss', other: 'Sonstiges' };
+export const SPECIAL_KINDS = { goods: 'Sachleistung (z. B. Gerät gekauft)', money: 'Geldzahlung / Vorschuss', other: 'Sonstiges', advance: 'Auslage (vom Mitarbeiter vorgestreckt)' };
+/** Auslage: vom Mitarbeiter vorgestreckt – Plusstunden statt Abzug (minutes ist dann negativ = Gutschrift). */
+export const isAdvance = x => x?.kind === 'advance';
+/** Wirkung einer Sonderleistung/Auslage in Euro: erhalten = +, vorgestreckt = − (aus Sicht „bereits bezahlt“). */
+export const specialSignedCents = x => (isAdvance(x) ? -x.amountCents : x.amountCents);
+/** Auslage in Stunden: Betrag ÷ Stundenlohn, auf den Takt AUFgerundet – zugunsten des Mitarbeiters. */
+export const advanceMinutes = (amountCents, wageCents, step = 15) => (wageCents > 0 ? Math.ceil(Math.round(amountCents * 60 / wageCents * 1000) / 1000 / step - 1e-9) * step : null);
 
 /** Stundenwert einer Sonderleistung: Betrag ÷ Stundenlohn, auf volle Minuten gerundet. */
 /** Sonderleistung in Stunden: Betrag ÷ Stundenlohn, auf den Takt (Viertelstunde) abgerundet – also zu deinen Gunsten. */
