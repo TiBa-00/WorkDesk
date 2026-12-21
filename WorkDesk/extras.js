@@ -596,24 +596,11 @@ export const markField = (v, e) => (e.docOnly ? '' : `<div class="card mark-card
 // { target, off: [Daten aufs Konto], split: {date, keep} | null }. pickDraft: Auswahl, während die Tabelle offen ist.
 const closingInfo = new Map(), closingPicks = new Map();
 let pickDraft = null;
-const q15 = m => Math.round(m / 15) * 15; // auf die nächste Viertelstunde (genau in der Mitte: aufrunden)
+const q15 = L.roundQuarter; // auf die nächste Viertelstunde (genau in der Mitte: aufrunden)
 
-/** Arbeitstage des Monats: Datum, Minuten (wertgleich), teilbar (ein Eintrag, kein eigener Lohn). */
-function pickDays(b) {
-  const by = new Map();
-  for (const x of b.list) by.set(x.date, [...(by.get(x.date) || []), x]);
-  return [...by].sort((a, z) => a[0].localeCompare(z[0])).map(([date, list]) => ({ date, list, minutes: list.reduce((s, x) => s + (b.eqOf ? b.eqOf(x) : L.entryMinutes(x)), 0), splittable: list.length === 1 && !L.hasOwnWage(list[0]) }));
-}
-/** Auswahl → Ergebnis wie L.pickPaidDays: { keep, bank, minutes, split }. */
-function pickResult(days, pick) {
-  const off = new Set(pick.off);
-  let minutes = 0;
-  const keep = [], bank = [];
-  for (const d of days) {
-    if (pick.split?.date === d.date) { keep.push(d.date); minutes += pick.split.keep; } else if (off.has(d.date)) bank.push(d.date); else { keep.push(d.date); minutes += d.minutes; }
-  }
-  return { keep, bank, minutes, split: pick.split ? { ...pick.split } : null };
-}
+// Rechnung der eigenen Auswahl steht in logic.js (selectionDays / selectionResult), damit sie mitgeprüft wird.
+const pickDays = b => L.selectionDays(b.list, b.eqOf);
+const pickResult = L.selectionResult;
 /** Für readClosing: eigene Auswahl, solange das Ziel (Auszahlung) gleich geblieben ist und die Tage noch passen. */
 export function manualPick(b, target) {
   const pick = closingPicks.get(b.key);
@@ -727,7 +714,7 @@ function splitSheet(ctx, e, day, pv) {
   }));
   form.querySelectorAll('[data-split-set]').forEach(btn => btn.addEventListener('click', () => {
     // Halb: auf Viertelstunden, der größere Teil bleibt in der Abrechnung (4,75 h → 2,50 h abrechnen, 2,25 h aufs Konto)
-    const keep = btn.dataset.splitSet === 'half' ? Math.ceil(total / 2 / 15) * 15 : Number(btn.dataset.splitSet);
+    const keep = btn.dataset.splitSet === 'half' ? L.halfKeep(total) : Number(btn.dataset.splitSet);
     el.hours.value = L.formatAmount(mode === 'keep' ? keep : total - keep, 60, 2);
     show();
   }));
