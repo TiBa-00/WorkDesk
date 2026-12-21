@@ -7,6 +7,7 @@ import { writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import * as L from '../logic.js';
 import * as R from '../reports.js';
+import { checkYear } from '../check.js';
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -85,6 +86,7 @@ test('Jahresabrechnung in Euro: 400 Zufallsläufe über vier Jahre, Übertrag, P
       // Bericht: dieselben Zahlen; in einigen Läufen auch im PDF-Text
       const d = R.reportData(state, emp, k, 12, true);
       assert.equal(d.account.due, acct.due, `${msg}: Bericht nutzt denselben Stand`);
+      assert.deepEqual(checkYear(state, emp, k, d).filter(x => !x.ok), [], `${msg}: Rechenprüfung ohne falschen Alarm`);
       if (run % 40 === 0 && k === 2027) {
         const t = pdfText(R.buildPDF(jsPDF, d), `${run}`);
         if (t) {
