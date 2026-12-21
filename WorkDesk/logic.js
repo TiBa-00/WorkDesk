@@ -699,6 +699,27 @@ export function pickPaidDays(entries, target, step = 15, minutesOf = entryMinute
   return { keep: days.filter((_, i) => chosen.has(i)).map(d => d.date), bank: days.filter((_, i) => !chosen.has(i)).map(d => d.date), minutes: best.minutes, split: best.split };
 }
 
+/** Eigene Tage-Auswahl (Tabelle in der Abrechnung): je Datum Minuten (wertgleich) und ob teilbar (ein Eintrag, kein eigener Lohn). */
+export function selectionDays(list, minutesOf = entryMinutes) {
+  const by = new Map();
+  for (const x of list) by.set(x.date, [...(by.get(x.date) || []), x]);
+  return [...by].sort((a, z) => a[0].localeCompare(z[0])).map(([date, l]) => ({ date, list: l, minutes: l.reduce((s, x) => s + minutesOf(x), 0), splittable: l.length === 1 && !hasOwnWage(l[0]) }));
+}
+/** Eigene Auswahl { off: [Daten aufs Konto], split: {date, keep} | null } → wie pickPaidDays: { keep, bank, minutes, split }. */
+export function selectionResult(days, sel) {
+  const off = new Set(sel.off);
+  let minutes = 0;
+  const keep = [], bank = [];
+  for (const d of days) {
+    if (sel.split?.date === d.date) { keep.push(d.date); minutes += sel.split.keep; } else if (off.has(d.date)) bank.push(d.date); else { keep.push(d.date); minutes += d.minutes; }
+  }
+  return { keep, bank, minutes, split: sel.split ? { ...sel.split } : null };
+}
+/** Auf die nächste Viertelstunde (genau in der Mitte: aufrunden). 2,38 h → 2,50 h. */
+export const roundQuarter = m => Math.round(m / 15) * 15;
+/** „Halb“: auf Viertelstunden, der größere Teil bleibt auf dem Stundenzettel (4,75 h → 2,50 h + 2,25 h). */
+export const halfKeep = total => Math.ceil(total / 2 / 15) * 15;
+
 /** Einträge für Stundenzettel und Überstundenblatt aufteilen (geteilter Tag: vorne auf den Zettel, Rest aufs Konto). */
 export function sheetEntries(entries, c) {
   const kept = [], banked = [];
