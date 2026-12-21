@@ -379,7 +379,7 @@ const inCell = (t, c) => leftEdge(t) >= c.left - 0.5 && leftEdge(t) < c.right &&
  * die danach mit setShare() auf „Teilen“ umgestellt werden kann.
  * Mit `build(overrides)` lassen sich Texte im PDF ändern und leere Zellen beschriften (reiner Text, keine Neuberechnung).
  */
-export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [], split = null, favorites = [] }) {
+export function openViewer({ title, blob, fileName, sheets, action, build, initial, presets = [], split = null, favorites = [], show = null, final = null }) {
   const v = document.getElementById('viewer');
   v.innerHTML = `<div class="viewer-head"><button class="link" data-viewer-close>Schließen</button><strong>${esc(title)}</strong>
     <button class="link strong ${action ? 'action-btn' : ''}" data-viewer-share>${esc(action ? action.label : 'Teilen')}</button></div>
@@ -393,8 +393,10 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   let current = initial || { blob, bytes: null, texts: [], geom: null };
   let overrides = { __added: [] };
   let editing = false, nextId = 1;
+  // Teilen: immer das weiße PDF – mit `final` neu erzeugt (gleiche Textänderungen, ohne Vorschau-Markierungen)
   const share = () => {
-    shareFile(current.blob, fileName, pdfParts(current.bytes, split, fileName)).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
+    const out = final ? final(overrides) : current;
+    shareFile(out.blob, fileName, pdfParts(out.bytes, split, fileName)).catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); });
   };
   const changes = () => Object.keys(overrides).length - 1 + overrides.__added.length;
   const hits = () => { if (editing) drawTextHits(body, current.texts, pick); };
@@ -561,10 +563,11 @@ export function openViewer({ title, blob, fileName, sheets, action, build, initi
   v.showModal();
   trackModal(v);
   if (sheets) body.innerHTML = sheetsHtml(sheets);
-  else renderPdf(current.blob, body);
+  else renderPdf(show || current.blob, body); // show: Ansicht mit Markierungen, geteilt wird current
   return {
     setShare(newBlob, newName, newTitle, newBytes = null) {
       current = { ...current, blob: newBlob, bytes: newBytes }; // ohne Bytes: als eine Datei teilen
+      final = null;
       fileName = newName;
       button.textContent = 'Teilen';
       button.classList.remove('action-btn');
