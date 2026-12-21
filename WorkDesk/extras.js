@@ -103,7 +103,7 @@ export function reminderSection(e, toggle, selectField, section) {
 
 /** Abschluss: welche ganzen Tage auf den Stundenzettel kommen und welche aufs Überstundenkonto. */
 export function bankedInfo(c) {
-  closingInfo.set(c.key, { target: c.target, worked: c.worked, limit: c.limit });
+  closingInfo.set(c.key, { target: c.target, worked: c.worked, limit: c.limit, banked: c.banked || [], split: c.split || null, credited: !!c.credited, allocations: c.allocations || [] });
   const own = closingPicks.get(c.key)?.target === c.target;
   if (own && (c.banked?.length || c.split)) return pickInfo(c);
   if (!c.banked?.length && !c.split) return '';
@@ -618,7 +618,7 @@ function pickInfo(c) {
   const dh = L.decimalHours, sp = c.split;
   const parts = [...c.banked.map(d => `${short(d)} aufs Konto`), ...(sp ? [`${short(sp.date)} geteilt (${dh(sp.keep)} h abrechnen)`] : [])];
   return `<b>✎ Selbst gewählt in der Tabelle:</b> ${parts.join(' · ')} · zusammen ${dh(c.worked - c.paid)} h aufs Konto${c.paid !== c.target ? ` · <span class="warn">auf dem Zettel ${dh(c.paid)} h, Ziel ${dh(c.target)} h</span>` : ''}
-    <br><a href="#/a/${c.employerId || c.key.split(':')[0]}/monat/${c.key.split(':')[1]}/abschluss" class="link-strong">Tabelle öffnen</a> · <button type="button" class="link link-strong" data-action="pick-auto" data-key="${esc(c.key)}">Wieder automatisch wählen</button>`;
+    <br><a href="#/a/${c.employerId || c.key.split(':')[0]}/monat/${c.key.split(':')[1]}/abschluss/waehlen" class="link-strong">Tage ändern</a> · <button type="button" class="link link-strong" data-action="pick-auto" data-key="${esc(c.key)}">Wieder automatisch wählen</button>`;
 }
 
 /**
@@ -801,3 +801,7 @@ export function pickActions(ctx, closingBase) {
     'pick-cancel': () => { const { e, m } = view(); pickDraft = null; location.hash = `#/a/${e.id}/abschluss/${m.year}-${String(m.month).padStart(2, '0')}`; },
   };
 }
+
+
+/** Stand der laufenden Abrechnung für die normale Tabelle (gelb = aufs Konto, orange = geteilt, blau = Überstundentag). */
+export const closingView = key => closingInfo.get(key) || null;
