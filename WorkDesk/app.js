@@ -30,14 +30,14 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, moneySheet, templateSheet } from './sheets.js';
-import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
+import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, takePickedPaid, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.44';
+export const APP_VERSION = '1.45';
 
 let state;
 let loadFailed = false;
@@ -551,7 +551,19 @@ function render() {
   main.innerHTML = html;
   wireRunStart(CTX, toast);
   restoreClosingDraft();
+  applyPickedPaid();
   updateClosing();
+}
+
+/** Zurück aus „Tage wählen“: Auszahlung = was auf dem Stundenzettel blieb. */
+function applyPickedPaid() {
+  const host = document.getElementById('closing'), inp = document.getElementById('close-paid');
+  const v = inp && takePickedPaid(`${host.dataset.employerId}:${host.dataset.month}`);
+  if (!v) return;
+  showPaidMode('hours');
+  inp.value = L.formatAmount(v.paid, 60, 2);
+  host.dataset.over = v.over ? '1' : '';
+  inp.dispatchEvent(new Event('input', { bubbles: true })); // rechnet neu, € und Entwurf
 }
 
 /** Arbeitgeber der aktuellen Seite (für Aktionen ohne eigenes data-id). */
