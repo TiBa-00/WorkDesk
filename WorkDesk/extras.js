@@ -167,7 +167,8 @@ export async function wipe(ctx, employerId, removeEmployer = false) {
   if (removeEmployer) st.employers = st.employers.filter(e => e.id !== employerId);
   ctx.commit(removeEmployer ? `${emp.name} gelöscht` : 'Werte gelöscht');
   ctx.purge(pdfIds);
-  const all = employerId === null ? (await store.keys()).filter(k => String(k).startsWith('pdf:')) : pdfIds.map(id => `pdf:${id}`);
+  pdfIds.forEach(id => markCache.delete(id));
+  const all = employerId === null ? (await store.keys()).filter(k => /^pdfm?:/.test(String(k))) : pdfIds.flatMap(id => [`pdf:${id}`, `pdfm:${id}`]);
   await Promise.all(all.map(k => store.del(k)));
   return true;
 }
@@ -494,6 +495,33 @@ export async function previewTemplate(state, key, name) {
   }
 }
 
-/** Schalter „Überstundenblatt als eigene PDF“: Seiten des Stundenzettels und Name der zweiten Datei (nur Monatsabrechnung). */
-export const splitOf = (e, main) => (e?.splitPdf && !e.docOnly && main ? { main, word: e.payLater ? 'Verrechnung' : 'Überstundenblatt' } : null);
+/** Schalter „Überstundenblatt als eigene PDF“: Seiten des Stundenzettels und Name der zweiten Datei (nur Monatsabrechnung).
+ *  Bei „0 Stunden auszahlen“ (credited) immer eine PDF – gelbe Markierung und Überstundenblatt gehören zusammen. */
+export const splitOf = (e, main, credited = false) => (e?.splitPdf && !e.docOnly && main && !credited ? { main, word: e.payLater ? 'Verrechnung' : 'Überstundenblatt' } : null);
+
+/** Erzeugt das PDF (mit optional geänderten Texten) und liefert Blob, Bytes und die Textliste fürs Bearbeiten. */
+export function pdfBuilder(jsPDF, data) {
+  return overrides => {
+    const doc = R.buildPDF(jsPDF, data, overrides);
+    const bytes = new Uint8Array(doc.output('arraybuffer'));
+    return { blob: new Blob([bytes], { type: 'application/pdf' }), bytes, texts: doc.__texts, geom: doc.__geom, main: doc.__mainPages };
+  };
+}
+
+/**
+ * Abrechnungen ansehen mit Markierungen (blau: Ausgleichstage, orange: aufs Überstundenkonto) –
+ * geteilt wird immer das weiße PDF. Die Ansicht mit Markierungen liegt getrennt unter „pdfm:<Bericht>“.
+ */
+export const markCache = new Map();
+export async function loadMarks(state) {
+  for (const r of state.reports) {
+    const b = await store.get(`pdfm:${r.id}`);
+    if (b) markCache.set(r.id, b instanceof Uint8Array ? b : new Uint8Array(b));
+  }
+}
+export function saveMark(id, bytes) {
+  if (!bytes) return;
+  markCache.set(id, bytes);
+  store.set(`pdfm:${id}`, bytes).catch(() => {}); // nur Ansicht – fehlt sie, wird das weiße PDF gezeigt
+}
 
