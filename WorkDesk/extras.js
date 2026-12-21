@@ -103,6 +103,9 @@ export function reminderSection(e, toggle, selectField, section) {
 
 /** Abschluss: welche ganzen Tage auf den Stundenzettel kommen und welche aufs Überstundenkonto. */
 export function bankedInfo(c) {
+  closingInfo.set(c.key, { target: c.target, worked: c.worked, limit: c.limit });
+  const own = closingPicks.get(c.key)?.target === c.target;
+  if (own && (c.banked?.length || c.split)) return pickInfo(c);
   if (!c.banked?.length && !c.split) return '';
   const dh = L.decimalHours;
   const short = d => { const p = L.parseDate(d); return `${L.WEEKDAYS_SHORT[p.weekday]} ${p.day}.`; };
@@ -581,3 +584,233 @@ export function saveMark(id, bytes) {
   store.set(`pdfm:${id}`, bytes).catch(() => {}); // nur Ansicht – fehlt sie, wird das weiße PDF gezeigt
 }
 
+
+
+// ---------- Arbeitstag markieren ----------
+/** Schalter ganz unten im Eintrag: in der Vorschau grün, verschickte PDFs bleiben weiß. */
+export const markField = (v, e) => (e.docOnly ? '' : `<div class="card mark-card"><label class="row"><span><b>Arbeitstag markieren</b>
+  <small class="muted block">In der Vorschau grün hinterlegt – beim Abschicken bleibt die PDF weiß.</small></span><input type="checkbox" class="switch" name="marked" ${v.marked ? 'checked' : ''}></label></div>`);
+
+// ---------- Tage für die Abrechnung selbst wählen (Tabelle in der Abrechnung) ----------
+// closingInfo: Ziel der laufenden Abrechnung (aus bankedInfo). closingPicks: übernommene eigene Auswahl
+// { target, off: [Daten aufs Konto], split: {date, keep} | null }. pickDraft: Auswahl, während die Tabelle offen ist.
+const closingInfo = new Map(), closingPicks = new Map();
+let pickDraft = null;
+const q15 = m => Math.round(m / 15) * 15; // auf die nächste Viertelstunde (genau in der Mitte: aufrunden)
+
+/** Arbeitstage des Monats: Datum, Minuten (wertgleich), teilbar (ein Eintrag, kein eigener Lohn). */
+function pickDays(b) {
+  const by = new Map();
+  for (const x of b.list) by.set(x.date, [...(by.get(x.date) || []), x]);
+  return [...by].sort((a, z) => a[0].localeCompare(z[0])).map(([date, list]) => ({ date, list, minutes: list.reduce((s, x) => s + (b.eqOf ? b.eqOf(x) : L.entryMinutes(x)), 0), splittable: list.length === 1 && !L.hasOwnWage(list[0]) }));
+}
+/** Auswahl → Ergebnis wie L.pickPaidDays: { keep, bank, minutes, split }. */
+function pickResult(days, pick) {
+  const off = new Set(pick.off);
+  let minutes = 0;
+  const keep = [], bank = [];
+  for (const d of days) {
+    if (pick.split?.date === d.date) { keep.push(d.date); minutes += pick.split.keep; } else if (off.has(d.date)) bank.push(d.date); else { keep.push(d.date); minutes += d.minutes; }
+  }
+  return { keep, bank, minutes, split: pick.split ? { ...pick.split } : null };
+}
+/** Für readClosing: eigene Auswahl, solange das Ziel (Auszahlung) gleich geblieben ist und die Tage noch passen. */
+export function manualPick(b, target) {
+  const pick = closingPicks.get(b.key);
+  if (!pick) return null;
+  const days = pickDays(b), dates = new Set(days.map(d => d.date));
+  const sd = pick.split && days.find(d => d.date === pick.split.date);
+  if (pick.target !== target || pick.off.some(d => !dates.has(d)) || (pick.split && (!sd || !sd.splittable || pick.split.keep <= 0 || pick.split.keep >= sd.minutes))) {
+    closingPicks.delete(b.key); // Betrag oder Tage geändert: wieder automatisch
+    return null;
+  }
+  return pickResult(days, pick);
+}
+function pickInfo(c) {
+  const short = d => { const p = L.parseDate(d); return `${L.WEEKDAYS_SHORT[p.weekday]} ${p.day}.`; };
+  const dh = L.decimalHours, sp = c.split;
+  const parts = [...c.banked.map(d => `${short(d)} aufs Konto`), ...(sp ? [`${short(sp.date)} geteilt (${dh(sp.keep)} h abrechnen)`] : [])];
+  return `<b>✎ Selbst gewählt in der Tabelle:</b> ${parts.join(' · ')} · zusammen ${dh(c.worked - c.paid)} h aufs Konto${c.paid !== c.target ? ` · <span class="warn">auf dem Zettel ${dh(c.paid)} h, Ziel ${dh(c.target)} h</span>` : ''}
+    <br><a href="#/a/${c.employerId || c.key.split(':')[0]}/monat/${c.key.split(':')[1]}/abschluss" class="link-strong">Tabelle öffnen</a> · <button type="button" class="link link-strong" data-action="pick-auto" data-key="${esc(c.key)}">Wieder automatisch wählen</button>`;
+}
+
+/**
+ * Tabelle in der Abrechnung: Zustand für die Ansicht (null = keine Auswahl möglich, z. B. alles ausgezahlt).
+ * Ergebnis: { key, target, days, draft, res, state(date) → 'off' | 'split' | '' }.
+ */
+export function pickView(state, e, m, b) {
+  const key = L.closingKey(e.id, m.year, m.month), info = closingInfo.get(key);
+  if (!info || !(info.target > 0 && info.target < info.worked)) { pickDraft = null; return null; }
+  const days = pickDays(b);
+  const own = closingPicks.get(key) || null;
+  // Entwurf neu, wenn Monat, Ziel oder die übernommene Auswahl (from) sich geändert haben – z. B. verworfen, weil der Betrag geändert wurde
+  if (!pickDraft || pickDraft.key !== key || pickDraft.target !== info.target || pickDraft.from !== own) {
+    const auto = L.pickPaidDays(b.list, info.target, b.unit, b.eqOf);
+    pickDraft = own?.target === info.target ? { key, target: info.target, from: own, off: [...own.off], split: own.split && { ...own.split } }
+      : { key, target: info.target, from: own, off: auto.bank, split: auto.split };
+  }
+  const res = pickResult(days, pickDraft);
+  return { key, target: info.target, worked: info.worked, days, draft: pickDraft, res,
+    state: date => (pickDraft.split?.date === date ? 'split' : pickDraft.off.includes(date) ? 'off' : '') };
+}
+
+/** Fenster „Tag aufteilen“: Halb, ganz abrechnen, ganz aufs Konto, passend zum Ziel, eigene Eingabe (auf Viertelstunden gerundet). */
+function splitSheet(ctx, e, day, pv) {
+  const total = day.minutes, x = day.list[0], dh = L.decimalHours;
+  const maxDay = Math.min(L.ALLOC_MAX || 780, e.allocationMaxMinutes || 480);
+  const others = pickResult(pv.days, { ...pv.draft, off: pv.draft.off.filter(d => d !== day.date).concat(day.date), split: pv.draft.split?.date === day.date ? null : pv.draft.split });
+  const fitKeep = Math.max(0, Math.min(total, Math.floor((pv.target - others.minutes) / 15) * 15));
+  const cur = pv.draft.split?.date === day.date ? pv.draft.split.keep : pv.draft.off.includes(day.date) ? 0 : total;
+  let mode = 'keep', warned = '';
+  const p = L.parseDate(day.date);
+  const form = openSheet({
+    title: 'Tag aufteilen', submitLabel: 'Übernehmen',
+    body: `<div class="card"><div class="row"><span>${L.WEEKDAYS_SHORT[p.weekday]} ${fmtDate(day.date)} · ${esc(x.note || 'Eintrag')}</span><b>${dh(total)} h</b></div>
+        <div class="row"><span class="muted">${L.shortTime(x.start)} – ${L.shortTime(x.end)}${x.breakMinutes ? `, ${x.breakMinutes} min Pause` : ', keine Pause'}</span><span></span></div></div>
+      <div class="card"><div class="segmented"><button type="button" class="selected" data-split-mode="keep">Eingabe = abrechnen</button><button type="button" data-split-mode="bank">Eingabe = aufs Konto</button></div>
+        <label class="field"><span><b id="split-label">Davon abrechnen (Stundenzettel)</b></span><input name="hours" inputmode="decimal" value="${L.formatAmount(cur, 60, 2)}" autocomplete="off"></label>
+        <div class="chips small"><button type="button" class="chip plain" data-split-set="half">Halb</button><button type="button" class="chip plain" data-split-set="${total}">Ganz abrechnen</button>
+          <button type="button" class="chip plain" data-split-set="0">Ganz aufs Konto</button>${fitKeep > 0 && fitKeep < total ? `<button type="button" class="chip plain" data-split-set="${fitKeep}">Passend zum Ziel: ${dh(fitKeep)} h</button>` : ''}</div>
+        <p class="row-text small muted" id="split-round"></p>
+        <div class="row"><span>Auf den Stundenzettel</span><b id="split-keep">–</b></div>
+        <div class="row"><span>Aufs Überstundenkonto</span><b id="split-bank">–</b></div></div>
+      <div class="warn-box" id="split-warn" hidden></div>
+      <p class="card-foot">Der vordere Teil kommt auf den Stundenzettel, der Rest aufs Überstundenblatt („aufgeteilt / Rest“). In der Vorschau orange, die verschickte PDF bleibt weiß. Pro Monat kann ein Tag aufgeteilt werden.</p>`,
+    onSubmit: () => {
+      const keep = read();
+      if (keep === null) return 'Bitte die Stunden als Zahl eintragen (z. B. 2,5).';
+      const warn = warnFor(keep);
+      if (warn && warned !== `${keep}`) { warned = `${keep}`; show(); return 'Bitte die Warnung prüfen – nochmal „Übernehmen“ tippen, um es trotzdem so zu machen.'; }
+      const d = pv.draft;
+      if (keep >= total) { d.off = d.off.filter(v => v !== day.date); if (d.split?.date === day.date) d.split = null; }
+      else if (keep <= 0) { if (!d.off.includes(day.date)) d.off.push(day.date); if (d.split?.date === day.date) d.split = null; }
+      else {
+        if (d.split && d.split.date !== day.date && !confirm(`Pro Monat kann nur ein Tag aufgeteilt werden.\n\n${fmtDate(d.split.date)} wird wieder ganz abgerechnet. Weiter?`)) return 'Nicht geändert.';
+        d.off = d.off.filter(v => v !== day.date);
+        d.split = { date: day.date, keep };
+      }
+      ctx.render();
+    },
+  });
+  const el = form.elements;
+  // Eingabe lesen, auf Viertelstunden runden; Ergebnis = Minuten auf dem Stundenzettel
+  function read() {
+    const v = L.parseAmount(el.hours.value, 60);
+    if (v === null) return null;
+    const r = Math.min(total, q15(v));
+    return mode === 'keep' ? r : total - r;
+  }
+  function warnFor(keep) {
+    if (keep <= 0 || keep >= total) return '';
+    const w = [];
+    if (keep < L.ALLOC_MIN) w.push(`nur ${dh(keep)} h auf dem Stundenzettel`);
+    if (total - keep < L.ALLOC_MIN) w.push(`nur ${dh(total - keep)} h aufs Überstundenkonto`);
+    if (keep > maxDay) w.push(`${dh(keep)} h auf dem Stundenzettel – mehr als die eingestellten höchstens ${dh(maxDay)} h pro Tag`);
+    return w.length ? `⚠ ${w.join(', ')}. Üblich sind mindestens 2 h${maxDay ? ` und höchstens ${dh(maxDay)} h` : ''} pro Tag. Trotzdem so übernehmen? Dann nochmal auf „Übernehmen“ tippen.` : '';
+  }
+  function show() {
+    const keep = read(), raw = L.parseAmount(el.hours.value, 60);
+    form.querySelector('#split-round').textContent = raw !== null && raw !== q15(raw) ? `Auf die Viertelstunde gerundet: ${dh(Math.min(total, q15(raw)))} h` : '';
+    const at = m => L.shortTime(L.minutesToTime(L.timeToMinutes(x.start) + m));
+    form.querySelector('#split-keep').textContent = keep === null ? '–' : keep <= 0 ? '–' : `${L.shortTime(x.start)} – ${keep >= total ? L.shortTime(x.end) : at(keep)} · ${dh(Math.max(0, keep))} h`;
+    form.querySelector('#split-bank').textContent = keep === null ? '–' : keep >= total ? '–' : `${keep <= 0 ? L.shortTime(x.start) : at(keep)} – ${L.shortTime(x.end)} · ${dh(total - Math.max(0, keep))} h`;
+    const w = keep === null ? '' : warnFor(keep), box = form.querySelector('#split-warn');
+    box.textContent = w; box.hidden = !w;
+  }
+  form.querySelectorAll('[data-split-mode]').forEach(btn => btn.addEventListener('click', () => {
+    const keep = read();
+    mode = btn.dataset.splitMode;
+    form.querySelectorAll('[data-split-mode]').forEach(o => o.classList.toggle('selected', o === btn));
+    form.querySelector('#split-label').textContent = mode === 'keep' ? 'Davon abrechnen (Stundenzettel)' : 'Davon aufs Überstundenkonto';
+    if (keep !== null) el.hours.value = L.formatAmount(mode === 'keep' ? keep : total - keep, 60, 2);
+    show();
+  }));
+  form.querySelectorAll('[data-split-set]').forEach(btn => btn.addEventListener('click', () => {
+    // Halb: auf Viertelstunden, der größere Teil bleibt in der Abrechnung (4,75 h → 2,50 h abrechnen, 2,25 h aufs Konto)
+    const keep = btn.dataset.splitSet === 'half' ? Math.ceil(total / 2 / 15) * 15 : Number(btn.dataset.splitSet);
+    el.hours.value = L.formatAmount(mode === 'keep' ? keep : total - keep, 60, 2);
+    show();
+  }));
+  form.addEventListener('input', show);
+  show();
+}
+
+/** Eigener Überstundentag (Ausgleichstag selbst anlegen): Datum und Stunden, Warnung bei ungewöhnlichen Werten. */
+export function allocSheet(e, m, list, items, open, onAdd) {
+  const key = `${m.year}-${String(m.month).padStart(2, '0')}`, dh = L.decimalHours;
+  const maxDay = Math.min(L.ALLOC_MAX || 780, e.allocationMaxMinutes || 480);
+  const busy = new Set(list.map(x => x.date)), used = new Set(items.map(a => a.date));
+  const hol = L.holidays(m.year, e.stateCode);
+  let free = '';
+  for (let d = 1; d <= L.daysInMonth(m.year, m.month) && !free; d++) { const iso = `${key}-${String(d).padStart(2, '0')}`; if (!busy.has(iso) && !used.has(iso)) free = iso; }
+  let warned = '';
+  const form = openSheet({
+    title: 'Eigener Überstundentag', submitLabel: 'Hinzufügen',
+    body: `<div class="card"><label class="field"><span>Datum</span><input type="date" name="date" value="${free}" min="${key}-01" max="${key}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}"></label>
+        <label class="field"><span>Stunden</span><input name="hours" inputmode="decimal" value="${open > 0 ? L.formatAmount(Math.min(open, maxDay), 60, 2) : ''}" autocomplete="off"></label>
+        <div class="row"><span>Noch zu verteilen</span><b>${dh(Math.max(0, open))} h</b></div></div>
+      <div class="warn-box" id="alloc-warn" hidden></div>
+      <p class="card-foot">Erscheint im Stundenzettel als „Überstundenverrechnung“ (in der Vorschau blau). Auch Tage außerhalb der Regeln (unter 2 h, über ${dh(maxDay)} h, Feiertag) sind möglich – dann kommt erst eine Warnung.</p>`,
+    onSubmit: f => {
+      const date = f.elements.date.value, v = L.parseAmount(f.elements.hours.value, 60);
+      if (!date.startsWith(key)) return `Bitte einen Tag im ${MONTHS[m.month - 1]} wählen.`;
+      if (busy.has(date)) return `Am ${fmtDate(date)} hast du gearbeitet. Bitte einen freien Tag wählen.`;
+      if (used.has(date)) return `Der ${fmtDate(date)} ist schon ein Überstundentag.`;
+      if (v === null || v <= 0) return 'Bitte die Stunden als Zahl eintragen (z. B. 6,5).';
+      const minutes = q15(v);
+      const w = [minutes < L.ALLOC_MIN ? `nur ${dh(minutes)} h – üblich sind mindestens 2 h` : '', minutes > maxDay ? `${dh(minutes)} h – mehr als die eingestellten höchstens ${dh(maxDay)} h pro Tag` : '',
+        minutes > open ? `mehr als noch zu verteilen ist (${dh(Math.max(0, open))} h)` : '', hol.has(date) ? `${fmtDate(date)} ist ein Feiertag (${hol.get(date)})` : ''].filter(Boolean);
+      if (w.length && warned !== `${date}:${minutes}`) {
+        warned = `${date}:${minutes}`;
+        const box = form.querySelector('#alloc-warn'); box.textContent = `⚠ ${w.join('; ')}. Trotzdem so übernehmen? Dann nochmal auf „Hinzufügen“ tippen.`; box.hidden = false;
+        return 'Bitte die Warnung prüfen.';
+      }
+      onAdd({ date, minutes });
+    },
+  });
+}
+
+/** Aktionen der Tabellen-Auswahl (werden in app.js zu den übrigen Aktionen gelegt). */
+export function pickActions(ctx, closingBase) {
+  let last = { date: '', at: 0 };
+  const view = () => {
+    const [, eid, , ym] = location.hash.replace(/^#\/?/, '').split('#')[0].split('/'); // #/a/<id>/monat/<JJJJ-MM>/abschluss
+    const e = ctx.state.employers.find(x => x.id === eid), [y, mo] = ym.split('-').map(Number), m = { year: y, month: mo };
+    return { e, m, pv: pickView(ctx.state, e, m, closingBase(ctx, e, m)) };
+  };
+  return {
+    'pick-day': b => {
+      const { e, pv } = view();
+      if (!pv) return;
+      const date = b.dataset.date, now = Date.now(), d = pv.draft;
+      const day = pv.days.find(x => x.date === date);
+      if (last.date === date && now - last.at < 450) { // doppelt angetippt: aufteilen (erstes Antippen zurücknehmen)
+        Object.assign(d, last.prev);
+        last = { date: '', at: 0 };
+        ctx.render();
+        if (!day.splittable) { toast('Dieser Tag lässt sich nicht aufteilen (mehrere Einträge oder anderer Stundenlohn).'); return; }
+        return splitSheet(ctx, e, day, view().pv);
+      }
+      last = { date, at: now, prev: { off: [...d.off], split: d.split && { ...d.split } } };
+      if (d.split?.date === date) d.split = null; else if (d.off.includes(date)) d.off = d.off.filter(v => v !== date); else d.off.push(date);
+      ctx.render();
+    },
+    'pick-auto': b => {
+      const key = b.dataset.key || view().pv?.key;
+      closingPicks.delete(key); pickDraft = null;
+      if (b.dataset.key) document.getElementById('close-paid')?.dispatchEvent(new Event('input', { bubbles: true })); // Abrechnung neu rechnen
+      else ctx.render();
+    },
+    'pick-apply': () => {
+      const { e, m, pv } = view();
+      if (!pv) return;
+      if (!pv.res.minutes) { toast('Mindestens ein Tag muss abgerechnet werden. Soll gar nichts ausgezahlt werden, wähle in der Abrechnung „Nichts auszahlen“.'); return; }
+      if (pv.res.minutes > pv.target) { toast(`Auf dem Stundenzettel sind ${L.decimalHours(pv.res.minutes)} h – mehr als die Auszahlung (${L.decimalHours(pv.target)} h). Bitte noch einen Tag antippen.`); return; }
+      if (pv.res.minutes < pv.target && !confirm(`Auf dem Stundenzettel sind nur ${L.decimalHours(pv.res.minutes)} h, ausgezahlt werden sollten ${L.decimalHours(pv.target)} h.\n\nSo übernehmen? Dann werden ${L.decimalHours(pv.res.minutes)} h ausgezahlt.`)) return;
+      closingPicks.set(pv.key, { target: pv.target, off: [...pv.draft.off], split: pv.draft.split && { ...pv.draft.split } });
+      pickDraft = null;
+      location.hash = `#/a/${e.id}/abschluss/${m.year}-${String(m.month).padStart(2, '0')}`;
+    },
+    'pick-cancel': () => { const { e, m } = view(); pickDraft = null; location.hash = `#/a/${e.id}/abschluss/${m.year}-${String(m.month).padStart(2, '0')}`; },
+  };
+}
