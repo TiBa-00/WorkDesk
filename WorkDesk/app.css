@@ -583,3 +583,9 @@ table.grid tbody tr.empty.cl-alloc td { background: #d6e6ff; }
 .check-pill.gone { opacity: 0; }
 .check-actions .btn { width: 100%; }
 .check-ok summary { list-style: none; cursor: pointer; }
+/* Helle Markierungsfarben (gelb, orange, gestreift, blau): Schrift immer dunkel – auch in der Dunkelansicht lesbar */
+.grid tr.pick-row:is(.off, .split) td, .grid tr.pick-row:is(.off, .split) td :not(.pick-tag),
+table.grid tbody tr:is([data-cl="off"], [data-cl="split"]) td, table.grid tbody tr:is([data-cl="off"], [data-cl="split"]) td :not(.pick-tag),
+table.grid tbody tr.empty.cl-alloc td { color: #1d2433 !important; opacity: 1; }
+.grid tr.pick-row:is(.off, .split) .pick-sub, table.grid tbody tr[data-cl="split"] .pick-sub { color: #8a4f00 !important; }
+table.grid tbody tr.empty.cl-alloc .pick-sub.alloc { color: #1d4ea8 !important; }
