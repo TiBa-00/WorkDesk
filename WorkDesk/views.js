@@ -210,12 +210,14 @@ export function viewEmployerSettings(S, e) {
       : '')
     + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
     + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
+    + toggle('splitPdf', e.payLater ? 'Verrechnungsblatt als eigene PDF' : 'Überstundenblatt als eigene PDF', !!e.splitPdf)
     + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
     + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled)
     + selectField('seasonStart', 'Jahresbericht beginnt im', String(L.seasonStart(e)), MONTHS.map((n, i) => [String(i + 1), n]), true),
     [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
       L.isSeason(e) ? `Saison ${MONTHS[L.seasonStart(e) - 1]} bis ${MONTHS[(L.seasonStart(e) + 10) % 12]}: Aus „Jahresbericht“ wird „Saisonbericht“, Übertrag und Abschluss gelten für die Saison.` : '',
       e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
+      e.splitPdf ? 'Beim Teilen der Monatsabrechnung entstehen zwei Dateien (Stundenzettel und zweites Blatt) – nur wenn das Gerät beide auf einmal senden kann, sonst eine. Die Vorschau bleibt gleich.' : '',
       e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
 
   html += takt + begin;
