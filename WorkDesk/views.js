@@ -43,7 +43,10 @@ export function closingBase(S, e, m) {
 export function viewClosing(S, e, m) {
   const b = closingBase(S, e, m);
   const cap = m2 => (b.limit !== null ? Math.min(L.floorUnit(m2, b.unit), b.limit) : L.floorUnit(m2, b.unit));
-  const paid = cap(b.last ? b.last.paidMinutes : b.worked);
+  // Konto im Minus: zuerst ausgleichen. Reichen die Stunden, Rest auszahlen (Vorauswahl), sonst nichts auszahlen.
+  const deficit = b.before < 0 ? -b.before : 0;
+  const settle = deficit && b.worked > deficit ? cap(b.worked - deficit) : 0;
+  const paid = cap(b.last ? b.last.paidMinutes : deficit ? settle : b.worked);
   const checks = [];
   if (!b.list.length) checks.push(['Keine Einträge in diesem Monat.', true]);
   if (!b.wage) checks.push([`Für ${monthTitle(m)} ist kein Stundenlohn hinterlegt. <a href="#/a/${e.id}/einstellungen">Eintragen</a>`, true]);
@@ -87,6 +90,7 @@ export function viewClosing(S, e, m) {
      <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
      <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
      <div class="chips small">
+       ${settle ? chip(settle, 'Minus ausgleichen, Rest auszahlen') : ''}
        ${over ? '' : chip(cap(b.worked), 'Gearbeitet')}
        ${b.limit !== null ? chip(b.limit, 'Bis zur Grenze') : ''}
        <button class="chip plain" data-action="set-paid" data-min="0">Nichts auszahlen</button>
