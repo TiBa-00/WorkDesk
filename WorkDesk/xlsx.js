@@ -131,9 +131,14 @@ export function reportSheets(d) {
       [{ v: 'Vergütung', s: 'bold' }, { v: pay / 100, s: 'eurBold' }],
       ...(travel ? [[{ v: 'Gesamt mit Fahrtkosten', s: 'bold' }, { v: (pay + travelC) / 100, s: 'eurBold' }]] : []),
       // Sonderleistungen / Sonderausgaben (bereits erhalten) werden abgezogen
-      ...((d.specials || []).length ? [[], [{ v: 'Sonderleistungen / Sonderausgaben (bereits erhalten)', s: 'bold' }],
-        ...d.specials.map(x => [L.shortDate(x.date) + x.date.slice(0, 4), x.description, { v: -x.amountCents / 100, s: 'eur' }, L.SPECIAL_KINDS[x.kind] || '']),
-        [{ v: 'Auszuzahlen', s: 'bold' }, { v: L.payout(pay + travelC, d.specials).due / 100, s: 'eurBold' }]] : []),
+      ...((d.specials || []).length || d.account ? [[],
+        ...(d.account?.carry ? [[{ v: d.account.carryText, s: 'bold' }, '', { v: d.account.carry / 100, s: 'eur' }]] : []),
+        ...((d.specials || []).length ? [[{ v: 'Sonderleistungen / Sonderausgaben (bereits erhalten)', s: 'bold' }],
+          ...d.specials.map(x => [L.shortDate(x.date) + x.date.slice(0, 4), x.description, { v: -x.amountCents / 100, s: 'eur' }, L.SPECIAL_KINDS[x.kind] || ''])] : []),
+        // Geld erhalten (−), Auslagen (+), Korrekturen (±) mit Notiz
+        ...(d.account?.money.length ? [[{ v: 'Geld erhalten, Auslagen und Korrekturen', s: 'bold' }],
+          ...d.account.money.map(x => [L.shortDate(x.date) + x.date.slice(0, 4), x.note || '', { v: L.moneyEffect(x) / 100, s: 'eur' }, L.MONEY_KINDS[x.kind]])] : []),
+        [{ v: 'Auszuzahlen', s: 'bold' }, '', { v: (d.account ? d.account.due : L.payout(pay + travelC, d.specials).due) / 100, s: 'eurBold' }]] : []),
     ],
   };
   if (!yearly) return [main];
@@ -161,6 +166,11 @@ export function reportSheets(d) {
           [{ v: 'Erhalten', s: 'bold' }, { v: 'Sonderleistung', s: 'bold' }, { v: 'Betrag', s: 'bold' }, { v: 'Stunden', s: 'bold' }, { v: `Stand ${per.last.split('-').reverse().join('.')}`, s: 'bold' }],
           ...d.yearSpecials.map(r => [`${r.special.date.slice(8, 10)}.${r.special.date.slice(5, 7)}.${r.special.date.slice(0, 4)}`, r.special.description + (r.carried ? ' (Vorjahr)' : ''),
             { v: r.special.amountCents / 100, s: 'eur' }, r.special.offset ? { v: r.special.minutes / 60, s: 'num' } : '', L.specialStatus(r)])] : []),
+        // Auslagen (vom Mitarbeiter vorgestreckt): Plusstunden aufs Konto
+        ...((d.yearAdvances || []).length ? [[], [{ v: `Auslagen (vom Mitarbeiter vorgestreckt) ${per.label}`, s: 'bold' }],
+          [{ v: 'Datum', s: 'bold' }, { v: 'Auslage', s: 'bold' }, { v: 'Betrag', s: 'bold' }, { v: 'Stunden', s: 'bold' }, { v: 'Notiz', s: 'bold' }],
+          ...d.yearAdvances.map(x => [`${x.date.slice(8, 10)}.${x.date.slice(5, 7)}.${x.date.slice(0, 4)}`, x.description, { v: x.amountCents / 100, s: 'eur' }, { v: -x.minutes / 60, s: 'num' }, x.note || '']),
+          [{ v: 'Summe Auslagen', s: 'bold' }, '', { v: d.yearAdvances.reduce((s2, x) => s2 + x.amountCents, 0) / 100, s: 'eurBold' }, { v: -d.yearAdvances.reduce((s2, x) => s2 + x.minutes, 0) / 60, s: 'numBold' }]] : []),
       ],
     };
     return [summarySheet, main];
