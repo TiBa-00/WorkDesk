@@ -87,8 +87,8 @@ export function viewClosing(S, e, m) {
       'Spätere Auszahlung: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
   } else html += section('Auszahlung',
     `<div class="segmented"><button class="selected" data-action="paid-mode" data-mode="hours">in Stunden</button><button data-action="paid-mode" data-mode="euro">in Euro</button></div>
-     <label class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><input id="close-paid" inputmode="decimal" value="${L.formatAmount(paid, 60, 2)}"></label>
-     <label class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><input id="close-euro" inputmode="decimal" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"></label>
+     <div class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><div class="paid-row"><button class="step-btn" data-action="paid-step" data-step="-15" aria-label="0,25 h weniger">−0,25</button><input id="close-paid" inputmode="decimal" aria-label="Ausgezahlt (Std.)" value="${L.formatAmount(paid, 60, 2)}"><button class="step-btn" data-action="paid-step" data-step="15" aria-label="0,25 h mehr">+0,25</button></div></div>
+     <div class="field" data-paid-input="euro" hidden><span><b>Ausgezahlt (€)</b></span><div class="paid-row"><button class="step-btn" data-action="paid-step" data-step="-15" aria-label="0,25 h weniger">−0,25</button><input id="close-euro" inputmode="decimal" aria-label="Ausgezahlt (€)" value="${L.formatAmount(L.payCents(paid, b.wage), 100, 2)}"><button class="step-btn" data-action="paid-step" data-step="15" aria-label="0,25 h mehr">+0,25</button></div></div>
      <div class="chips small">
        ${over ? '' : chip(cap(b.worked), 'Gearbeitet')}
        ${b.limit !== null ? chip(b.limit, 'Bis zur Grenze') : ''}
@@ -481,7 +481,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
     const weekend = wd === 0 || wd === 6 ? ' weekend' : '';
     if (!items.length) {
       const al = cv?.allocations.find(a => a.date === iso);
-      body += `<tr class="empty${weekend}${al ? ' cl-alloc' : ''}" ${S.selectMode || pv ? '' : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}">${al ? `<span class="pick-sub alloc">Überstundentag ${L.decimalHours(al.minutes)} h (vom Konto)</span>` : ''}</td></tr>`;
+      body += `<tr class="empty${weekend}${al ? ' cl-alloc' : ''}" ${S.selectMode || pv ? '' : al ? `data-action="alloc-edit" data-date="${iso}" data-need="${cv.need}"` : `data-action="new-entry" data-id="${e.id}" data-date="${iso}"`}>${S.selectMode ? '<td></td>' : ''}<td class="day">${label}</td><td colspan="${cols - 1}">${al ? `<span class="pick-sub alloc">Überstundentag ${L.decimalHours(al.minutes)} h (vom Konto)</span>` : ''}</td></tr>`;
     } else {
       const st = pv ? pv.state(iso) || 'pick-on' : null;
       const tag = st === 'off' ? '<span class="pick-tag off">Konto</span>' : st === 'split' ? '<span class="pick-tag split">geteilt</span>' : '';
@@ -495,6 +495,11 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   }
   html += `<div class="table-wrap"><table class="grid${travel ? ' wide' : ''}">${tableHead(S, 'Tag', travel)}<tbody>${body}</tbody>${tableFoot(S, e, list, 'Summe', travel)}</table></div>`;
   html += selectBar(S, list.filter(x => S.selected.has(x.id)).length);
+  if (cv?.need) { // Überstundentage passen nicht mehr zur Aufstockung vom Konto
+    const sum = cv.allocations.reduce((s, a) => s + a.minutes, 0), dh = L.decimalHours, want = cv.worked + cv.need, have = cv.worked + sum;
+    if (sum !== cv.need) html += `<div class="warn-box alloc-diff">⚠ Auf dem Stundenzettel stehen <b>${dh(have)} h statt ${dh(want)} h</b> – ${dh(Math.abs(want - have))} h ${sum < cv.need ? 'fehlen noch. Bitte noch einen Überstundentag anlegen oder einen ändern.' : 'zu viel. Bitte einen Überstundentag kürzen oder löschen.'}
+      ${sum < cv.need ? `<button class="btn" data-action="alloc-edit" data-need="${cv.need}">+ Überstundentag</button>` : ''}</div>`;
+  }
   if (pv) { // Leiste unten: Summe auf dem Stundenzettel gegen das Ziel, Übernehmen / Abbrechen
     const dh = L.decimalHours, r = pv.res.minutes, over = r > pv.cap;
     return html + `<div class="pick-bar"><div class="row"><span>Wird ausgezahlt (Stundenzettel)</span><b class="${over ? 'negative' : ''}">${dh(r)} h · ${L.euro(L.payCents(r, closingBase(S, e, m).wage))}</b></div>
