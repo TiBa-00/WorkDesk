@@ -555,8 +555,9 @@ export function overtimeBalance(employer, overtime) {
 /** Mit Vorzeichen: "+2,00 h" / "-1,50 h" */
 export const signedHours = minutes => (minutes > 0 ? '+' : '') + hours(minutes);
 
+/** Dateiname ohne verbotene Zeichen, Leerzeichen als „_“ (z. B. Sauerwald-Transporte_Stundenzettel_Dezember_2026). */
 export function safeFileName(name) {
-  return String(name).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim() || 'WorkDesk';
+  return String(name).replace(/[\\/:*?"<>|]+/g, '-').trim().replace(/\s+/g, '_') || 'WorkDesk';
 }
 
 // ---------- Vorlagen, Monatsgrenze, Beispieldaten ----------
