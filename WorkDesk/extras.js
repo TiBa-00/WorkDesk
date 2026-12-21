@@ -3,6 +3,7 @@ import * as L from './logic.js';
 import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section, openSheet, loadJsPDF, openViewer, toast } from './ui.js';
 import * as R from './reports.js';
 import * as store from './store.js';
+import { allocFor } from './tools.js';
 
 const pad = n => String(n).padStart(2, '0');
 const icsText = s => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
@@ -103,7 +104,7 @@ export function reminderSection(e, toggle, selectField, section) {
 
 /** Abschluss: welche ganzen Tage auf den Stundenzettel kommen und welche aufs Überstundenkonto. */
 export function bankedInfo(c) {
-  closingInfo.set(c.key, { target: c.target, worked: c.worked, limit: c.limit, banked: c.banked || [], split: c.split || null, credited: !!c.credited, allocations: c.allocations || [] });
+  closingInfo.set(c.key, { target: c.target, worked: c.worked, limit: c.limit, need: c.need, banked: c.banked || [], split: c.split || null, credited: !!c.credited, allocations: c.allocations || [] });
   const own = closingPicks.get(c.key)?.target === c.target;
   if (own && (c.banked?.length || c.split)) return pickInfo(c);
   if (!c.banked?.length && !c.split) return '';
@@ -132,9 +133,9 @@ export function yearCard(S, e, year) {
     <div class="yc-grid">${box('Stunden', `${L.decimalHours(r.minutes)} h`)}${box('Lohn für Stunden', L.euro(r.pay))}
       ${e.travelEnabled || r.km ? box('Kilometer', `${L.kmText(r.km)} km`) + box('Fahrtkosten', L.euro(r.travel)) : ''}
       ${po.carry ? box(po.carryText, L.signedEuro(po.carry)) : ''}
-      ${sp.length ? box('Sonderleistungen', `- ${L.euro(po.deducted)}`) : ''}
-      ${po.received ? box('Geld erhalten', `- ${L.euro(po.received)}`) : ''}${po.advanced ? box('Auslagen', `+ ${L.euro(po.advanced)}`) : ''}${po.corrected ? box('Korrekturen', L.signedEuro(po.corrected)) : ''}
-      ${euroOnly || sp.length ? box('Auszuzahlen', L.euro(po.due)) : ''}</div>
+      ${sp.length || euroOnly ? box('Sonderleistungen', po.deducted ? `- ${L.euro(po.deducted)}` : L.euro(0)) : ''}
+      ${po.received ? box('Geld erhalten', `- ${L.euro(po.received)}`) : ''}${po.advanced || (euroOnly && L.advancesOn(e)) ? box('Auslagen', po.advanced ? `+ ${L.euro(po.advanced)}` : L.euro(0)) : ''}${po.corrected ? box('Korrekturen', L.signedEuro(po.corrected)) : ''}
+      ${!euroOnly && sp.length ? box('Auszuzahlen', L.euro(po.due)) : ''}</div>
     <p class="yc-sub">${r.count} ${r.count === 1 ? 'Einsatz' : 'Einsätze'} · ${new Set(list.map(x => x.date)).size} Arbeitstage</p>
     ${sp.length ? `<p class="yc-sub yc-specials">Sonderleistungen ${p.label}: ${sp.map(x => `${esc(x.description)} (${L.euro(x.amountCents)})`).join(', ')}</p>` : ''}</div>`;
 }
@@ -733,7 +734,7 @@ function splitSheet(ctx, e, day, pv) {
 }
 
 /** Eigener Überstundentag (Ausgleichstag selbst anlegen): Datum und Stunden, Warnung bei ungewöhnlichen Werten. */
-export function allocSheet(e, m, list, items, open, onAdd) {
+export function allocSheet(e, m, list, items, open, onAdd, cur = null, onDelete = null) {
   const key = `${m.year}-${String(m.month).padStart(2, '0')}`, dh = L.decimalHours;
   const maxDay = Math.min(L.ALLOC_MAX || 780, e.allocationMaxMinutes || 480);
   const worked = new Map(); list.forEach(x => worked.set(x.date, (worked.get(x.date) || 0) + L.entryMinutes(x)));
@@ -744,7 +745,7 @@ export function allocSheet(e, m, list, items, open, onAdd) {
   const special = date => (hol.has(date) ? `Feiertag (${hol.get(date)})` : sunday(date) ? 'Sonntag' : '');
   // Vorschlag: erster freier Werktag, sonst erster freier Tag
   const days = Array.from({ length: n }, (_, k) => iso(k + 1)).filter(d => !worked.has(d) && !used.has(d));
-  let date = days.find(d => !special(d)) || days[0] || '';
+  let date = cur?.date || days.find(d => !special(d)) || days[0] || '';
   // Monatskalender: Arbeitstage und schon vergebene Überstundentage gesperrt, Sonn- und Feiertage grau (mit Warnung wählbar)
   const first = (L.parseDate(iso(1)).weekday + 6) % 7;
   let cells = '<span></span>'.repeat(first);
@@ -754,15 +755,16 @@ export function allocSheet(e, m, list, items, open, onAdd) {
   }
   let warned = '';
   const form = openSheet({
-    title: 'Eigener Überstundentag', submitLabel: 'Hinzufügen',
+    title: cur ? 'Überstundentag ändern' : 'Eigener Überstundentag', submitLabel: cur ? 'Sichern' : 'Hinzufügen',
     body: `<div class="card"><div class="field"><span>Datum</span><b id="cal-date"></b></div>
         <div class="cal"><div class="cal-head">${MONTHS[m.month - 1]} ${m.year}</div>
           <div class="cal-grid">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(w => `<span class="cal-wd">${w}</span>`).join('')}${cells}</div>
           <div class="cal-legend"><span><i class="cal-l busy"></i>gearbeitet</span><span><i class="cal-l used"></i>schon Überstundentag</span><span><i class="cal-l grey"></i>Sonn-/Feiertag</span></div>
           <p class="row-text small" id="cal-info"></p></div>
         <input type="hidden" name="date" value="${date}">
-        <label class="field"><span>Stunden</span><input name="hours" inputmode="decimal" value="${open > 0 ? L.formatAmount(Math.min(open, maxDay), 60, 2) : ''}" autocomplete="off"></label>
+        <label class="field"><span>Stunden</span><input name="hours" inputmode="decimal" value="${cur ? L.formatAmount(cur.minutes, 60, 2) : open > 0 ? L.formatAmount(Math.min(open, maxDay), 60, 2) : ''}" autocomplete="off"></label>
         <div class="row"><span>Noch zu verteilen</span><b>${dh(Math.max(0, open))} h</b></div></div>
+      ${cur ? '<button type="button" class="btn danger-btn" data-alloc-del>Überstundentag löschen</button>' : ''}
       <div class="warn-box" id="alloc-warn" hidden></div>
       <p class="card-foot">Erscheint im Stundenzettel als „Überstundenverrechnung“ (in der Vorschau blau). An Arbeitstagen geht das nicht – der Stundenzettel hat pro Tag nur eine Zeile. Sonn- und Feiertage sowie Tage außerhalb der Regeln (unter 2 h, über ${dh(maxDay)} h) sind möglich – dann kommt erst eine Warnung.</p>`,
     onSubmit: f => {
@@ -777,7 +779,7 @@ export function allocSheet(e, m, list, items, open, onAdd) {
         minutes > open ? `mehr als noch zu verteilen ist (${dh(Math.max(0, open))} h)` : ''].filter(Boolean);
       if (w.length && warned !== `${date}:${minutes}`) {
         warned = `${date}:${minutes}`;
-        const box = form.querySelector('#alloc-warn'); box.textContent = `⚠ ${w.join('; ')}. Trotzdem so übernehmen? Dann nochmal auf „Hinzufügen“ tippen.`; box.hidden = false;
+        const box = form.querySelector('#alloc-warn'); box.textContent = `⚠ ${w.join('; ')}. Trotzdem so übernehmen? Dann nochmal auf „${cur ? 'Sichern' : 'Hinzufügen'}“ tippen.`; box.hidden = false;
         return 'Bitte die Warnung prüfen.';
       }
       onAdd({ date, minutes });
@@ -793,6 +795,7 @@ export function allocSheet(e, m, list, items, open, onAdd) {
     info.textContent = msg || (sp ? `⚠ ${sp} – beim Hinzufügen kommt eine Warnung.` : '');
     info.className = `row-text small${msg || sp ? ' warn' : ''}`;
   };
+  form.querySelector('[data-alloc-del]')?.addEventListener('click', () => { form.closest('dialog').close(); onDelete?.(); });
   form.querySelector('.cal-grid').addEventListener('click', ev => {
     const b = ev.target.closest('[data-cal-day]');
     if (!b) return;
@@ -859,4 +862,4 @@ export function pickActions(ctx, closingBase) {
 
 
 /** Stand der laufenden Abrechnung für die normale Tabelle (gelb = aufs Konto, orange = geteilt, blau = Überstundentag). */
-export const closingView = key => closingInfo.get(key) || null;
+export const closingView = key => { const i = closingInfo.get(key); return i && { ...i, allocations: i.need ? allocFor(key) : [] }; };
