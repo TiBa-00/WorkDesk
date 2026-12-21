@@ -24,7 +24,7 @@ export const DEFAULT_EMPLOYER = {
 
 /** Ein Arbeitseintrag. start/end sind die bestätigten Zeiten (HH:MM); beim Stempeln bleiben Roh- und gerundete Zeit erhalten. */
 export const DEFAULT_ENTRY = {
-  id: '', employerId: '', date: '', start: '', end: '', breakMinutes: 0, note: '', route: null,
+  id: '', employerId: '', date: '', start: '', end: '', breakMinutes: 0, note: '', route: null, marked: false, // marked: nur in der Vorschau grün
   rawStart: null, rawEnd: null, roundedStart: null, roundedEnd: null, createdAt: null, updatedAt: null, history: [],
 };
 
