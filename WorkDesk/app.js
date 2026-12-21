@@ -35,7 +35,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.36';
+export const APP_VERSION = '1.37';
 
 let state;
 let loadFailed = false;
@@ -460,7 +460,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer, main) {
     workedMinutes: c.worked, paidMinutes: c.paid, paidCents: L.closingCents(e, c.list, c, c.wage), wageCents: c.wage, before: c.before, after: c.after, note: c.note, signed: !!d.signature,
     specialMinutes: L.monthSpecialMinutes(state, e.id, monthKey(m)), // zum Erkennen späterer Änderungen
     allocations: c.allocations, credited: c.credited, banked: c.banked, split: c.split, mainPages: main, // Seiten des Stundenzettels (fürs Teilen als zwei PDFs)
-    fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf'),
+    fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? `_Version_${version}.pdf` : '.pdf'),
   };
   pdfCache.set(report.id, bytes);
   state.overtime = state.overtime.filter(t => t.reportKey !== c.key);
@@ -493,7 +493,7 @@ async function previewYearClosing(e, year) {
       onClick: cur => {
         const version = (L.reportsFor(state.reports, e.id, year, 0).at(-1)?.version || 0) + 1;
         const report = { id: L.uuid(), employerId: e.id, year, month: 0, yearly: true, version, createdAt: new Date().toISOString(),
-          fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? ` (Version ${version}).pdf` : '.pdf') };
+          fileName: R.reportFileName(d, 'pdf').replace(/\.pdf$/, version > 1 ? `_Version_${version}.pdf` : '.pdf') };
         pdfCache.set(report.id, cur.bytes);
         state.reports.push(report);
         viewer.setShare(cur.blob, report.fileName, `${L.yearWord(e)}abschluss ${L.period(e, year).label} · erstellt`);
