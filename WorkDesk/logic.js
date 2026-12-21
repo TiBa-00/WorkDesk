@@ -3,7 +3,7 @@
 export const BACKUP_FORMAT = 1;
 export const FIRST_MONTH = { year: 2027, month: 1 };
 
-export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '', signature: null, templateTexts: {}, presetTexts: [] };
+export const DEFAULT_SETTINGS = { homeAddress: '', activeEmployerId: '', accent: 'blue', appearance: 'system', personName: '', signature: null, templateTexts: {}, presetTexts: [], checkEnabled: true };
 
 export const DEFAULT_EMPLOYER = {
   id: '', createdAt: null, archived: false,
@@ -695,6 +695,7 @@ export function pickPaidDays(entries, target, step = 15, minutesOf = entryMinute
       if (part >= SPLIT_KEEP_MIN && s + part > best.minutes) best = { minutes: s + part, idx: [...idx, i], split: { date: d.date, keep: part } };
     }
   });
+  if (!best.minutes) return { keep: days.map(d => d.date), bank: [], minutes: 0, split: null }; // kein Tag passt: wie „Nichts auszahlen“ (alle gelb)
   const chosen = new Set(best.idx);
   return { keep: days.filter((_, i) => chosen.has(i)).map(d => d.date), bank: days.filter((_, i) => !chosen.has(i)).map(d => d.date), minutes: best.minutes, split: best.split };
 }
