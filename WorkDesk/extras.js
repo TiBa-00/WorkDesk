@@ -1,9 +1,12 @@
 // Erinnerungen (Kalender-Datei und Hinweise beim Öffnen) und Jahresabschluss.
 import * as L from './logic.js';
-import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, section, openSheet, loadJsPDF, openViewer, toast } from './ui.js';
+import { esc, MONTHS, monthTitle, monthKey, fmtDate, timeRow, wireTimePickers, setTimePicker, openSheet, loadJsPDF, openViewer, toast } from './ui.js';
 import * as R from './reports.js';
 import * as store from './store.js';
 import { allocFor } from './tools.js';
+import { openSection } from './advances.js';
+export { specialsLink, specialsView } from './advances.js';
+export const moneyList = openSection;
 
 const pad = n => String(n).padStart(2, '0');
 const icsText = s => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, m => '\\' + m).replace(/\n/g, '\\n');
@@ -147,17 +150,6 @@ export function moneyButtons(e) {
     : e.payLater ? `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>` : '';
   const adv = L.advancesOn(e) ? `<button class="btn money-btn advance-btn" data-action="money" data-id="${e.id}" data-kind="advance">€ Auslage …</button>` : '';
   return recv && adv ? `<div class="stamp-pair money-pair">${recv}${adv}</div>` : recv + adv;
-}
-
-/** Liste „Geld erhalten & Auslagen“ eines Jahres (antippen = bearbeiten/löschen). */
-export function moneyList(S, e, year) {
-  if (e.template !== 'yearly' || e.docOnly) return '';
-  const p = L.period(e, year), list = L.moneyIn(S.state, e.id, p);
-  if (!list.length) return '';
-  return `<section><h2 class="card-title">Geld erhalten & Auslagen ${p.label}</h2><div class="card">${list.map(x => `<button class="list-row plain" data-action="money" data-id="${e.id}" data-mid="${x.id}">
-      <span class="grow">${L.shortDate(x.date)} · ${L.MONEY_KINDS[x.kind]}${x.note ? `<small class="muted block">${esc(x.note)}</small>` : ''}</span>
-      <b class="nowrap ${L.moneyEffect(x) < 0 ? 'negative' : 'ok'}">${L.signedEuro(L.moneyEffect(x))}</b><span class="chev">›</span></button>`).join('')}</div>
-    <p class="card-foot">Geld erhalten senkt „Auszuzahlen“, Auslagen erhöhen es, Korrekturen wie eingetragen. Antippen zum Ändern oder Löschen.</p></section>`;
 }
 
 /** Einstellungen bei der Jahresabrechnung in Euro: übernommener Stand, Korrekturen, aktueller Stand (statt Überstundenkonto). */
@@ -375,68 +367,6 @@ export function wireRunStart(ctx, toast) {
 /** Kurzer Hinweis unter dem Überstundenkonto auf der Arbeitgeberseite: wann Stunden und Geld aufs Konto kommen. */
 export function otHint(e) {
   return `<p class="row-text small muted ot-hint">Die Stunden des laufenden Monats kommen erst mit der Abrechnung aufs Konto.${e.payLater ? ' „Geld erhalten“ wird sofort abgezogen.' : ''}</p>`;
-}
-
-/** Stand jeder Sonderleistung (chronologisch abgearbeitet) – bei allen Arbeitgebern nur mit abgerechneten Stunden. */
-function specialStates(st, e) {
-  return L.specialLedger(st, e).items;
-}
-
-/** Offene Stunden gelten nach einem Lohnwechsel zum aktuellen Lohn (Konto wurde wertgleich umgerechnet). */
-const nowWage = (e, x) => { const m = L.currentMonth(new Date()); return L.settingsFor(e, m.year, m.month)?.hourlyWageCents || x.wageCents; };
-function specialStatusText(e, x, items) {
-  if (e.template === 'yearly') return `vom Jahresverdienst ${x.date.slice(0, 4)} abgezogen`;
-  if (L.isAdvance(x)) return 'Auslage · dem Überstundenkonto gutgeschrieben';
-  if (!x.offset) return 'nicht verrechnet';
-  const it = items.get(x.id);
-  if (!it) return '';
-  return it.remaining ? `noch offen ${L.hours(it.remaining)} = ${L.euro(L.payCents(it.remaining, nowWage(e, x)))}` : `abgearbeitet am ${fmtDate(it.doneDate)}`;
-}
-
-function specialRow(e, x, items) {
-  const it = items.get(x.id), open = e.template !== 'yearly' && x.offset && it?.remaining;
-  return `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
-    <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}
-      <small class="muted block">${L.euro(x.amountCents)}${x.offset && x.minutes ? ` = ${L.isAdvance(x) ? L.signedHours(-x.minutes) : L.hours(x.minutes)}` : ''} · <span class="${open ? 'warn' : 'ok'}">${specialStatusText(e, x, items)}</span></small></span>
-    <span class="chev">›</span></button></div>`;
-}
-
-/** Arbeitgeberseite: nur ein Knopf zur Liste, mit kurzer Zusammenfassung. */
-export function specialsLink(S, e) {
-  const st = S.state, list = st.specials.filter(x => x.employerId === e.id);
-  const items = specialStates(st, e);
-  const open = e.template === 'yearly' ? [] : list.filter(x => x.offset && items.get(x.id)?.remaining);
-  const openMin = open.reduce((s, x) => s + items.get(x.id).remaining, 0);
-  const info = !list.length ? 'noch keine' : open.length ? `${open.length} offen · ${L.hours(openMin)}` : 'alle abgearbeitet';
-  return section('Sonderleistungen', `<a class="list-row plain" href="#/a/${e.id}/sonderleistungen"><span class="grow">Sonderleistungen &amp; Sachleistungen<small class="muted block">${info}</small></span><span class="chev">›</span></a>`);
-}
-
-/** Eigene Seite: alle Sonderleistungen nach Jahren, aufklappbar (aktuelles Jahr offen). */
-export function specialsView(S, e, header) {
-  const st = S.state, now = new Date().getFullYear();
-  const list = st.specials.filter(x => x.employerId === e.id).sort((a, b) => b.date.localeCompare(a.date));
-  const items = specialStates(st, e);
-  let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Sonderleistungen' });
-  if (e.template !== 'yearly') {
-    const open = list.filter(x => x.offset && items.get(x.id)?.remaining);
-    const min = open.reduce((s, x) => s + items.get(x.id).remaining, 0);
-    const cents = open.reduce((s, x) => s + L.payCents(items.get(x.id).remaining, nowWage(e, x)), 0);
-    html += section('Stand', `<div class="row"><span>Noch offen</span><b class="${min ? 'negative' : ''}">${min ? `${L.hours(min)} = ${L.euro(cents)}` : 'nichts – alles abgearbeitet'}</b></div>`,
-      'Gearbeitete Stunden werden der Reihe nach mit der ältesten offenen Sonderleistung verrechnet. Ist das Überstundenkonto beim Erhalt im Plus, wird sofort verrechnet.');
-  }
-  html += `<button class="btn" data-action="new-special" data-id="${e.id}">+ Sonderleistung / Sachleistung</button>`;
-  if (e.template !== 'yearly') html += `<button class="btn advance-line" data-action="money" data-id="${e.id}" data-kind="advance">+ Auslage (vorgestreckt)</button>`;
-  const keyOf = d => L.periodKeyOf(e, Number(d.slice(0, 4)), Number(d.slice(5, 7)));
-  const nowKey = L.viewKey(e, now), firstKey = Math.min(nowKey, ...list.map(x => keyOf(x.date)), ...st.entries.filter(x => x.employerId === e.id).map(x => keyOf(x.date)));
-  for (let y = nowKey; y >= firstKey; y--) {
-    const p = L.period(e, y);
-    const yl = list.filter(x => L.inPeriod(p, x.date));
-    const sp = yl.filter(x => !L.isAdvance(x)), adv = yl.filter(L.isAdvance);
-    const sum = sp.reduce((s, x) => s + x.amountCents, 0), advSum = adv.reduce((s, x) => s + x.amountCents, 0);
-    html += `<details class="year-fold" ${y === nowKey ? 'open' : ''}><summary><b>${L.isSeason(e) ? p.name : p.label}</b><span class="muted">${yl.length ? [sp.length ? `${sp.length} · ${L.euro(sum)}` : '', adv.length ? `Auslagen ${L.euro(advSum)}` : ''].filter(Boolean).join(' · ') : 'keine'}</span></summary>
-      <div class="card">${yl.length ? yl.map(x => specialRow(e, x, items)).join('') : '<p class="row-text muted">Keine Einträge.</p>'}</div></details>`;
-  }
-  return html;
 }
 
 // ---------- Anderer Stundenlohn für einen einzelnen Eintrag ----------
