@@ -128,10 +128,21 @@ export function checkYear(state, e, key, d) {
   const before = L.overtimeBalance(e, state.overtime.filter(t => (t.date || '') < p.first));
   out.push(same(`Übertrag aus ${p.prevLabel}`, s.carryIn, before, 'h', { hint: 'Der Übertrag passt nicht zum Stand am Ende des Vorjahres.' }));
   out.push(same(`Stand am ${p.last.split('-').reverse().join('.')}`, s.endBalance, bal(p.last)));
-  const allClosed = s.months.every(x => !x.count || x.reportPaid !== null);
-  if (allClosed) out.push(same('Übertrag + Monate + Korrekturen = Stand', s.carryIn + s.totals.overtime + s.corrections + s.conversion, s.endBalance, 'h',
+  // Überstunden-Spalte = was im Monat gebucht ist (Abrechnung, Sonderleistungen/Auslagen, Geld erhalten) – geht immer auf, auch mit offenen Monaten
+  out.push(same('Übertrag + Monate + Korrekturen = Stand', s.carryIn + s.totals.overtime + s.corrections + s.conversion, s.endBalance, 'h',
     { hint: 'Eine Monatsbuchung fehlt oder ist doppelt. Prüfe die Monate mit Sonderleistungen, Auslagen oder Korrekturen.' }));
-  else out.push(pass('Noch nicht alle Monate abgerechnet – Stand vorläufig'));
+  // Ausgezahlt = nur abgerechnete Stunden (+ Geld erhalten), Sonderleistungen/Auslagen eigene Spalte – unabhängig aus den Daten
+  let paidX = 0, sonderX = 0;
+  for (const { year: y, month: mo } of p.months) {
+    const ym = `${y}-${pad(mo)}`, rep = L.reportsFor(state.reports, e.id, y, mo).at(-1);
+    paidX += (rep ? rep.paidMinutes : 0) - sum(state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment' && t.date.startsWith(ym)), t => t.minutes);
+    sonderX -= sum(state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(ym)), x => x.minutes);
+  }
+  out.push(same('Ausgezahlt = nur abgerechnete Stunden (ohne Sonderleistungen)', s.totals.paid, paidX, 'h', { hint: 'In „Ausgezahlt“ sind Sonderleistungen oder Auslagen mitgezählt.' }));
+  out.push(same('Spalte Sonderleistungen/Auslagen', s.totals.sonder, sonderX, 'h', { hint: 'Eine Sonderleistung oder Auslage fehlt in der Spalte oder ist doppelt.' }));
+  const openM = s.months.filter(x => x.open);
+  out.push(openM.every(x => x.paid === null || x.paymentMinutes) ? pass(openM.length ? `Nicht abgerechnete Monate als „offen“ (${openM.length})` : 'Alle Monate abgerechnet')
+    : { ok: false, label: 'Offene Monate', found: 0, expected: 0, unit: 'h', hint: 'Ein nicht abgerechneter Monat zeigt eine Auszahlung.' });
   out.push(same('Gearbeitet = Summe der Einträge', sum(s.months, x => x.worked), sum(state.entries.filter(x => mine(x) && L.inPeriod(p, x.date)), x => L.entryMinutes(x))));
   return out;
 }
