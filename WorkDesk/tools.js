@@ -3,6 +3,7 @@
 import * as L from './logic.js';
 import { esc, openSheet, toast } from './ui.js';
 import { fmtValue } from './check.js';
+import * as R from './reports.js';
 
 // ---------- aus app.js ausgelagert (Platz) ----------
 /** Überstundentage der gerade offenen Abrechnung (bearbeitbar, bis die Abrechnung neu geöffnet wird). */
@@ -48,6 +49,20 @@ export function noteSuggestions(state, emp) {
 export function moreActions(ctx, allocSheet) {
   return {
     'alloc-edit': b => allocFromTable(ctx, allocSheet, b),
+    'add-adv-preset': b => { // Standard-Sonderleistung / -Auslage (Einstellungen des Arbeitgebers)
+      const kind = b.dataset.kind || 'advance', f = kind === 'special' ? 'specialPresets' : 'advancePresets';
+      const e = ctx.state.employers.find(x => x.id === b.dataset.id), input = document.getElementById(`new-${kind}-preset`), title = input?.value.trim();
+      if (!e || !title) return toast('Bitte einen Namen eintragen.');
+      if ((e[f] ||= []).some(a => a.title.toLowerCase() === title.toLowerCase())) return toast('Gibt es schon.');
+      e[f].push({ id: L.uuid(), title });
+      ctx.commit(`${kind === 'special' ? 'Standard-Sonderleistung' : 'Standard-Auslage'} „${title}“`); ctx.render();
+      document.getElementById(`new-${kind}-preset`)?.focus();
+    },
+    'del-adv-preset': b => {
+      const f = b.dataset.kind === 'special' ? 'specialPresets' : 'advancePresets', e = ctx.state.employers.find(x => x.id === b.dataset.id);
+      e[f] = (e[f] || []).filter(a => a.id !== b.dataset.preset);
+      ctx.commit('Standard entfernt'); ctx.render();
+    },
     'preset-add': () => openSheet({
       title: 'Standardtext', submitLabel: 'Hinzufügen',
       body: `<div class="card"><label class="field"><span>Text</span><input name="t" placeholder="z. B. TL Brilon" autocomplete="off"></label></div>
@@ -141,4 +156,44 @@ export function gate(ctx, results, again) {
       location.hash = `#/a/${eid}/monat/${d.slice(0, 7)}${host ? '/abschluss' : ''}`;
     }));
   });
+}
+
+/** Daten für Stundenzettel und Überstundenblatt der Abrechnung (aus app.js ausgelagert). */
+export function buildClosingData(state, e, m, c) {
+  const monthKey = x => `${x.year}-${String(x.month).padStart(2, '0')}`;
+  const d = R.reportData(state, e, m.year, m.month, false);
+  if (c.sign && state.settings.signature) {
+    d.signature = state.settings.signature;
+    d.signEmployee = true;
+  } else {
+    d.signature = null;
+  }
+  d.allocations = c.allocations.map(a => ({ ...a, ...L.earlyShift(e, a.date, a.minutes) }));
+  d.credited = c.credited;
+  const { kept, banked } = L.sheetEntries(d.entries, c);
+  d.entries = kept;
+  d.bankedDays = banked.filter(x => !x.splitPart).map(x => L.parseDate(x.date).day); // leere Zeilen in der Vorschau orange
+  d.payLater = !!e.payLater;
+  d.settle = e.payLater ? L.settleInfo(state, e, monthKey(m), c) : null;
+  const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
+  const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
+  const { carryIn, history, period } = L.periodHistory(state, e, m, c.key, c.diff); // Verlauf im Jahr bzw. in der Saison
+  d.overtime = {
+    before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
+    allocations: c.allocations, credited: c.credited, specials, carryIn, history, period, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
+    paidCents: L.closingCents(e, c.list, c, c.wage), conv: state.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(monthKey(m))),
+    moves: L.monthMoves(state, e, monthKey(m), c.key),
+    date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
+  };
+  return d;
+}
+
+/** Jahres- bzw. Saisonabschluss vor dem Ende des Zeitraums: Warnung, die man bestätigen kann. true = weitermachen. */
+export function earlyCloseOk(state, e, key, today = L.dateKey(new Date())) {
+  const p = L.period(e, key), word = L.yearWord(e);
+  const open = L.yearSummary(state, e, key).months.filter(m => m.open).map(m => L.MONTH_NAMES[m.month - 1]);
+  if (today >= p.last && !open.length) return true;
+  const why = [today < p.last ? `${p.label} läuft noch bis ${p.last.split('-').reverse().join('.')} – spätere Monate fehlen.` : '',
+    open.length ? `Noch nicht abgerechnet: ${open.join(', ')} – diese Monate stehen als „offen“ drin.` : ''].filter(Boolean).join('\n');
+  return confirm(`${word}abschluss ${p.label} jetzt schon erstellen?\n\n${why}\n\nTrotzdem erstellen? Du kannst ihn später neu erstellen (neue Version).`);
 }
