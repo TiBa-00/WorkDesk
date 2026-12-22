@@ -1,4 +1,6 @@
 // Reine Rechen- und Datenlogik. Keine Oberfläche, damit sie sich testen lässt.
+import { holidays } from './holidays.js';
+export { holidays };
 
 export const BACKUP_FORMAT = 1;
 export const FIRST_MONTH = { year: 2027, month: 1 };
@@ -382,14 +384,31 @@ export function unbookedMinutes(state, employer) {
 export function specialLedger(state, employer, { extra = [], excludeKey = null, until = '9999' } = {}) {
   const specials = new Map(state.specials.filter(x => x.employerId === employer.id).map(x => [x.id, x]));
   const events = [...state.overtime.filter(t => t.employerId === employer.id && (!excludeKey || t.reportKey !== excludeKey))
-    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId, first: t.kind === 'wage' })), ...extra]
+    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId, first: t.kind === 'wage', oldWage: t.oldWage, newWage: t.newWage })), ...extra]
     .filter(ev => ev.date <= until)
     .sort((a, b) => a.date.localeCompare(b.date) || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.minutes - b.minutes); // Lohn-Umrechnung zuerst // am selben Tag erst Abzüge, dann Plusstunden
   const opening = employer.openingOvertimeMinutes || 0;
   let credit = Math.max(0, opening);
   const queue = opening < 0 ? [{ total: -opening, remaining: -opening, doneDate: null }] : [];
   const items = new Map();
+  const u = unit(employer);
   for (const ev of events) {
+    // Neuer Stundenlohn bei offenen Sonderleistungen: jede einzeln wertgleich umrechnen (abgerundet, zugunsten des Mitarbeiters);
+    // der Rest der Konto-Umrechnung bleibt als Guthaben, damit der Stand genau zum Überstundenkonto passt.
+    if (ev.first && ev.oldWage && ev.newWage && queue.length) {
+      const before = queue.reduce((s, q) => s + q.remaining, 0);
+      for (const q of queue) {
+        const to = Math.floor(q.remaining * ev.oldWage / ev.newWage / u + 1e-9) * u;
+        (q.conv ||= []).push({ date: ev.date, from: q.remaining, to, oldWage: ev.oldWage, newWage: ev.newWage });
+        q.remaining = to;
+        if (!to) q.doneDate = ev.date;
+      }
+      credit += ev.minutes - (before - queue.reduce((s, q) => s + q.remaining, 0));
+      if (credit < 0) { queue[0].remaining -= credit; queue[0].doneDate = null; credit = 0; } // Rundungsrest bleibt offen
+      for (let k = queue.length - 1; k >= 0; k--) if (!queue[k].remaining) queue.splice(k, 1);
+      while (credit > 0 && queue.length) { const q = queue[0], use = Math.min(credit, q.remaining); q.remaining -= use; credit -= use; if (!q.remaining) { q.doneDate = ev.date; queue.shift(); } }
+      continue;
+    }
     let m = Math.abs(ev.minutes);
     if (ev.minutes >= 0) {
       while (m > 0 && queue.length) {
@@ -849,21 +868,20 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
     const specials = (state.specials || []).filter(x => x.employerId === employer.id && x.offset && x.date.startsWith(prefix));
     // Sonderleistungen zählen als ausgezahlt; Auslagen (vom Mitarbeiter vorgestreckt) gehen als Plus aufs Konto
     const specialMinutes = sumBy(specials.filter(x => !isAdvance(x)), x => x.minutes), advanceMinutes = -sumBy(specials.filter(isAdvance), x => x.minutes);
-    const conv = inYear.filter(t => t.kind === 'wage' && t.date.startsWith(prefix));
-    const notes = [yearNotes(employer, year).months[month], report?.note, ...conv.map(t => `Überstundenkonto zum ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}. umgerechnet: ${t.note.replace('Neuer Stundenlohn: ', '')}`),
-      ...ownList.map(x => `${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${x.note || 'Eintrag'}: ${decimalHours(entryMinutes(x))} h mit anderem Stundenlohn ${formatAmount(x.wageCents, 100, 2)} €${wage ? ` = ${decimalHours(equivMinutes(employer, x, wage))} h zu ${formatAmount(wage, 100, 2)} €` : ''}`), ...specials.map(x => `${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${decimalHours(x.minutes)} h)`)].filter(Boolean);
+    const notes = [yearNotes(employer, year).months[month], report?.note, // Umrechnung bei neuem Lohn: eigene Zeile in der Übersicht
+      ...ownList.map(x => `${x.date.slice(8, 10)}.${x.date.slice(5, 7)}. ${x.note || 'Eintrag'}: ${decimalHours(entryMinutes(x))} h mit anderem Stundenlohn ${formatAmount(x.wageCents, 100, 2)} €${wage ? ` = ${decimalHours(equivMinutes(employer, x, wage))} h zu ${formatAmount(wage, 100, 2)} €` : ''}`)].filter(Boolean); // Sonderleistungen und Auslagen: unten je einmal mit Vorzeichen
     // „Geld erhalten“ (Spätere Auszahlung): zählt im Monat des Zahlungseingangs als ausgezahlt.
     const payments = inYear.filter(t => t.kind === 'payment' && t.date.startsWith(prefix)).sort((a, b) => a.date.localeCompare(b.date));
     const paymentMinutes = -sumBy(payments, t => t.minutes);
     if (payments.length) notes.push('Lohn erhalten ' + payments.map(t => `am ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.: ${formatAmount(t.amountCents || 0, 100, 2)} €`).join(', '));
     // kurz im Monat: erhaltene Sonderleistungen und Auslagen (ausführlich unten in der Jahresübersicht)
-    for (const x of specials) notes.push(`${isAdvance(x) ? 'Auslage' : 'Sonderleistung'} ${x.date.slice(8, 10)}.${x.date.slice(5, 7)}.: ${x.description} ${formatAmount(x.amountCents, 100, 2)} € (${signedHours(-x.minutes)})`);
+    for (const x of specials) notes.push(`${isAdvance(x) ? 'Auslage' : 'Sonderleistung'}: ${x.description} (${formatAmount(x.amountCents, 100, 2)} € = ${signedHours(-x.minutes)})`);
     const closed = !!report || specials.length > 0 || payments.length > 0;
     months.push({
-      month, year: y, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes, advanceMinutes,
+      month, year: y, worked, count: list.length, wage, closed, note: notes.join('; '), specialMinutes, paymentMinutes, advanceMinutes, sonder: advanceMinutes - specialMinutes,
       workedCents: sumBy(list, x => payCents(entryMinutes(x), hasOwnWage(x) ? x.wageCents : wage)), ownWage: list.some(hasOwnWage),
       specialCents: sumBy(specials.filter(x => !isAdvance(x)), x => x.amountCents), advanceCents: sumBy(specials.filter(isAdvance), x => x.amountCents), paymentCents: sumBy(payments, t => t.amountCents || 0), open: list.length > 0 && !report,
-      paid: closed ? (report ? report.paidMinutes : 0) + specialMinutes + paymentMinutes : null,
+      paid: report || payments.length ? (report ? report.paidMinutes : 0) + paymentMinutes : null, // nur Stunden (Sonderleistungen eigene Spalte)
       overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes - paymentMinutes + advanceMinutes : null,
       reportPaid: report ? report.paidMinutes : null, reportPaidCents: report?.paidCents ?? null,
     });
@@ -872,9 +890,9 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
   return {
     year, period: per, months, carryIn, generalNote: yearNotes(employer, year).general || '',
     totals: {
-      worked: sumBy(months, m => m.worked), paid: sumBy(closed, m => m.paid), overtime: sumBy(closed, m => m.overtime),
+      worked: sumBy(months, m => m.worked), paid: sumBy(months, m => m.paid || 0), sonder: sumBy(months, m => m.sonder), overtime: sumBy(closed, m => m.overtime),
       workedCents: sumBy(months, m => m.workedCents),
-      paidCents: sumBy(closed, m => (m.reportPaidCents ?? payCents(m.reportPaid || 0, m.wage)) + m.specialCents + m.paymentCents),
+      paidCents: sumBy(closed, m => (m.reportPaidCents ?? payCents(m.reportPaid || 0, m.wage)) + m.paymentCents),
       overtimeCents: sumBy(closed, m => payCents(m.overtime, m.wage)),
     },
     corrections: sumBy(inYear.filter(t => !['closing', 'special', 'payment', 'wage'].includes(t.kind)), t => t.minutes),
@@ -886,36 +904,6 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
 }
 
 // ---------- Feiertage, Ausgleichstage, Sonderleistungen ----------
-
-function easter(year) {
-  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
-  const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
-  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
-  return new Date(year, month - 1, day);
-}
-
-/** Gesetzliche Feiertage eines Jahres im Bundesland (landesweite Feiertage; örtliche wie Mariä Himmelfahrt in Bayern fehlen). */
-export function holidays(year, state = 'NW') {
-  const out = new Map();
-  const add = (date, name) => out.set(dateKey(date), name);
-  const fixed = (m, d, name) => add(new Date(year, m - 1, d), name);
-  const e = easter(year);
-  const rel = (days, name) => add(new Date(e.getFullYear(), e.getMonth(), e.getDate() + days), name);
-  fixed(1, 1, 'Neujahr'); rel(-2, 'Karfreitag'); rel(1, 'Ostermontag'); fixed(5, 1, 'Tag der Arbeit');
-  rel(39, 'Christi Himmelfahrt'); rel(50, 'Pfingstmontag'); fixed(10, 3, 'Tag der Deutschen Einheit');
-  fixed(12, 25, '1. Weihnachtstag'); fixed(12, 26, '2. Weihnachtstag');
-  const has = list => list.includes(state);
-  if (has(['BW', 'BY', 'ST'])) fixed(1, 6, 'Heilige Drei Könige');
-  if (has(['BE', 'MV'])) fixed(3, 8, 'Internationaler Frauentag');
-  if (has(['BW', 'BY', 'HE', 'NW', 'RP', 'SL'])) rel(60, 'Fronleichnam');
-  if (has(['SL'])) fixed(8, 15, 'Mariä Himmelfahrt');
-  if (has(['TH'])) fixed(9, 20, 'Weltkindertag');
-  if (has(['BB', 'MV', 'SN', 'ST', 'TH', 'HB', 'HH', 'NI', 'SH'])) fixed(10, 31, 'Reformationstag');
-  if (has(['BW', 'BY', 'NW', 'RP', 'SL'])) fixed(11, 1, 'Allerheiligen');
-  if (has(['SN'])) { const d = new Date(year, 10, 22); while (d.getDay() !== 3) d.setDate(d.getDate() - 1); add(d, 'Buß- und Bettag'); }
-  return out;
-}
 
 /** Wochentage für Ausgleichstage, wichtigster zuerst (Konzept 8.3): Sa, Fr, Mo, Do, Di, Mi, So. */
 export const ALLOCATION_PRIORITY = [6, 5, 1, 4, 2, 3, 0];
