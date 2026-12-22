@@ -11,6 +11,7 @@ import {
   loadJsPDF,
   openViewer,
 } from './ui.js';
+import { presetChips, wirePresets } from './advances.js';
 
 export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods') {
   const yearlyOnly = e.template === 'yearly'; // kein Überstundenkonto: Abzug in der Jahresabrechnung
@@ -22,7 +23,9 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
     title: existing ? `${adv ? 'Auslage' : 'Sonderleistung'} bearbeiten` : adv ? 'Auslage erfassen' : 'Sonderleistung erfassen', submitLabel: 'Sichern',
     body: `<div class="card">
         <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label>
-        <label class="field"><span>Beschreibung</span><input name="description" value="${esc(v.description)}" placeholder="${adv ? 'z. B. Diesel getankt' : 'z. B. Tablet gekauft'}" autocomplete="off"></label>
+        <label class="field"><span id="special-name">${adv ? 'Auslage' : 'Beschreibung'}</span><input name="description" value="${esc(v.description)}" placeholder="${adv ? 'z. B. Diesel getankt' : 'z. B. Tablet gekauft'}" autocomplete="off"></label>
+        <div id="adv-presets" ${adv ? '' : 'hidden'}>${presetChips(e, 'advance', ctx.state)}</div>
+        <div id="sp-presets" ${adv ? 'hidden' : ''}>${presetChips(e, 'special', ctx.state)}</div>
         <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(v.amountCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
         <label class="field"><span>Art</span><select name="kind">${kinds.map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${yearlyOnly ? '<div class="row"><span>Verrechnung</span><b>wird vom Jahresverdienst abgezogen</b></div>' : `<div class="row"><span>Mit Überstundenkonto verrechnet</span><b id="special-hours">–</b></div><p class="row-text small muted" id="special-round"></p>`}
@@ -38,15 +41,15 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
       if (!amountCents) return 'Bitte einen Betrag größer 0 eintragen.';
       const p = L.parseDate(el.date.value);
       const wage = L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0;
-      const offset = !yearlyOnly; // Sonderleistungen werden immer mit dem Überstundenkonto verrechnet
       const isAdv = el.kind.value === 'advance';
+      const offset = !yearlyOnly; // Sonderleistungen und Auslagen immer mit dem Überstundenkonto verrechnet
       if (offset && !wage) return `Für ${MONTHS[p.month - 1]} ${p.year} ist kein Stundenlohn hinterlegt.`;
       const item = existing ? ctx.state.specials.find(x => x.id === existing.id) : { id: L.uuid(), employerId: e.id, createdAt: new Date().toISOString() };
       Object.assign(item, { date: el.date.value, description, amountCents, kind: el.kind.value, offset, wageCents: wage, minutes: offset ? (isAdv ? -L.advanceMinutes(amountCents, wage, L.unit(e)) : L.specialMinutes(amountCents, wage, L.unit(e))) : 0, note: el.note.value.trim() });
       if (!existing) ctx.state.specials.push(item);
       ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== item.id);
       if (offset) ctx.state.overtime.push({ id: L.uuid(), employerId: e.id, date: item.date, minutes: -item.minutes, kind: 'special', specialId: item.id, reportKey: null, note: `Sonderleistung: ${description}`, createdAt: new Date().toISOString() });
-      ctx.commit(`Sonderleistung „${description}“`);
+      ctx.commit(`${isAdv ? 'Auslage' : 'Sonderleistung'} „${description}“`);
       ctx.render();
     },
   });
@@ -58,6 +61,9 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
     const out = form.querySelector('#special-hours');
     if (!out) return; // Jahresabrechnung: kein Stundenwert
     const isAdv = el.kind.value === 'advance';
+    form.querySelector('#adv-presets').hidden = !isAdv;
+    form.querySelector('#sp-presets').hidden = isAdv;
+    form.querySelector('#special-name').textContent = isAdv ? 'Auslage' : 'Beschreibung';
     document.querySelector('#sheet .sheet-head strong')?.replaceChildren(isAdv ? (existing ? 'Auslage bearbeiten' : 'Auslage erfassen') : (existing ? 'Sonderleistung bearbeiten' : 'Sonderleistung erfassen'));
     out.previousElementSibling.textContent = isAdv ? 'Dem Überstundenkonto gutgeschrieben' : 'Mit Überstundenkonto verrechnet';
     if (isAdv) { // vorgestreckt: Plusstunden, aufgerundet
@@ -75,6 +81,7 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
         + `Abgezogen werden ${L.hours(min)} × ${L.euro(wage)} = ${L.euro(L.payCents(min, wage))} – ${L.euro(cents - L.payCents(min, wage))} weniger, als die Sachleistung wert ist.` : '';
   };
   update();
+  wirePresets(form, 'description');
   form.addEventListener('input', update);
   form.addEventListener('change', update);
   form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
@@ -380,7 +387,8 @@ export function moneySheet(ctx, e, kind, id) {
         <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(Math.abs(v.amountCents), 100, 2) : ''}" placeholder="z. B. 84,90" autocomplete="off"></label>
         ${signed ? `<div class="row"><span>${k === 'opening' ? 'Stand zu Beginn' : k === 'set' ? 'Wird gebucht' : 'Auszuzahlen'}</span><b id="money-effect">–</b></div>`
     : `<div class="row"><span>Auszuzahlen</span><b>${k === 'received' ? 'wird weniger' : 'wird mehr'}</b></div>`}
-        <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="${{ received: 'z. B. Überweisung Rechnung 1', advance: 'z. B. Druckerei, Papier', opening: 'z. B. offen aus 2026 laut Rechnung' }[k] || 'z. B. Abgleich mit Kontoauszug'}" autocomplete="off"></label></div>
+        ${k === 'advance' ? `<label class="field"><span>Auslage</span><input name="title" value="${esc(v.title || (old ? v.note : '') || '')}" placeholder="z. B. Druckerei" autocomplete="off"></label>${presetChips(e, 'advance', ctx.state)}` : ''}
+        <label class="field"><span>Notiz</span><input name="note" value="${esc(k === 'advance' && old && !old.title ? '' : v.note)}" placeholder="${{ received: 'z. B. Überweisung Rechnung 1', advance: 'optional, z. B. Papier für Flyer', opening: 'z. B. offen aus 2026 laut Rechnung' }[k] || 'z. B. Abgleich mit Kontoauszug'}" autocomplete="off"></label></div>
       <p class="card-foot">${{ received: `Geld, das du von ${esc(e.name)} bekommen hast.`, advance: `Geld, das du für ${esc(e.name)} vorgestreckt oder bezahlt hast.`,
     opening: 'Was zu Beginn noch offen war (Plus) oder was du schon zu viel bekommen hast (Minus). Zählt ab dem ersten Jahr.',
     set: 'Der neue Stand wird als Korrektur mit der Differenz gebucht und bleibt als eigene Zeile sichtbar.' }[k] || 'Korrigiert den Stand um diesen Betrag.'} Alles in Euro, nichts wird in Stunden umgerechnet.${k === 'opening' ? '' : ' Steht in der Jahresübersicht mit Datum und Notiz.'}</p>
@@ -397,12 +405,14 @@ export function moneySheet(ctx, e, kind, id) {
       if (!ctx.state.money) ctx.state.money = [];
       const item = old || { id: L.uuid(), employerId: e.id, kind: k === 'set' ? 'correction' : k, createdAt: new Date().toISOString() };
       Object.assign(item, { date: r.date, amountCents: r.cents, note: note || (k === 'set' ? `Stand festgelegt auf ${L.signedEuro(r.target)}` : '') });
+      if (k === 'advance') item.title = f.elements.title.value.trim();
       if (!old) ctx.state.money.push(item);
       ctx.commit(`${name}: ${L.signedEuro(L.moneyEffect(item))}`);
       ctx.render();
     },
   });
   const el = form.elements;
+  if (k === 'advance') wirePresets(form, 'title');
   let sign = neg ? -1 : 1;
   function read() {
     const date = k === 'opening' ? today : el.date.value;
