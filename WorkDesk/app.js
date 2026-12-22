@@ -1,7 +1,7 @@
 import * as L from './logic.js';
 import * as store from './store.js';
 import * as C from './check.js';
-import { noteSuggestions, moreActions, gate, alloc as closingAlloc, resetAlloc, renderAllocList } from './tools.js';
+import { noteSuggestions, moreActions, gate, alloc as closingAlloc, resetAlloc, renderAllocList, buildClosingData, earlyCloseOk } from './tools.js';
 import * as R from './reports.js';
 import * as X from './xlsx.js';
 import {
@@ -37,7 +37,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.47';
+export const APP_VERSION = '1.48';
 
 let state;
 let loadFailed = false;
@@ -376,33 +376,7 @@ function updateClosing(fromAllocInput = false) {
     : 'Im Monat gibt es nicht genug freie Tage für die Verteilung (2 bis 13 h je Tag). Bitte Tage selbst eintragen oder weniger aufstocken.';
 }
 
-function closingData(e, m, c) {
-  const d = R.reportData(state, e, m.year, m.month, false);
-  if (c.sign && state.settings.signature) {
-    d.signature = state.settings.signature;
-    d.signEmployee = true;
-  } else {
-    d.signature = null;
-  }
-  d.allocations = c.allocations.map(a => ({ ...a, ...L.earlyShift(e, a.date, a.minutes) }));
-  d.credited = c.credited;
-  const { kept, banked } = L.sheetEntries(d.entries, c);
-  d.entries = kept;
-  d.bankedDays = banked.filter(x => !x.splitPart).map(x => L.parseDate(x.date).day); // leere Zeilen in der Vorschau orange
-  d.payLater = !!e.payLater;
-  d.settle = e.payLater ? L.settleInfo(state, e, monthKey(m), c) : null;
-  const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
-  const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
-  const { carryIn, history, period } = L.periodHistory(state, e, m, c.key, c.diff); // Verlauf im Jahr bzw. in der Saison
-  d.overtime = {
-    before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
-    allocations: c.allocations, credited: c.credited, specials, carryIn, history, period, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
-    paidCents: L.closingCents(e, c.list, c, c.wage), conv: state.overtime.filter(t => t.employerId === e.id && t.kind === 'wage' && t.date.startsWith(monthKey(m))),
-    moves: L.monthMoves(state, e, monthKey(m), c.key),
-    date: `${monthKey(m)}-${String(L.daysInMonth(m.year, m.month)).padStart(2, '0')}`,
-  };
-  return d;
-}
+const closingData = (e, m, c) => buildClosingData(state, e, m, c);
 
 const closingPage = () => {
   const host = document.getElementById('closing');
@@ -909,6 +883,7 @@ const actions = {
   },
   'year-close': b => {
     if (b.dataset.closed && !confirm(`Der Jahresabschluss ${b.dataset.year} ist schon erstellt.\n\nNochmal erstellen? Es entsteht eine neue Version, die alte bleibt im Archiv.`)) return;
+    if (!earlyCloseOk(state, employerById(b.dataset.id), Number(b.dataset.year))) return;
     previewYearClosing(employerById(b.dataset.id), Number(b.dataset.year));
   },
   'calendar-reminder': b => {
