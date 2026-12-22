@@ -227,7 +227,7 @@ test('Zufallssimulation: 300 Jahre Abrechnung ohne Doppelzählung', () => {
         state.specials.push(x);
         state.overtime.push({ id: L.uuid(), employerId: 'e', date, minutes: -minutes, kind: 'special', specialId: x.id, reportKey: null });
       }
-      if (R() < 0.15) { // Auslage (vom Mitarbeiter vorgestreckt): sofort Plusstunden, auf den Takt aufgerundet
+      if (R() < 0.3) { // Auslage (vom Mitarbeiter vorgestreckt): sofort Plusstunden, auf den Takt aufgerundet
         const date = `${ym}-${pad(1 + Math.floor(R() * 28))}`, wage = L.settingsFor(e, year, month).hourlyWageCents;
         const amountCents = 500 + Math.floor(R() * 300) * 100, plus = L.advanceMinutes(amountCents, wage, L.unit(e));
         assert.ok(L.payCents(plus, wage) >= amountCents && L.payCents(plus - L.unit(e), wage) < amountCents, 'Auslage: aufgerundet, aber höchstens einen Takt');
