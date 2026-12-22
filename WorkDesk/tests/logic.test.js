@@ -303,7 +303,9 @@ test('Neuer Stundenlohn: Überstundenkonto wertgleich umgerechnet, zu deinen Gun
   assert.equal(L.specialLedger(s5, e).balance, 119 * 60 + 120);
   const y = L.yearSummary(s5, e, 2027);
   assert.equal(y.carryIn, 140 * 60); assert.equal(y.conversion, -21 * 60); assert.equal(y.endBalance, 119 * 60 + 120);
-  assert.match(y.months[0].note, /umgerechnet/);
+  // Umrechnung steht als eigene Zeile in der Übersicht (nicht mehr in der Monats-Bemerkung)
+  assert.equal(y.conversions.length, 1); assert.equal(y.conversions[0].minutes, -21 * 60);
+  assert.doesNotMatch(y.months[0].note, /umgerechnet/);
 });
 
 test('Sicherung: neue Felder überstehen Speichern und Laden (eigener Lohn, Jahresnotizen, Hinweis gelesen, Auszahlung €)', () => {
