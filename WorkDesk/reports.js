@@ -317,16 +317,22 @@ function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6
 /** Dauerhinweis unten auf jedem Überstundenblatt: warum aus Euro-Beträgen glatte Stunden werden. */
 const roundingNote = d => `Alle Stunden auf ${L.unit(d.employer) === 15 ? 'Viertelstunden' : 'volle Minuten'} gerundet.`;
 
-/** Kopf der Überstunden-Seiten: Titel links, rechts Stundenlohn und neuer Stand (klein). */
+/**
+ * Kopf der Überstunden-Seiten: Titel mit Monat und Jahr groß, darunter grau Arbeitgeber und Name; rechts Stundenlohn und Stand.
+ * Monat und Jahr immer groß in der zweiten Zeile (jeden Monat gleich, egal wie lang der Monatsname ist).
+ * Gibt zurück, um wie viel der Kopf dadurch höher wird (mm).
+ */
 function otHeader(doc, d, title, sub, right) {
-  const W = 210, mx = 18;
+  const W = 210, mx = 18, dy = 8.5;
   doc.setFont('helvetica', 'bold').setFontSize(20).setTextColor(0).text(title, mx, 22);
-  doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80).text(sub, mx, 29);
+  doc.text(`${L.MONTH_NAMES[d.month - 1]} ${d.year}`, mx, 30.5);
+  doc.setFont('helvetica', 'normal').setFontSize(11).setTextColor(80).text(sub, mx, 29 + dy);
   right.forEach(([k, v], i) => {
     doc.setFontSize(8.5).setTextColor(110).text(k, W - mx - 62, 17 + i * 6);
     doc.setFontSize(10).setTextColor(0).text(v, W - mx, 17 + i * 6, { align: 'right' });
   });
-  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34, W - mx, 34);
+  doc.setTextColor(0).setLineWidth(0.5).line(mx, 34 + dy, W - mx, 34 + dy);
+  return dy;
 }
 
 /** Abschnittstitel; bei wenig Platz vorher neue Seite. Gibt y (Tabellenanfang) zurück. */
@@ -357,10 +363,10 @@ export function addOvertimePage(doc, d) {
   const change = o.after - before;
   const paidCents = o.paidCents ?? L.payCents(o.paid, o.wageCents);
 
-  otHeader(doc, d, 'Überstundenkonto', `${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${o.preview ? `Zwischenstand ${monthName} ${d.year} – noch nicht abgerechnet` : `Abrechnung ${monthName} ${d.year}`}`,
+  const dy = otHeader(doc, d, 'Überstundenkonto', `${d.employer.name}${d.person ? ' · ' + d.person : ''}${o.preview ? ' · Zwischenstand, noch nicht abgerechnet' : ''}`,
     [['Stundenlohn', L.euro(o.wageCents)], [o.preview ? 'Stand jetzt' : 'Neuer Stand', hm(o.after)]]);
 
-  let y = 35;
+  let y = 35 + dy;
   // 1) Gearbeitet, nicht ausgezahlt (aufs Überstundenkonto) – zuerst, dann versteht man den Kontoauszug
   if (o.banked?.length) {
     y = otSection(doc, 'Gearbeitet, nicht ausgezahlt (aufs Überstundenkonto)', y);
@@ -507,10 +513,10 @@ export function addSettlePage(doc, d) {
   const W = 210, mx = 18, monthName = L.MONTH_NAMES[d.month - 1];
   const eur = (min, wage = o.wage) => `${min < 0 ? '-' : ''}${L.euro(L.payCents(Math.abs(min), wage))}`;
   const dayBefore = (() => { const t = new Date(`${o.first}T12:00:00`); t.setDate(0); return L.dateKey(t); })();
-  otHeader(doc, d, 'Überstunden – Verrechnung', `${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${monthName} ${d.year}${d.preview ? ' · Zwischenstand, noch nicht abgerechnet' : ''}`,
+  const dy = otHeader(doc, d, 'Überstunden – Verrechnung', `${d.employer.name}${d.person ? ' · ' + d.person : ''}${d.preview ? ' · Zwischenstand, noch nicht abgerechnet' : ''}`,
     [['Stundenlohn', L.euro(o.wage)], [d.preview ? 'Stand jetzt' : 'Neuer Stand', hm(o.endBalance)]]);
 
-  let y = 44;
+  let y = 44 + dy;
   doc.setFont('helvetica', 'bold').setFontSize(11.5).text(`Kontoauszug ${monthName}`, mx, y);
   y += 2.5;
   const ev = [
