@@ -77,7 +77,7 @@ function boxTable(doc, x, y, cols, rows, limit, segs, title = '') {
  * rows: Sonderleistungen mit Stand ({ special, total, remaining, doneDate, openBefore, conv }), advances: Auslagen. Gibt das neue y zurück.
  */
 export function specialsBlock(doc, rows, advances, y, W, mx, { title = 'Zur Info: Sonderleistungen und Auslagen', sub = 'Diese Stunden sind im Kontoauszug oben schon enthalten – sie werden nicht noch einmal abgezogen.',
-  end = '', limit = 258, split = false, first = '', last = '9999', wageNow = 0, startLabel = '', doneLabel = '' } = {}) {
+  end = '', limit = 258, split = false, first = '', last = '9999', wageNow = 0, startLabel = '', doneLabel = '', wide = false } = {}) {
   if (!rows.length && !advances.length) return y;
   const yearOf = first.slice(0, 4);
   const day = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${yearOf && iso.slice(0, 4) !== yearOf ? iso.slice(2, 4) : ''}`;
@@ -93,7 +93,8 @@ export function specialsBlock(doc, rows, advances, y, W, mx, { title = 'Zur Info
     info: [wageInfo(r.special), ...convInfo(r), !r.remaining && r.doneDate ? `abgearbeitet am ${day(r.doneDate)}` : ''].filter(Boolean).join(' · ') });
   const advRow = x => ({ cells: [day(x.date), `Auslage: ${x.description}`, hm(-x.minutes), '', '', '–'], under: { col: 2, text: `(${L.euro(x.amountCents)})` }, note: x.note,
     info: [wageInfo(x), 'vom Mitarbeiter vorgestreckt, sofort gutgeschrieben'].filter(Boolean).join(' · ') });
-  const tw = W - 2 * mx, iw = tw - 8, x0 = mx + 4;
+  // wide (Überstundenblätter): Inhalt so breit wie die anderen Tabellen, Rahmen 4 mm außen – wie die übrigen Abschnitte
+  const tw = W - 2 * mx, iw = wide ? tw : tw - 8, x0 = wide ? mx : mx + 4;
   const cols = [['Datum', 15, 'left'], ['Posten', iw - 15 - 22 - 3 * 21, 'left'], ['Stunden\n(Betrag)', 22, 'right'],
     [`offen\n${startLabel}`, 21, 'right'], [`abgearb.\n${doneLabel}`, 21, 'right'], ['noch\noffen', 21, 'right']];
   const openSum = rows.reduce((a, r) => a + r.remaining, 0);
@@ -118,7 +119,7 @@ export function specialsBlock(doc, rows, advances, y, W, mx, { title = 'Zur Info
     doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(90).text(`${title.replace(/^Zur Info: /, '')}: siehe nächste Seite.`, mx, y + 8);
     doc.setTextColor(0); doc.addPage('a4', 'portrait'); y = 6;
   }
-  y += 8;
+  y += wide ? 4.5 : 8; // wide: gleicher Abstand wie zwischen den übrigen Rahmen
   const segs = [{ page: doc.getNumberOfPages(), y0: y }];
   doc.setFont('helvetica', 'bold').setFontSize(10.5).setTextColor(0).text(title, x0, y + 7);
   doc.setFont('helvetica', 'normal').setFontSize(8.3).setTextColor(90).text(sub, x0, y + 11.8);
@@ -133,7 +134,7 @@ export function specialsBlock(doc, rows, advances, y, W, mx, { title = 'Zur Info
   y += 3;
   segs.at(-1).y1 = y;
   const now = doc.getNumberOfPages();
-  for (const g of segs) { doc.setPage(g.page); doc.setDrawColor(150).setLineWidth(0.35).roundedRect(mx, g.y0, tw, g.y1 - g.y0, 2, 2, 'S').setDrawColor(0); }
+  for (const g of segs) { doc.setPage(g.page); doc.setDrawColor(150).setLineWidth(0.35).roundedRect(wide ? mx - 4 : mx, g.y0, wide ? tw + 8 : tw, g.y1 - g.y0, 2, 2, 'S').setDrawColor(0); }
   doc.setPage(now);
   return y;
 }
