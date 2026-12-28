@@ -2,6 +2,8 @@
 import * as L from './logic.js';
 // Jahresübersicht mit Überstundenkonto steht in yearpdf.js (Datei sonst zu groß zum Hochladen)
 import { yearTablePDF, euroYearPDF } from './yearpdf.js';
+import { specialsBlock, defsFor } from './infobox.js';
+export { specialsBlock, defsFor };
 
 const fmtWage = cents => (cents % 100 === 0 ? String(cents / 100) : L.formatAmount(cents, 100, 2)) + ' €/h';
 
@@ -265,7 +267,7 @@ const pad2 = n => String(n).padStart(2, '0');
  * Tabelle mit umbrechender Textspalte (Spalte wrap) und Seitenumbruch (Kopf wird wiederholt).
  * rows: { cells, bold, muted, fill, rule }. Gibt das neue y zurück.
  */
-function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6.6, limit = 262 } = {}) {
+function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6.6, limit = 262, cont = '' } = {}) {
   const tw = cols.reduce((s, c) => s + c[1], 0);
   const lh = size * 0.3528 * 1.15;
   const head = () => {
@@ -283,7 +285,11 @@ function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6
     const subL = r.sub ? (doc.setFontSize(7.6), doc.splitTextToSize(r.sub, subW)) : [];
     doc.setFont('helvetica', r.bold ? 'bold' : 'normal').setFontSize(size);
     const rh = Math.max(base, lines.length * lh + 2.6) + subL.length * 3.3;
-    if (y + rh > limit) { doc.addPage('a4', 'portrait'); y = 18; head(); doc.setFont('helvetica', r.bold ? 'bold' : 'normal').setFontSize(size); }
+    if (y + rh > limit) { // neue Seite: Titel „(Fortsetzung)“ und Kopfzeile wiederholen
+      doc.addPage('a4', 'portrait'); y = 18;
+      if (cont) { doc.setFont('helvetica', 'bold').setFontSize(10.5).setTextColor(0).text(`${cont} (Fortsetzung)`, mx, y); y += 2.5; }
+      head(); doc.setFont('helvetica', r.bold ? 'bold' : 'normal').setFontSize(size);
+    }
     if (r.fills?.length) fillRow(doc, mx, y, tw, rh, r.fills);
     else if (r.fill) doc.setFillColor(...r.fill).rect(mx, y, tw, rh, 'F');
     const b = y + base - 1.9;
@@ -367,7 +373,7 @@ export function addOvertimePage(doc, d) {
       sub: own ? `${hm(L.entryMinutes(e))} zu ${fmtWage(e.wageCents)} entsprechen ${hm(eq(e))} zu ${fmtWage(o.wageCents)} (gleicher Geldwert)` : '', subValue: own ? L.decimalHours(eq(e)) : '' };
     });
     brows.push({ cells: ['Summe', '', '', '', '', L.decimalHours(o.banked.reduce((s, e) => s + eq(e), 0))], bold: true });
-    y = flowTable(doc, [['Datum', 24, 'left'], ['Tätigkeit / Bemerkung', 78, 'left'], ['Beginn', 18, 'center'], ['Ende', 18, 'center'], ['Pause', 14, 'center'], ['Stunden', 22, 'right']], brows, y);
+    y = flowTable(doc, [['Datum', 24, 'left'], ['Tätigkeit / Bemerkung', 78, 'left'], ['Beginn', 18, 'center'], ['Ende', 18, 'center'], ['Pause', 14, 'center'], ['Stunden', 22, 'right']], brows, y, { cont: 'Gearbeitet, nicht ausgezahlt' });
     y = paragraph(doc, 'Tatsächlich gearbeitet. Diese Tage stehen nicht im Stundenzettel, sie wurden dem Überstundenkonto gutgeschrieben.', y + 4.5, W, mx, { size: 8, lh: 3.8, color: 100 });
   }
 
@@ -395,7 +401,7 @@ export function addOvertimePage(doc, d) {
       : `Gearbeitet ${hm(o.worked)}${wq}, ausgezahlt ${hm(o.paid)} (${L.euro(paidCents)})`, diff ? signedHm(diff) : '±0,00 h', hm(run)] });
   rows.push({ cells: [o.preview ? '' : ddmm(last), o.preview ? 'Stand jetzt' : 'Neuer Stand', '', hm(o.after)], bold: true, fill: [244, 244, 244], rule: 0.5 });
   if (o.wageCents && o.after) rows.push({ cells: ['', `Wert des Kontos (${hm(o.after)} × ${L.euro(o.wageCents)})`, '', L.euro(L.payCents(o.after, o.wageCents))], bold: true, rule: 0.5 });
-  y = flowTable(doc, [['Datum', 22, 'left'], ['Vorgang', 104, 'left'], ['Stunden', 24, 'right'], ['Stand', 24, 'right']], rows, y);
+  y = flowTable(doc, [['Datum', 22, 'left'], ['Vorgang', 104, 'left'], ['Stunden', 24, 'right'], ['Stand', 24, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
 
   // Hinweise unter dem Kontoauszug (klein)
   const hints = [ // anderer Stundenlohn: nur für Tage auf dem Stundenzettel (aufs Konto gerutschte stehen oben mit Umrechnung)
@@ -415,7 +421,8 @@ export function addOvertimePage(doc, d) {
   }
 
   // Sonderleistungen (offen, in diesem Monat erhalten oder fertig abgearbeitet) und Auslagen des Monats: ein Block
-  y = specialsBlock(doc, o.settle?.rows || [], (o.specials || []).filter(L.isAdvance), y, W, mx);
+  y = specialsBlock(doc, o.settle?.rows || [], (o.specials || []).filter(L.isAdvance), y, W, mx,
+    { first: `${d.year}-${pad2(d.month)}-01`, last, wageNow: o.wageCents, startLabel: ddmm(prevLast), doneLabel: `im ${monthName.slice(0, 3)}.` });
 
   const history = (o.history || []).filter(h => h.change || h.month === d.month);
   if (history.length) {
@@ -445,56 +452,6 @@ export function paragraph(doc, text, y, W, mx, { size = 10, lh = 4.8, color = 0,
   return y;
 }
 
-/**
- * Sonderleistungen und Auslagen in einem Block (immer miteinander verrechnet): erst was ins Minus bringt (Sonderleistungen),
- * darunter die Auslagen (Plus), Summen in Stunden und „Noch offen“; darunter je Posten die Rechnung (Betrag ÷ Lohn, gerundet).
- * rows: Sonderleistungen mit Stand ({ special, total, remaining, doneDate, carried }), advances: Auslagen. Gibt das neue y zurück.
- */
-export function specialsBlock(doc, rows, advances, y, W, mx, { title = 'Sonderleistungen und Auslagen', end = '', limit = 258, split = false } = {}) {
-  if (!rows.length && !advances.length) return y;
-  const day = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
-  const named = (kind, x, extra = '') => `${kind}: ${x.description}${extra}${x.note ? ` – ${x.note}` : ''}`;
-  const wage = x => (x.wageCents ? L.formatAmount(x.wageCents, 100, 2) : '');
-  // Lohnwechsel bei noch offener Sonderleistung: kleine graue Zeile darunter
-  const conv = r => (r.conv || []).map(c => `Neuer Stundenlohn ab ${day(c.date)}${c.date.slice(0, 4)}: offene ${hm(c.from)} zu ${L.euro(c.oldWage)} = ${hm(c.to)} zu ${L.euro(c.newWage)} (gleicher Geldwert, auf Viertelstunden gerundet)`).join(' · ');
-  const spRow = r => ({ cells: [day(r.special.date), named('Sonderleistung', r.special, r.carried ? ' (Vorjahr)' : ''), wage(r.special), L.euro(r.special.amountCents), `-${hm(r.total)}`,
-    r.remaining ? `offen ${hm(r.remaining)}` : `erledigt${r.doneDate ? ` ${day(r.doneDate)}` : ''}`], sub: conv(r) });
-  const advRow = x => ({ cells: [day(x.date), named('Auslage', x), wage(x), L.euro(x.amountCents), signedHm(-x.minutes), `gutgeschrieben ${day(x.date)}`] }); // sofort am Tag der Auslage
-  const open = rows.filter(r => r.remaining), openSum = open.reduce((s, r) => s + r.remaining, 0);
-  const tables = [];
-  if (split) { // Jahresbericht: erst alles Abgeschlossene (ohne Summe), dann die offenen mit Summe
-    // kleine Zwischenüberschriften: erst die Sonderleistungen, mit etwas Abstand die Auslagen
-    const group = (label, list) => (list.length ? [{ cells: [], span: label, bold: true, muted: true }, ...list] : []);
-    const done = [...group('Sonderleistungen', rows.filter(r => !r.remaining).map(spRow)), ...group('Auslagen', advances.map(advRow))];
-    if (done.length) tables.push({ head: 'Abgeschlossen', rows: [...done, { cells: ['', 'Alle abgeschlossen und verrechnet', '', '', '', ''], bold: true, rule: 0.5 }] });
-    tables.push({ head: 'Noch offen', rows: open.length ? [...open.map(spRow), { cells: ['', `Summe offen${end}`, '', '', `-${hm(openSum)}`, 'wird abgearbeitet'], bold: true, fill: [244, 244, 244], rule: 0.5 }]
-      : [{ cells: ['', 'Keine offenen Sonderleistungen', '', '', '±0,00 h', ''], bold: true, rule: 0.5 }] });
-  } else { // Monatsblatt: alles in einer Tabelle, Summen in Stunden
-    const spSum = rows.reduce((s, r) => s + r.total, 0), advSum = advances.reduce((s, x) => s - x.minutes, 0);
-    const trs = [...rows.map(spRow), ...advances.map(advRow)];
-    if (rows.length > 1 || (rows.length && advances.length)) trs.push({ cells: ['', 'Summe Sonderleistungen', '', '', `-${hm(spSum)}`, ''], bold: true, rule: 0.4 });
-    if (advances.length > 1 || (rows.length && advances.length)) trs.push({ cells: ['', 'Summe Auslagen', '', '', signedHm(advSum), ''], bold: true });
-    if (rows.length) trs.push({ cells: ['', `Noch offen${end}`, '', '', openSum ? `-${hm(openSum)}` : '±0,00 h', openSum ? 'wird abgearbeitet' : 'alles verrechnet'], bold: true, fill: [244, 244, 244], rule: 0.5 });
-    tables.push({ head: '', rows: trs });
-  }
-  const note = 'Die Stunden sind bereits mit dem Überstundenkonto verrechnet.';
-  // ganzer Block zusammen: passt er nicht mehr, auf neuer Seite beginnen (sehr lange Listen laufen danach mit Kopfzeile weiter)
-  const all = tables.flatMap(t => t.rows);
-  const need = 11.5 + tables.length * 6.5 + tables.filter(t => t.head).length * 7 + all.length * 6.4 + all.filter(r => r.sub).length * 3.3 + 8;
-  if (y + need > limit && y > 60) { doc.addPage('a4', 'portrait'); y = 14; }
-  y += 9;
-  doc.setFont('helvetica', 'bold').setFontSize(11.5).setTextColor(0).text(title, mx, y);
-  y += 2.5;
-  const tw = W - 2 * mx;
-  const cols = [['Datum', 14, 'left'], ['Posten', tw - 14 - 14 - 21 - 20 - 37, 'left'], ['€/h', 14, 'right'], ['Betrag', 21, 'right'], ['Stunden', 20, 'right'], ['Stand', 37, 'left']];
-  for (const t of tables) {
-    if (t.head) { y += 5.5; doc.setFont('helvetica', 'bold').setFontSize(9.5).setTextColor(60).text(t.head, mx, y); doc.setTextColor(0); y += 0.5; }
-    y = flowTable(doc, cols, t.rows, y, { mx, size: 9, base: 6.2, limit });
-  }
-  return paragraph(doc, note, y + 4, W, mx, { size: 8, lh: 3.8, color: 100, limit });
-}
-/** Kurze Erklärung im Jahresbericht – nur für das, was vorkommt. */
-export const defsFor = (sp, adv) => [sp ? 'Sonderleistung = Sachleistung vom Arbeitgeber erhalten.' : '', adv ? 'Auslage = vom Mitarbeiter vorgestreckt.' : ''].filter(Boolean);
 
 /** Verrechnung der Euro-Jahresabrechnung (z. B. ViBa): Abschnitte mit Zwischensumme, unten Strich und „Auszuzahlen“. Gibt die Anfangsseite zurück. */
 export function ledgerTable(doc, acct, total, y, W, H, mx, header) {
@@ -550,7 +507,7 @@ export function addSettlePage(doc, d) {
   const W = 210, mx = 18, monthName = L.MONTH_NAMES[d.month - 1];
   const eur = (min, wage = o.wage) => `${min < 0 ? '-' : ''}${L.euro(L.payCents(Math.abs(min), wage))}`;
   const dayBefore = (() => { const t = new Date(`${o.first}T12:00:00`); t.setDate(0); return L.dateKey(t); })();
-  otHeader(doc, d, 'Überstunden – Verrechnung', `${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${monthName} ${d.year} · ${d.preview ? 'Zwischenstand, noch nicht abgerechnet' : 'Auszahlung später'}`,
+  otHeader(doc, d, 'Überstunden – Verrechnung', `${d.employer.name}${d.person ? ' · ' + d.person : ''} · ${monthName} ${d.year}${d.preview ? ' · Zwischenstand, noch nicht abgerechnet' : ''}`,
     [['Stundenlohn', L.euro(o.wage)], [d.preview ? 'Stand jetzt' : 'Neuer Stand', hm(o.endBalance)]]);
 
   let y = 44;
@@ -562,17 +519,16 @@ export function addSettlePage(doc, d) {
     ...o.payments.map(t => ({ date: t.date, text: `Geld erhalten: ${L.euro(t.amountCents || L.payCents(-t.minutes, t.wageCents || o.wage))}`, min: t.minutes })),
     ...o.others.map(t => ({ date: t.date || o.first, text: t.note || 'Korrektur', min: t.minutes, first: t.kind === 'wage' })),
   ].sort((a, b) => a.date.localeCompare(b.date) || (b.first ? 1 : 0) - (a.first ? 1 : 0));
-  ev.push({ date: o.last, text: d.preview ? `Bisher gearbeitet im ${monthName} (noch nicht abgerechnet, wird später ausgezahlt)` : `Gearbeitet im ${monthName} (wird später ausgezahlt)`, min: o.worked });
+  ev.push({ date: o.last, text: d.preview ? `Bisher gearbeitet im ${monthName} (noch nicht abgerechnet)` : `Gearbeitet im ${monthName}`, min: o.worked });
   let run = o.startBalance;
   const rows = [{ cells: [ddmm(dayBefore), 'Übertrag aus dem Vormonat', '', `${hm(o.startBalance)} (${eur(o.startBalance)})`], bold: true }];
   for (const e of ev) { run += e.min; rows.push({ cells: [ddmm(e.date), e.text, e.min ? signedHm(e.min) : '±0,00 h', hm(run)] }); }
   rows.push({ cells: [d.preview ? '' : ddmm(o.last), d.preview ? 'Stand jetzt' : 'Neuer Stand', '', `${hm(o.endBalance)} (${eur(o.endBalance)})`], bold: true, fill: [244, 244, 244], rule: 0.5 });
-  y = flowTable(doc, [['Datum', 20, 'left'], ['Vorgang', 92, 'left'], ['Stunden', 24, 'right'], ['Stand', 38, 'right']], rows, y);
+  y = flowTable(doc, [['Datum', 20, 'left'], ['Vorgang', 92, 'left'], ['Stunden', 24, 'right'], ['Stand', 38, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
   y += 4.5;
   if (o.endBalance === o.startBalance && !o.worked && !o.payments.length && !o.others.length && !o.received.length && !(o.advances || []).length) y = paragraph(doc, 'In diesem Monat hat sich am Überstundenkonto nichts geändert.', y, W, mx, { size: 8.5, lh: 4, color: 80 });
-  y = paragraph(doc, `Offene Stunden werden später ausgezahlt. Eurowerte = Stunden × ${L.euro(o.wage)}.`, y, W, mx, { size: 8.5, lh: 4, color: 80 });
 
-  y = specialsBlock(doc, o.rows, o.advances || [], y, W, mx);
+  y = specialsBlock(doc, o.rows, o.advances || [], y, W, mx, { first: o.first, last: o.last, wageNow: o.wage, startLabel: ddmm(dayBefore), doneLabel: `im ${monthName.slice(0, 3)}.` });
   if (d.overtime?.remark) y = paragraph(doc, `Bemerkung: ${d.overtime.remark}`, y + 9, W, mx);
   y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 258 });
   if (y > 260) doc.addPage('a4', 'portrait');
