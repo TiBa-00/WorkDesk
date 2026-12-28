@@ -1,7 +1,8 @@
 // Jahresübersicht für Arbeitgeber mit Überstundenkonto (Monatsübersicht, Konto, Sonderleistungen, Auslagen).
 // Eigene Datei, damit reports.js unter der Upload-Grenze bleibt; die Hilfsfunktionen kommen aus reports.js.
 import * as L from './logic.js';
-import { cellText, fillRow, fit, footer, ledgerTable, noteLines, paragraph, signatures, specialsBlock, defsFor } from './reports.js';
+import { cellText, fillRow, fit, footer, ledgerTable, noteLines, paragraph, signatures } from './reports.js';
+import { specialsBlock, defsFor } from './infobox.js';
 
 // ---------------------------------------------------------------------------
 // Jahresübersicht nach dem Aufbau der Numbers-Tabelle: Monat · Gearbeitet · Ausgezahlt · Überstunden · Bemerkung.
@@ -124,8 +125,11 @@ export function yearTablePDF(jsPDF, d) {
   doc.setTextColor(0);
   // Sonderleistungen und Auslagen des Jahres in einem Block (miteinander verrechnet), Summe in Stunden, Rechnung je Posten
   const ys = d.yearSpecials || [], ya = d.yearAdvances || [];
-  if (ys.length || ya.length) y = specialsBlock(doc, ys, ya, y - 2, W, mx, { title: `Sonderleistungen und Auslagen ${per.label}`, end: ` Ende ${per.label}`, limit: 250, split: true });
-  if (y > 250) doc.addPage(); // Unterschriften nicht überdecken
+  const prevEnd = (() => { const t = new Date(`${per.first}T12:00:00`); t.setDate(0); return L.dateKey(t); })();
+  if (ys.length || ya.length) y = specialsBlock(doc, ys, ya, y - 2, W, mx, { title: `Zur Info: Sonderleistungen und Auslagen ${per.label}`, end: ` Ende ${per.label}`, limit: 256, split: true,
+    sub: 'Diese Stunden sind in der Tabelle oben (Spalte Sond./Ausl.) schon enthalten – sie werden nicht noch einmal abgezogen.',
+    first: per.first, last: per.last, wageNow: perMonth ? 0 : s.wages[0] || 0, startLabel: `${prevEnd.slice(8, 10)}.${prevEnd.slice(5, 7)}.${prevEnd.slice(2, 4)}`, doneLabel: per.label });
+  if (y > 257) doc.addPage(); // Unterschriften nicht überdecken
   signatures(doc, mx, W - mx, 272, d);
   footer(doc, `${d.employer.name} · ${texts.title} ${d.year}`);
   return doc;
