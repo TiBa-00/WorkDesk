@@ -78,8 +78,10 @@ function byDay(entries) {
     // eigener Stundenlohn: hinter die Tätigkeit schreiben
     const note = e.ownWage ? `${e.note || ''} (${fmtWage(e.wageCents)})`.trim() : e.note;
     const cents = L.payCents(minutes, e.wageCents || 0);
-    if (!prev) days.set(d, { notes: [note].filter(Boolean), start: e.start, end: e.end, breakMinutes: e.breakMinutes || 0, minutes, split: !!e.splitPart, cents, own: !!e.ownWage, ownMinutes: e.ownWage ? minutes : 0 });
+    const part = { start: e.start, end: e.end, breakMinutes: e.breakMinutes || 0 };
+    if (!prev) days.set(d, { notes: [note].filter(Boolean), start: e.start, end: e.end, breakMinutes: e.breakMinutes || 0, minutes, split: !!e.splitPart, cents, own: !!e.ownWage, ownMinutes: e.ownWage ? minutes : 0, parts: [part] });
     else {
+      prev.parts.push(part);
       if (note) prev.notes.push(note);
       prev.end = e.end;
       prev.breakMinutes += e.breakMinutes || 0;
@@ -90,6 +92,28 @@ function byDay(entries) {
     }
   }
   return days;
+}
+
+/**
+ * Sauerwald-Zettel hat keine Pausenspalte: steht zwischen Beginn und Ende mehr als gearbeitet (Pause oder Lücke
+ * zwischen zwei Einträgen), steht im PDF als Ende „Beginn + gearbeitete Zeit“. Gibt das neue Ende zurück oder null.
+ */
+function shownEnd(x) {
+  const s = L.timeToMinutes(x.start), e = L.timeToMinutes(x.end);
+  if (s === null || e === null) return null;
+  const span = e - s > 0 ? e - s : e - s + 1440;
+  return span === x.minutes ? null : L.minutesToTime((s + x.minutes) % 1440);
+}
+
+/** Überstundenblatt (nur Sauerwald): Tage mit Pause bzw. Lücke mit den tatsächlichen Zeiten und dem Eintrag im Stundenzettel. */
+export function pauseDays(d) {
+  if (d.template !== 'sauerwald') return [];
+  const alloc = new Set((d.allocations || []).map(a => L.parseDate(a.date).day));
+  return [...byDay(d.entries)].filter(([day, x]) => !alloc.has(day) && shownEnd(x)).sort((a, b) => a[0] - b[0]).map(([day, x]) => {
+    const s0 = L.timeToMinutes(x.start), e0 = L.timeToMinutes(x.end);
+    const pause = (e0 - s0 > 0 ? e0 - s0 : e0 - s0 + 1440) - x.minutes; // eingetragene Pausen und Lücken zwischen Einträgen
+    return { date: `${d.year}-${pad2(d.month)}-${pad2(day)}`, note: x.notes.join('; '), start: x.start, end: x.end, pause, minutes: x.minutes, shown: shownEnd(x) };
+  });
 }
 
 /** Hochgeladene Unterschrift auf eine Linie setzen, Seitenverhältnis bleibt erhalten. */
@@ -439,6 +463,15 @@ export function addOvertimePage(doc, d) {
       y, { wrap: 0, size: 9.2, base: 6.2 });
   }
 
+  // Sauerwald: Tage mit Pause – der Stundenzettel hat keine Pausenspalte, dort ist die Endzeit um die Pause früher
+  const pauses = pauseDays(d);
+  if (pauses.length) {
+    y = otSection(doc, 'Bemerkung zu Pausen', y, 26 + pauses.length * 6.6);
+    y = flowTable(doc, [['Datum', 22, 'left'], ['Tätigkeit', 60, 'left'], ['Beginn', 16, 'center'], ['Ende', 16, 'center'], ['Pause', 16, 'center'], ['Stunden', 18, 'right'], ['Stundenzettel', 26, 'right']],
+      pauses.map(p => ({ cells: [`${L.WEEKDAYS_SHORT[L.parseDate(p.date).weekday]} ${ddmm(p.date)}`, p.note, L.shortTime(p.start), L.shortTime(p.end), `${p.pause} min`, L.decimalHours(p.minutes), `${L.shortTime(p.start)}–${L.shortTime(p.shown)}`] })),
+      y, { cont: 'Bemerkung zu Pausen' });
+    y = paragraph(doc, 'Der Stundenzettel hat keine Spalte für Pausen. Dort ist deshalb die Endzeit um die Pause früher eingetragen – die Stunden sind gleich.', y + 4, W, mx, { size: 8, lh: 3.8, color: 100 });
+  }
   if (o.remark) y = paragraph(doc, `Bemerkung: ${o.remark}`, y + 9, W, mx);
   y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 258 });
   if (y > 260) doc.addPage('a4', 'portrait');
@@ -614,7 +647,7 @@ export function sauerwaldPDF(jsPDF, d) {
     doc.setFontSize(10);
     shrinkCell(doc, x.notes.join('; '), xs[1], xs[2] - xs[1], rowTop[day - 1], rowH[day - 1], 10); // lang: kleiner, notfalls mehrzeilig
     cellText(doc, L.shortTime(x.start), xs[2], xs[3] - xs[2], y);
-    cellText(doc, L.shortTime(x.end), xs[3], xs[4] - xs[3], y);
+    cellText(doc, L.shortTime(shownEnd(x) || x.end), xs[3], xs[4] - xs[3], y); // ohne Pausenspalte: Ende = Beginn + gearbeitete Zeit
     cellText(doc, L.decimalHours(x.minutes), xs[4], xs[5] - xs[4], y);
   }
 
