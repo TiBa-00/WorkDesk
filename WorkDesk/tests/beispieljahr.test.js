@@ -88,6 +88,11 @@ test('Beispieljahr mit Lohnwechsel im Mai: Umrechnung, Sonderleistungen, Summen,
   assert.match(t, /Neuer Stundenlohn ab 01\.05\.2027: 18,00 € statt 17,00 € \+1,25/);
   assert.match(t, /Offene Sonderleistung: Tablet 13,00 h auf 12,25 h/);
   assert.match(t, /Summe 451,25 321,00 -22,00 \+71,50/);
-  assert.match(t, /offene 13,00 h zu 17,00 € = 12,25 h zu 18,00 €/);
+  assert.match(t, /neuer Stundenlohn ab 01\.05\.: offen 13,00 h = 12,25 h \(gleicher Geldwert\)/);
+  // Info-Kasten: Stunden ohne Minus, Abarbeitung in Spalten, eigene Notiz, Auslage als vorgestreckt
+  assert.match(t, /Zur Info: Sonderleistungen und Auslagen 2027/);
+  assert.match(t, /Sonderleistung: Tablet 29,25 h -28,50 h –/); // 29,25 − 0,75 (Lohnwechsel) = 28,50 abgearbeitet
+  assert.match(t, /„iPad für Lieferscheine“/);
+  assert.match(t, /vom Mitarbeiter vorgestreckt, sofort gutgeschrieben/);
   assert.ok(!/Ausgezahlt = /.test(t), 'keine Spaltendefinitionen mehr');
 });
