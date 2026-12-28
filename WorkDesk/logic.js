@@ -442,7 +442,7 @@ export function yearSpecialsReport(state, employer, year) {
   return state.specials
     .filter(x => x.employerId === employer.id && !isAdvance(x) && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0)))
     .sort((a, b) => a.date.localeCompare(b.date))
-    .map(x => ({ special: x, carried: x.date < first, ...(end.items.get(x.id) || { total: 0, remaining: 0, doneDate: null }) }));
+    .map(x => ({ special: x, carried: x.date < first, openBefore: x.date < first ? start.items.get(x.id)?.remaining ?? null : null, ...(end.items.get(x.id) || { total: 0, remaining: 0, doneDate: null }) }));
 }
 
 /** Auslagen (vom Mitarbeiter vorgestreckt) eines Jahres bzw. einer Saison, nach Datum. */
