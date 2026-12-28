@@ -287,6 +287,27 @@ export const signedHm = m => (m > 0 ? '+' : '') + hm(m);
 const ddmm = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.`;
 const pad2 = n => String(n).padStart(2, '0');
 
+// Überstundenblätter: jeder Abschnitt in einem Rahmen (wie der Info-Kasten). otSection öffnet, frameClose schließt.
+let FR = null;
+function frameClose(doc, y) {
+  if (!FR) return y;
+  const now = doc.getNumberOfPages(), y1 = y + 3.5;
+  const strong = FR.strong, fw = FR.width || 182; // schmale Tabellen: Rahmen nur so breit wie nötig
+  const draw = (a, b) => doc.setDrawColor(strong ? 70 : 150).setLineWidth(strong ? 0.8 : 0.35).roundedRect(14, a, fw, b - a, 2, 2, 'S').setDrawColor(0).setLineWidth(0.2);
+  // Hervorgehoben (Kontoauszug): ganz leicht grau hinterlegt – im PDF vor den Text gesetzt, damit alles lesbar bleibt
+  const under = (pg, at, a, b) => {
+    const content = doc.internal.pages[pg], n = content.length;
+    doc.setPage(pg); doc.setFillColor(243, 243, 243).roundedRect(14, a, 182, b - a, 2, 2, 'F');
+    content.splice(at, 0, 'q', ...content.splice(n), 'Q');
+  };
+  const segs = [];
+  for (let pg = FR.page; pg <= now; pg++) segs.push([pg, pg === FR.page ? FR.y0 : 12, pg === now ? y1 : 264]);
+  for (const [pg, a, b] of segs) { if (strong) under(pg, pg === FR.page ? FR.at : 0, a, b); doc.setPage(pg); draw(a, b); }
+  doc.setPage(now);
+  FR = null;
+  return y1;
+}
+
 /**
  * Tabelle mit umbrechender Textspalte (Spalte wrap) und Seitenumbruch (Kopf wird wiederholt).
  * rows: { cells, bold, muted, fill, rule }. Gibt das neue y zurück.
@@ -360,9 +381,12 @@ function otHeader(doc, d, title, sub, right) {
 }
 
 /** Abschnittstitel; bei wenig Platz vorher neue Seite. Gibt y (Tabellenanfang) zurück. */
-function otSection(doc, text, y, need = 30) {
+function otSection(doc, text, y, need = 30, strong = false, width = 182) {
+  y = frameClose(doc, y);
   if (y + need > 258) { doc.addPage('a4', 'portrait'); y = 14; }
-  y += 9;
+  y += 11;
+  const page = doc.getNumberOfPages();
+  FR = { page, y0: y - 7, strong, width, at: doc.internal.pages[page].length }; // at: hier kommt beim Schließen der graue Hintergrund hin
   doc.setFont('helvetica', 'bold').setFontSize(11.5).setTextColor(0).text(text, 18, y);
   return y + 2.5;
 }
@@ -373,6 +397,7 @@ function otSection(doc, text, y, need = 30) {
  * Kommt bei jeder Monatsabrechnung, auch wenn sich nichts geändert hat.
  */
 export function addOvertimePage(doc, d) {
+  FR = null; // kein offener Rahmen aus einem anderen PDF
   const o = d.overtime;
   doc.addPage('a4', 'portrait');
   const W = 210, mx = 18;
@@ -391,6 +416,15 @@ export function addOvertimePage(doc, d) {
     [['Stundenlohn', L.euro(o.wageCents)], [o.preview ? 'Stand jetzt' : 'Neuer Stand', hm(o.after)]]);
 
   let y = 35 + dy;
+  // 0) Überstundenverrechnung immer ganz oben: Tage ohne Arbeit, mit Überstunden bezahlt
+  if (o.allocations?.length) {
+    y = otSection(doc, 'Überstunden genommen', y, 30, false, 4 + 104 + 4); // Rahmen so breit wie die Tabelle
+    const arows = o.allocations.map(a => ({ cells: [a.date.split('-').reverse().join('.'), ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'][L.parseDate(a.date).weekday], hm(a.minutes)] }));
+    arows.push({ cells: ['Summe', '', hm(o.allocations.reduce((s, a) => s + a.minutes, 0))], bold: true });
+    y = flowTable(doc, [['Datum', 40, 'left'], ['Tag', 30, 'left'], ['Stunden', 34, 'right']], arows, y);
+    y = paragraph(doc, 'Tage nicht gearbeitet.', y + 4.5, W, mx, { size: 8, lh: 3.8, color: 100 });
+  }
+
   // 1) Gearbeitet, nicht ausgezahlt (aufs Überstundenkonto) – zuerst, dann versteht man den Kontoauszug
   if (o.banked?.length) {
     y = otSection(doc, 'Gearbeitet, nicht ausgezahlt (aufs Überstundenkonto)', y);
@@ -407,8 +441,18 @@ export function addOvertimePage(doc, d) {
     y = paragraph(doc, 'Tatsächlich gearbeitet. Diese Tage stehen nicht im Stundenzettel, sie wurden dem Überstundenkonto gutgeschrieben.', y + 4.5, W, mx, { size: 8, lh: 3.8, color: 100 });
   }
 
+  // Sauerwald: Tage mit Pause – der Stundenzettel hat keine Pausenspalte, dort ist die Endzeit um die Pause früher
+  const pauses = pauseDays(d);
+  if (pauses.length) {
+    y = otSection(doc, 'Bemerkung zu Pausen', y, 26 + pauses.length * 6.6);
+    y = flowTable(doc, [['Datum', 22, 'left'], ['Tätigkeit', 60, 'left'], ['Beginn', 16, 'center'], ['Ende', 16, 'center'], ['Pause', 16, 'center'], ['Stunden', 18, 'right'], ['Stundenzettel', 26, 'right']],
+      pauses.map(p => ({ cells: [`${L.WEEKDAYS_SHORT[L.parseDate(p.date).weekday]} ${ddmm(p.date)}`, p.note, L.shortTime(p.start), L.shortTime(p.end), `${p.pause} min`, L.decimalHours(p.minutes), `${L.shortTime(p.start)}–${L.shortTime(p.shown)}`] })),
+      y, { cont: 'Bemerkung zu Pausen' });
+    y = paragraph(doc, 'Der Stundenzettel hat keine Spalte für Pausen. Dort ist deshalb die Endzeit um die Pause früher eingetragen – die Stunden sind gleich.', y + 4, W, mx, { size: 8, lh: 3.8, color: 100 });
+  }
+
   // 2) Kontoauszug
-  y = otSection(doc, `Kontoauszug ${monthName}${o.preview ? ' (Zwischenstand)' : ''}`, y, 50);
+  y = otSection(doc, `Kontoauszug ${monthName}${o.preview ? ' (Zwischenstand)' : ''}`, y, 50, true); // hervorgehoben: das Wichtigste
   let run = before;
   const rows = [{ cells: [ddmm(prevLast), `Übertrag aus ${prevName}`, '', hm(before)], bold: true }];
   for (const t of conv) {
@@ -429,7 +473,7 @@ export function addOvertimePage(doc, d) {
   else rows.push({ cells: [ddmm(last), o.credited ? `Gearbeitet ${hm(o.worked)}${wq}, nichts ausgezahlt – alles aufs Überstundenkonto`
     : diff < 0 ? `Gearbeitet ${hm(o.worked)}${wq}, ausgezahlt ${hm(o.paid)} (${L.euro(paidCents)}) – Rest vom Überstundenkonto`
       : `Gearbeitet ${hm(o.worked)}${wq}, ausgezahlt ${hm(o.paid)} (${L.euro(paidCents)})`, diff ? signedHm(diff) : '±0,00 h', hm(run)] });
-  rows.push({ cells: [o.preview ? '' : ddmm(last), o.preview ? 'Stand jetzt' : 'Neuer Stand', '', hm(o.after)], bold: true, fill: [244, 244, 244], rule: 0.5 });
+  rows.push({ cells: [o.preview ? '' : ddmm(last), o.preview ? 'Stand jetzt' : 'Neuer Stand', '', hm(o.after)], bold: true, fill: [226, 226, 226], rule: 0.5 });
   if (o.wageCents && o.after) rows.push({ cells: ['', `Wert des Kontos (${hm(o.after)} × ${L.euro(o.wageCents)})`, '', L.euro(L.payCents(o.after, o.wageCents))], bold: true, rule: 0.5 });
   y = flowTable(doc, [['Datum', 22, 'left'], ['Vorgang', 104, 'left'], ['Stunden', 24, 'right'], ['Stand', 24, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
 
@@ -442,39 +486,25 @@ export function addOvertimePage(doc, d) {
   y += 4.5;
   hints.forEach(t => { y = paragraph(doc, t, y, W, mx, { size: 8.5, lh: 4, color: 80 }); });
 
-  if (o.allocations?.length) {
-    y = otSection(doc, 'Überstundenverrechnung (Stunden vom Konto ausgezahlt)', y);
-    const arows = o.allocations.map(a => ({ cells: [a.date.split('-').reverse().join('.'), ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'][L.parseDate(a.date).weekday], hm(a.minutes)] }));
-    arows.push({ cells: ['Summe', '', hm(o.allocations.reduce((s, a) => s + a.minutes, 0))], bold: true });
-    y = flowTable(doc, [['Datum', 40, 'left'], ['Tag', 30, 'left'], ['Stunden', 34, 'right']], arows, y);
-    y = paragraph(doc, 'Diese Tage stehen im Stundenzettel als „Überstundenverrechnung“ (keine geleistete Arbeitszeit).', y + 4.5, W, mx, { size: 8, lh: 3.8, color: 100 });
-  }
-
   // Sonderleistungen (offen, in diesem Monat erhalten oder fertig abgearbeitet) und Auslagen des Monats: ein Block
+  y = frameClose(doc, y);
   y = specialsBlock(doc, o.settle?.rows || [], (o.specials || []).filter(L.isAdvance), y, W, mx,
-    { first: `${d.year}-${pad2(d.month)}-01`, last, wageNow: o.wageCents, startLabel: ddmm(prevLast), doneLabel: `im ${monthName.slice(0, 3)}.` });
+    { first: `${d.year}-${pad2(d.month)}-01`, last, wageNow: o.wageCents, startLabel: ddmm(prevLast), doneLabel: `im ${monthName.slice(0, 3)}.`, wide: true });
 
   const history = (o.history || []).filter(h => h.change || h.month === d.month);
   if (history.length) {
     const per = o.period || L.period({}, d.year), season = per.months[0].month !== 1;
-    y = otSection(doc, `Verlauf ${season ? per.name : per.label}`, y, 14 + (history.length + 1) * 6.2);
+    y = otSection(doc, `Verlauf ${season ? per.name : per.label}`, y, 14 + (history.length + 1) * 6.2, false, 4 + 108 + 4);
     y = flowTable(doc, [['Monat', 40, 'left'], ['Veränderung', 34, 'right'], ['Stand', 34, 'right']],
       [{ cells: [`Übertrag ${season ? 'Saison ' : ''}${per.prevLabel}`, '', hm(o.carryIn)], muted: true }, ...history.map(h => ({ cells: [L.MONTH_NAMES[h.month - 1] + (season && h.year ? ` ${h.year}` : ''), h.change ? signedHm(h.change) : '–', hm(h.balance)], bold: h.month === d.month }))],
       y, { wrap: 0, size: 9.2, base: 6.2 });
   }
 
-  // Sauerwald: Tage mit Pause – der Stundenzettel hat keine Pausenspalte, dort ist die Endzeit um die Pause früher
-  const pauses = pauseDays(d);
-  if (pauses.length) {
-    y = otSection(doc, 'Bemerkung zu Pausen', y, 26 + pauses.length * 6.6);
-    y = flowTable(doc, [['Datum', 22, 'left'], ['Tätigkeit', 60, 'left'], ['Beginn', 16, 'center'], ['Ende', 16, 'center'], ['Pause', 16, 'center'], ['Stunden', 18, 'right'], ['Stundenzettel', 26, 'right']],
-      pauses.map(p => ({ cells: [`${L.WEEKDAYS_SHORT[L.parseDate(p.date).weekday]} ${ddmm(p.date)}`, p.note, L.shortTime(p.start), L.shortTime(p.end), `${p.pause} min`, L.decimalHours(p.minutes), `${L.shortTime(p.start)}–${L.shortTime(p.shown)}`] })),
-      y, { cont: 'Bemerkung zu Pausen' });
-    y = paragraph(doc, 'Der Stundenzettel hat keine Spalte für Pausen. Dort ist deshalb die Endzeit um die Pause früher eingetragen – die Stunden sind gleich.', y + 4, W, mx, { size: 8, lh: 3.8, color: 100 });
-  }
+  y = frameClose(doc, y);
   if (o.remark) y = paragraph(doc, `Bemerkung: ${o.remark}`, y + 9, W, mx);
-  y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 258 });
-  if (y > 260) doc.addPage('a4', 'portrait');
+  // kurzer Hinweis links – darf neben die Unterschrift (die steht rechts), dafür keine eigene Seite
+  y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 274 });
+  if (y > 278) doc.addPage('a4', 'portrait');
   signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false }); // Überstundenblatt: nur Mitarbeiter-Unterschrift
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstundenkonto ${monthName} ${d.year}`, 14, 290);
   doc.setTextColor(0);
@@ -541,6 +571,7 @@ export function ledgerTable(doc, acct, total, y, W, H, mx, header) {
 
 /** Zweites Blatt bei späterer Auszahlung: Überstundenkonto als Kontoauszug, offene Sonderleistungen, Bemerkung. Immer dabei. */
 export function addSettlePage(doc, d) {
+  FR = null; // kein offener Rahmen aus einem anderen PDF
   const o = d.settle;
   doc.addPage('a4', 'portrait');
   const W = 210, mx = 18, monthName = L.MONTH_NAMES[d.month - 1];
@@ -549,8 +580,7 @@ export function addSettlePage(doc, d) {
   const dy = otHeader(doc, d, 'Überstunden – Verrechnung', `${d.employer.name}${d.person ? ' · ' + d.person : ''}${d.preview ? ' · Zwischenstand, noch nicht abgerechnet' : ''}`,
     [['Stundenlohn', L.euro(o.wage)], [d.preview ? 'Stand jetzt' : 'Neuer Stand', hm(o.endBalance)]]);
 
-  let y = 44 + dy;
-  doc.setFont('helvetica', 'bold').setFontSize(11.5).text(`Kontoauszug ${monthName}`, mx, y);
+  let y = otSection(doc, `Kontoauszug ${monthName}`, 33 + dy, 0, true) - 2.5; // hervorgehoben
   y += 2.5;
   const ev = [
     ...o.received.map(r => ({ date: r.special.date, text: `Sonderleistung erhalten: ${r.special.description} (${L.euro(r.special.amountCents)} = ${hm(r.special.minutes)})`, min: -r.special.minutes })),
@@ -562,15 +592,18 @@ export function addSettlePage(doc, d) {
   let run = o.startBalance;
   const rows = [{ cells: [ddmm(dayBefore), 'Übertrag aus dem Vormonat', '', `${hm(o.startBalance)} (${eur(o.startBalance)})`], bold: true }];
   for (const e of ev) { run += e.min; rows.push({ cells: [ddmm(e.date), e.text, e.min ? signedHm(e.min) : '±0,00 h', hm(run)] }); }
-  rows.push({ cells: [d.preview ? '' : ddmm(o.last), d.preview ? 'Stand jetzt' : 'Neuer Stand', '', `${hm(o.endBalance)} (${eur(o.endBalance)})`], bold: true, fill: [244, 244, 244], rule: 0.5 });
+  rows.push({ cells: [d.preview ? '' : ddmm(o.last), d.preview ? 'Stand jetzt' : 'Neuer Stand', '', `${hm(o.endBalance)} (${eur(o.endBalance)})`], bold: true, fill: [226, 226, 226], rule: 0.5 });
   y = flowTable(doc, [['Datum', 20, 'left'], ['Vorgang', 92, 'left'], ['Stunden', 24, 'right'], ['Stand', 38, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
   y += 4.5;
   if (o.endBalance === o.startBalance && !o.worked && !o.payments.length && !o.others.length && !o.received.length && !(o.advances || []).length) y = paragraph(doc, 'In diesem Monat hat sich am Überstundenkonto nichts geändert.', y, W, mx, { size: 8.5, lh: 4, color: 80 });
 
-  y = specialsBlock(doc, o.rows, o.advances || [], y, W, mx, { first: o.first, last: o.last, wageNow: o.wage, startLabel: ddmm(dayBefore), doneLabel: `im ${monthName.slice(0, 3)}.` });
+  y = frameClose(doc, y);
+  y = specialsBlock(doc, o.rows, o.advances || [], y, W, mx, { first: o.first, last: o.last, wageNow: o.wage, startLabel: ddmm(dayBefore), doneLabel: `im ${monthName.slice(0, 3)}.`, wide: true });
+  y = frameClose(doc, y);
   if (d.overtime?.remark) y = paragraph(doc, `Bemerkung: ${d.overtime.remark}`, y + 9, W, mx);
-  y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 258 });
-  if (y > 260) doc.addPage('a4', 'portrait');
+  // kurzer Hinweis links – darf neben die Unterschrift (die steht rechts), dafür keine eigene Seite
+  y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 274 });
+  if (y > 278) doc.addPage('a4', 'portrait');
   signatures(doc, mx, W - mx, 272, { ...d, signEmployer: false });
   doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(120).text(`${d.employer.name} · Überstunden – Verrechnung ${monthName} ${d.year}`, 14, 290);
   doc.setTextColor(0);
