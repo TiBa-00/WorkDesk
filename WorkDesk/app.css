@@ -631,3 +631,7 @@ table.grid.summary { font-size: 13.5px; }
 table.grid.summary th, table.grid.summary td { padding-left: 3px; padding-right: 3px; }
 table.grid.summary th { font-size: 12px; }
 table.grid.summary tfoot tr:last-child td { font-size: 12.5px; }
+
+/* Jahrestabelle: Stand am Monatsende klein unter dem Zu-/Abgang */
+table.grid.summary small.stand { display: block; font-size: 11px; font-weight: 400; color: var(--muted); line-height: 1.2; }
+table.grid.summary tr.carry-row td { color: var(--muted); font-size: 13px; }
