@@ -147,15 +147,16 @@ export function reportSheets(d) {
     const hrs = m => ({ v: m / 60, s: 'num' });
     const pm = s.wages.length > 1; // Stundenlohn je Monat
     const summarySheet = {
-      name: `${per.word}übersicht`, widths: s.wages.length > 1 ? [14, 12, 12, 12, 13, 13, 50] : [14, 12, 12, 13, 13, 50],
+      name: `${per.word}übersicht`, widths: s.wages.length > 1 ? [14, 12, 12, 12, 13, 13, 12, 50] : [14, 12, 12, 13, 13, 12, 50],
       rows: [
         [{ v: `${d.employer.name} – ${per.word}übersicht ${per.label}`, s: 'bold' }],
         ['Stundenlohn', s.wages.length === 1 ? { v: s.wages[0] / 100, s: 'eur' } : 'je Monat verschieden (siehe Spalte)'],
         ...(s.generalNote ? [[{ v: 'Notiz', s: 'bold' }, s.generalNote]] : []), [],
-        [...(pm ? ['Monat', 'Stundenlohn'] : ['Monat']), 'Gearbeitet', 'Ausgezahlt', 'Sonderl./Auslagen', 'Überstunden', 'Bemerkung'].map(v => ({ v, s: 'bold' })),
-        ...s.months.map(m => [{ v: mName(m.year, m.month), s: 'bold' }, ...(pm ? [m.wage && (m.worked || m.closed) ? { v: m.wage / 100, s: 'eur' } : ''] : []), hrs(m.worked), m.paid !== null ? hrs(m.paid) : m.open ? 'offen' : '', m.sonder ? hrs(m.sonder) : '', m.closed ? hrs(m.overtime) : m.open ? 'offen' : '', m.note]),
-        [{ v: 'Stunden', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.worked / 60, s: 'numBold' }, { v: s.totals.paid / 60, s: 'numBold' }, { v: s.totals.sonder / 60, s: 'numBold' }, { v: s.totals.overtime / 60, s: 'numBold' }],
-        [{ v: 'in Euro', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.workedCents / 100, s: 'eurBold' }, { v: s.totals.paidCents / 100, s: 'eurBold' }, '', { v: s.totals.overtimeCents / 100, s: 'eurBold' }],
+        [...(pm ? ['Monat', 'Stundenlohn'] : ['Monat']), 'Gearbeitet', 'Ausgezahlt', 'Sonderl./Auslagen', 'Überstunden Zu-/Abgang', 'Stand', 'Bemerkung'].map(v => ({ v, s: 'bold' })),
+        [`Übertrag aus ${per.prevLabel}`, ...(pm ? [''] : []), '', '', '', '', { v: s.carryIn / 60, s: 'numBold' }],
+        ...s.months.map(m => [{ v: mName(m.year, m.month), s: 'bold' }, ...(pm ? [m.wage && (m.worked || m.closed) ? { v: m.wage / 100, s: 'eur' } : ''] : []), hrs(m.worked), m.paid !== null ? hrs(m.paid) : m.open ? 'offen' : '', m.sonder ? hrs(m.sonder) : '', m.closed ? hrs(m.overtime) : m.open ? 'offen' : '', m.balance !== null ? hrs(m.balance) : '', m.note]),
+        [{ v: 'Stunden', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.worked / 60, s: 'numBold' }, { v: s.totals.paid / 60, s: 'numBold' }, { v: s.totals.sonder / 60, s: 'numBold' }, { v: (s.totals.overtime + s.conversion) / 60, s: 'numBold' }, { v: s.endBalance / 60, s: 'numBold' }],
+        [{ v: 'in Euro', s: 'bold' }, ...(pm ? [''] : []), { v: s.totals.workedCents / 100, s: 'eurBold' }, { v: s.totals.paidCents / 100, s: 'eurBold' }, '', { v: s.totals.overtimeCents / 100, s: 'eurBold' }, { v: L.carryValue(s).cents / 100, s: 'eurBold' }],
         [],
         [`Überstunden aus ${per.prevLabel}`, '', '', '', ...(pm ? [''] : []), { v: s.carryIn / 60, s: 'num' }],
         ...(s.corrections ? [['Korrekturen', '', '', '', ...(pm ? [''] : []), { v: s.corrections / 60, s: 'num' }]] : []),
