@@ -53,7 +53,7 @@ export function viewClosing(S, e, m) {
   if (!b.wage) checks.push([`Für ${monthTitle(m)} ist kein Stundenlohn hinterlegt. <a href="#/a/${e.id}/einstellungen">Eintragen</a>`, true]);
   if (!S.state.settings.personName) checks.push(['Dein Name fehlt noch. <a href="#/einstellungen">Eintragen</a>', true]);
   if (L.runFor(S.state, e.id)?.rawStart.startsWith(monthKey(m))) checks.push(['Du bist noch eingestempelt.', true]);
-  if (b.list.some(x => !x.note)) checks.push(['Mindestens ein Eintrag hat keine Bemerkung.', true]);
+  if (e.warnNoNote !== false && b.list.some(x => !x.note)) checks.push(['Mindestens ein Eintrag hat keine Bemerkung.', true]);
   const sig = S.state.settings.signature;
   const dh = L.decimalHours;
   const specials = S.state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
@@ -139,21 +139,21 @@ export function yearSummaryTable(S, e, year) {
   const convRow = c => {
     const open = L.yearSpecialsReport(S.state, e, year).flatMap(r => (r.conv || []).filter(v => v.date === c.date).map(v => `${esc(r.special.description)} ${dh(v.from)} h auf ${dh(v.to)} h`));
     return `<tr class="conv-row"><td colspan="${perMonth ? 5 : 4}"><b>Neuer Stundenlohn ab ${fmtDate(c.date)}: ${L.euro(c.newWage)} statt ${L.euro(c.oldWage)}</b>
-      <small class="muted block">Konto ${signed(c.before)} h = ${signed(c.after)} h (wertgleich)${open.length ? ` · offen: ${open.join(', ')}` : ''}</small></td><td class="num b">${signed(c.minutes)}</td></tr>`;
+      <small class="muted block">Konto ${signed(c.before)} h = ${signed(c.after)} h (wertgleich)${open.length ? ` · offen: ${open.join(', ')}` : ''}</small></td><td class="num b">${signed(c.minutes)}<small class="stand">${signed(c.balance)}</small></td></tr>`;
   };
   const rows = s.months.map(m => s.conversions.filter(c => c.date.slice(0, 7) === `${m.year}-${String(m.month).padStart(2, '0')}`).map(convRow).join('') + `<tr${m.note ? ' class="has-note"' : ''}><td class="b"><a href="#/a/${e.id}/monat/${m.year}-${String(m.month).padStart(2, '0')}">${MONTHS[m.month - 1]}${season ? ` ${m.year}` : ''}</a></td>
     ${perMonth ? `<td class="num">${(m.worked || m.closed) && m.wage ? L.formatAmount(m.wage, 100, 2) : '–'}</td>` : ''}
     <td class="num">${m.worked || m.closed ? dh(m.worked) : '–'}</td>
     <td class="num ${m.paid !== null ? '' : 'muted'}">${m.paid !== null ? dh(m.paid) : m.open ? 'offen' : '–'}</td>
     <td class="num ${m.sonder ? '' : 'muted'}">${m.sonder ? signed(m.sonder) : '–'}</td>
-    <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) + (m.open ? '*' : '') : m.open ? 'offen' : '–'}</td></tr>${m.note ? `<tr class="note-row"><td colspan="${perMonth ? 6 : 5}">${esc(m.note)}</td></tr>` : ''}`).join('');
+    <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) + (m.open ? '*' : '') : m.open ? 'offen' : '–'}${m.balance !== null ? `<small class="stand">${signed(m.balance)}</small>` : ''}</td></tr>${m.note ? `<tr class="note-row"><td colspan="${perMonth ? 6 : 5}">${esc(m.note)}</td></tr>` : ''}`).join('');
   return `<h2 class="card-title">${p.word}übersicht${s.wages.length === 1 ? ` · ${L.euro(s.wages[0])}/h` : ''}</h2>
-    <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th>${perMonth ? '<th class="num">€/h</th>' : ''}<th class="num">Gearb.</th><th class="num">Ausgez.</th><th class="num">Sond./ Ausl.</th><th class="num">Überst.</th></tr></thead>
-    <tbody>${rows}</tbody><tfoot>
-      <tr><td>Stunden</td>${perMonth ? '<td></td>' : ''}<td class="num">${dh(s.totals.worked)}</td><td class="num">${dh(s.totals.paid)}</td><td class="num">${s.totals.sonder ? signed(s.totals.sonder) : '–'}</td><td class="num">${signed(s.totals.overtime + s.conversion)}</td></tr>
+    <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th>${perMonth ? '<th class="num">€/h</th>' : ''}<th class="num">Gearb.</th><th class="num">Ausgez.</th><th class="num">Sond./ Ausl.</th><th class="num">Überst.<small class="stand">Stand</small></th></tr></thead>
+    <tbody><tr class="carry-row"><td colspan="${perMonth ? 5 : 4}">Übertrag aus ${p.prevLabel}</td><td class="num"><small class="stand">${signed(s.carryIn)}</small></td></tr>${rows}</tbody><tfoot>
+      <tr><td>Stunden</td>${perMonth ? '<td></td>' : ''}<td class="num">${dh(s.totals.worked)}</td><td class="num">${dh(s.totals.paid)}</td><td class="num">${s.totals.sonder ? signed(s.totals.sonder) : '–'}</td><td class="num">${signed(s.totals.overtime + s.conversion)}<small class="stand">${signed(s.endBalance)}</small></td></tr>
       <tr><td>in Euro</td>${perMonth ? '<td></td>' : ''}<td class="num">${L.euro(s.totals.workedCents)}</td><td class="num">${L.euro(s.totals.paidCents)}</td><td></td><td class="num">${L.euro(s.totals.overtimeCents)}</td></tr>
     </tfoot></table></div>
-    <p class="card-foot">Ausgezahlt = nur abgerechnete Stunden. Sonderleistungen (−) und Auslagen (+) stehen in eigener Spalte und sind in den Überstunden schon verrechnet.${s.months.some(m => m.open) ? ' „offen“: Monat noch nicht abgerechnet.' : ''}${s.months.some(m => m.open && m.closed) ? ' *: nur Sonderleistungen/Auslagen, Arbeit noch nicht abgerechnet.' : ''}</p>
+    <p class="card-foot">Überst. = Zu-/Abgang im Monat, darunter klein der Stand am Monatsende. Ausgezahlt = nur abgerechnete Stunden. Sonderleistungen (−) und Auslagen (+) stehen in eigener Spalte und sind in den Überstunden schon verrechnet.${s.months.some(m => m.open) ? ' „offen“: Monat noch nicht abgerechnet.' : ''}${s.months.some(m => m.open && m.closed) ? ' *: nur Sonderleistungen/Auslagen, Arbeit noch nicht abgerechnet.' : ''}</p>
     ${perMonth ? '<p class="card-foot">Der Stundenlohn hat sich im Jahr geändert; Euro-Werte mit dem Lohn des jeweiligen Monats.</p>' : ''}
     <div class="stats card boxed"><div><b class="${s.carryIn < 0 ? 'negative' : ''}">${L.hours(s.carryIn).replace(' h', '')}</b><small>aus ${p.prevLabel}</small></div>
       <div><b>${signed(s.totals.overtime + s.corrections + s.conversion)}</b><small>Überstunden ${p.label}</small></div>
@@ -208,9 +208,10 @@ export function viewEmployerSettings(S, e) {
     e.activities.map(a =>
       `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
     + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`
+    + toggle('warnNoNote', 'Warnen, wenn keine Bemerkung eingetragen ist', e.warnNoNote !== false)
     + toggle('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false)
     + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
-    'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu.');
+    'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu. Ist „Warnen“ aus, fragt die App beim Buchen und Abrechnen nicht mehr nach einer fehlenden Bemerkung.');
   const sign = section('Unterschrift', toggle('autoSign', 'Unterschrift automatisch einsetzen', !!e.autoSign),
     e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>'
       : 'Setzt Datum und deine Unterschrift in die Einsatznachweise (einzelne Buchung, „Heute“, ganzes Event).');
