@@ -12,7 +12,7 @@ export const DEFAULT_EMPLOYER = {
   name: '', street: '', postalCode: '', city: '',
   contactPerson: '', contractReference: '', costCenter: '',
   stateCode: 'NW', color: 'blue',
-  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '', quarterHours: true, suggestRecent: true, suggestCount: 10,
+  monthlyReportRequired: true, autoPrepareMonthlyReport: false, payLater: false, remindEnabled: true, remindTime: '18:00', defaultStart: '', quarterHours: true, suggestRecent: true, suggestCount: 10, warnNoNote: true,
   monthlyLimitEnabled: false, travelEnabled: false,
   openingOvertimeMinutes: 0, openingOvertimeNote: '',
   openingCents: 0, openingCentsNote: '', advancesEnabled: null, // null = automatisch (an bei Jahresabrechnung in Euro) // Jahresabrechnung in Euro: übernommener Stand (Plus = sie schuldet dir)
@@ -884,6 +884,7 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
       paid: report || payments.length ? (report ? report.paidMinutes : 0) + paymentMinutes : null, // nur Stunden (Sonderleistungen eigene Spalte)
       overtime: closed ? (report ? report.workedMinutes - report.paidMinutes : 0) - specialMinutes - paymentMinutes + advanceMinutes : null,
       reportPaid: report ? report.paidMinutes : null, reportPaidCents: report?.paidCents ?? null,
+      balance: closed ? carryIn + sumBy(inYear.filter(t => t.date <= `${prefix}31`), t => t.minutes) : null, // Kontostand am Monatsende
     });
   }
   const closed = months.filter(m => m.closed);
@@ -896,7 +897,8 @@ export function yearSummary(state, employer, year, { cal = false } = {}) {
       overtimeCents: sumBy(closed, m => payCents(m.overtime, m.wage)),
     },
     corrections: sumBy(inYear.filter(t => !['closing', 'special', 'payment', 'wage'].includes(t.kind)), t => t.minutes),
-    conversions: inYear.filter(t => t.kind === 'wage').sort((a, b) => a.date.localeCompare(b.date)),
+    conversions: inYear.filter(t => t.kind === 'wage').sort((a, b) => a.date.localeCompare(b.date))
+      .map(t => ({ ...t, balance: carryIn + sumBy(inYear.filter(u => u.date <= t.date), u => u.minutes) })), // Stand nach der Umrechnung
     conversion: sumBy(inYear.filter(t => t.kind === 'wage'), t => t.minutes),
     endBalance: carryIn + sumBy(inYear, t => t.minutes),
     wages: [...new Set(months.filter(m => m.wage).map(m => m.wage))],
