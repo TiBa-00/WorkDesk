@@ -33,11 +33,12 @@ import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidShee
 import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, takePickedPaid, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
+import { showTutorial, linkFile } from './tutorial.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.54';
+export const APP_VERSION = '1.55';
 
 let state;
 let loadFailed = false;
@@ -170,7 +171,8 @@ function backupSection() {
   const status = last ? `Zuletzt gesichert: ${fmtDateTime(last)}` : 'Noch nie gesichert';
   return section('Datensicherung',
     `<p class="row-text ${dirty ? 'warn' : 'muted'}" id="backup-status">${esc(status)}${dirty ? ' · seitdem geändert' : ''}</p>
-     <button class="btn primary" data-action="backup">Alle Daten sichern</button>`,
+     <button class="btn primary" data-action="backup">Alle Daten sichern</button>
+     <label class="btn">Daten wiederherstellen …<input type="file" id="restore-input" accept=".json,application/json" class="visually-hidden"></label>`,
     'Erstellt die Datei „WorkDesk Sicherung“ mit allen Daten. Im Teilen-Fenster „In Dateien sichern“ wählen, den Ordner WorkDesk in iCloud Drive öffnen und die alte Datei ersetzen.');
 }
 
@@ -1024,6 +1026,8 @@ const actions = {
     render();
   },
   'backup': () => backup(),
+  'tutorial': b => showTutorial(tutCtx(), b.dataset.module || ''),
+  'link-file': () => shareFile(new Blob([linkFile()], { type: 'text/html' }), 'WorkDesk Link.html').catch(err => { if (err.name !== 'AbortError') toast('Teilen fehlgeschlagen: ' + err.message, true); }),
   'check-update': async () => {
     toast('Suche nach Update …');
     await saveNow();
@@ -1145,10 +1149,13 @@ function onRoute(prev) {
 
 // ---------- Start ----------
 
+const tutCtx = () => ({ state, commit, render, standalone: isStandalone(), save: () => { stableSnap = dataSnap(); changed(); } }); // save: ohne Rückgängig
+let fresh = false;
 async function init() {
   try {
     const saved = await store.get('state');
-    state = saved ? L.normalizeState(saved) : L.seedState();
+    fresh = !saved; // allererster Start: leer beginnen (nur ?demo bringt die Beispiel-Arbeitgeber mit)
+    state = saved ? L.normalizeState(saved) : location.search.includes('demo') ? L.seedState() : L.normalizeState(null);
     if (saved && addSampleEvents(state)) changed(); // einmalig: Beispiel-Arbeitgeber „Schützenfeste“
     undoInfo = (await store.get('beforeRestore')) || null;
     for (const r of state.reports) {
@@ -1167,6 +1174,8 @@ async function init() {
   applyTheme();
   initNav(onRoute);
   if (!loadFailed) render();
+  const q = location.search;
+  if (!loadFailed && ((fresh && !q.includes('demo')) || q.includes('tutorial'))) setTimeout(() => showTutorial(tutCtx()), 1400); // Einführung beim ersten Start, nach dem Startbild
   setTimeout(() => document.getElementById('splash').classList.add('hide'), 1300);
   setTimeout(() => loadJsPDF().catch(() => {}), 1500);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
