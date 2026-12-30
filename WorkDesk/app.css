@@ -665,5 +665,11 @@ table.grid.summary tr.carry-row td { color: var(--muted); font-size: 13px; }
 #tutorial .tut-sum div { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent); }
 #tutorial .tut-sum div:last-child { border-bottom: 0; }
 #tutorial .field { background: var(--card); border-radius: 10px; }
-.tut-focus { outline: 3px solid var(--accent) !important; outline-offset: 3px; border-radius: 12px; position: relative; z-index: 5; box-shadow: 0 0 0 9999px rgba(0,0,0,.28); }
+.tut-focus { outline: 3px solid var(--accent) !important; outline-offset: 3px; border-radius: 12px; position: relative; z-index: 5; box-shadow: 0 0 0 9999px rgba(0,0,0,.28); animation: tut-pulse 1.6s ease-in-out infinite; }
+.tut-focus.tut-also { box-shadow: none; z-index: 6; }
+.tut-focus:not(.btn, button, a, .chip) { background-color: var(--card); }
+@keyframes tut-pulse { 50% { outline-color: color-mix(in srgb, var(--accent) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tut-focus { animation: none; } }
+#tutorial.tour .tut-card { max-height: 46dvh; }
+body.tut-open main { padding-bottom: 55dvh; }
 #tutorial #tut-dots { display: none; }
