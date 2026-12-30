@@ -1,5 +1,6 @@
 // Seiten, die nur lesen: Einstellungen, Arbeitgeber-Einstellungen, Monatsabschluss, Jahresübersicht.
 // S = { state, undoInfo, persisted } aus app.js.
+import { HELP_MODULES } from './tutorial.js';
 import * as L from './logic.js';
 import {
   THEMES,
@@ -317,8 +318,12 @@ export function viewSettings(S) {
     + section('Daten',
       `<button class="btn primary" data-action="backup">Alle Daten sichern</button>
        <label class="btn">Daten wiederherstellen …<input type="file" id="restore-input" accept=".json,application/json" class="visually-hidden"></label>
-       ${S.undoInfo ? `<button class="btn" data-action="undo-restore">Stand vom ${fmtDateTime(S.undoInfo.savedAt)} zurückholen</button>` : ''}`,
-      'Neues iPhone: WorkDesk zum Home-Bildschirm hinzufügen, hier „Daten wiederherstellen“ tippen und die Sicherung aus iCloud Drive wählen. Achtung: Wenn du das WorkDesk-Symbol löschst, löscht iOS auch die Daten. Vorher sichern.')
+       ${S.undoInfo ? `<button class="btn" data-action="undo-restore">Stand vom ${fmtDateTime(S.undoInfo.savedAt)} zurückholen</button>` : ''}
+       <button class="btn" data-action="link-file">Link-Datei speichern</button>`,
+      'Neues iPhone: WorkDesk zum Home-Bildschirm hinzufügen, hier „Daten wiederherstellen“ tippen und die Sicherung aus iCloud Drive wählen. Achtung: Wenn du das WorkDesk-Symbol löschst, löscht iOS auch die Daten. Vorher sichern. Die Link-Datei („WorkDesk Link“) am besten im selben iCloud-Ordner ablegen: Damit findest du die App auf einem neuen Handy wieder.')
+    + section('Hilfe', `<button class="btn primary" data-action="tutorial">Komplette Einführung</button>`
+      + HELP_MODULES.map(([k, t]) => `<button class="list-row plain" data-action="tutorial" data-module="${k}"><span class="grow">${t}</span><span class="chev">›</span></button>`).join(''),
+      'Die komplette Einführung richtet auch einen Arbeitgeber ein. Die einzelnen Teile erklären nur, ohne etwas zu ändern.')
     + section('Fahrtkosten', `<label class="field"><span>Heimatadresse</span><input data-setting="homeAddress" data-label="Heimatadresse" value="${esc(S.state.settings.homeAddress)}" autocomplete="street-address"></label>`,
       'Standard-Startadresse für Fahrten.')
     + section('Rundungsregel', `<p class="row-text">Beim Stempeln werden Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
