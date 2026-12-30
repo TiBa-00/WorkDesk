@@ -315,12 +315,13 @@ function frameClose(doc, y) {
 function flowTable(doc, cols, rows, y, { mx = 18, wrap = 1, size = 9.5, base = 6.6, limit = 262, cont = '' } = {}) {
   const tw = cols.reduce((s, c) => s + c[1], 0);
   const lh = size * 0.3528 * 1.15;
+  const hh = cols.some(c => c[0].includes('\n')) ? 9.6 : 6.5; // Spaltenkopf mit „\n“ zweizeilig, unten bündig
   const head = () => {
     let x = mx;
     doc.setFont('helvetica', 'bold').setFontSize(8.5).setTextColor(90);
-    cols.forEach(([t, w, a]) => { cellText(doc, t, x, w, y + 4.5, a); x += w; });
-    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + 6.5, mx + tw, y + 6.5);
-    y += 6.5;
+    cols.forEach(([t, w, a]) => { const ls = t.split('\n'); ls.forEach((l, k) => cellText(doc, l, x, w, y + hh - 2 - (ls.length - 1 - k) * 3.4, a)); x += w; });
+    doc.setTextColor(0).setLineWidth(0.4).line(mx, y + hh, mx + tw, y + hh);
+    y += hh;
   };
   head();
   for (const r of rows) {
@@ -475,7 +476,7 @@ export function addOvertimePage(doc, d) {
       : `Gearbeitet ${hm(o.worked)}${wq}, ausgezahlt ${hm(o.paid)} (${L.euro(paidCents)})`, diff ? signedHm(diff) : '±0,00 h', hm(run)] });
   rows.push({ cells: [o.preview ? '' : ddmm(last), o.preview ? 'Stand jetzt' : 'Neuer Stand', '', hm(o.after)], bold: true, fill: [226, 226, 226], rule: 0.5 });
   if (o.wageCents && o.after) rows.push({ cells: ['', `Wert des Kontos (${hm(o.after)} × ${L.euro(o.wageCents)})`, '', L.euro(L.payCents(o.after, o.wageCents))], bold: true, rule: 0.5 });
-  y = flowTable(doc, [['Datum', 22, 'left'], ['Vorgang', 104, 'left'], ['Stunden', 24, 'right'], ['Stand', 24, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
+  y = flowTable(doc, [['Datum', 22, 'left'], ['Vorgang', 104, 'left'], ['Stunden\nZu-/Abgang', 24, 'right'], ['Stand', 24, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
 
   // Hinweise unter dem Kontoauszug (klein)
   const hints = [ // anderer Stundenlohn: nur für Tage auf dem Stundenzettel (aufs Konto gerutschte stehen oben mit Umrechnung)
@@ -593,7 +594,7 @@ export function addSettlePage(doc, d) {
   const rows = [{ cells: [ddmm(dayBefore), 'Übertrag aus dem Vormonat', '', `${hm(o.startBalance)} (${eur(o.startBalance)})`], bold: true }];
   for (const e of ev) { run += e.min; rows.push({ cells: [ddmm(e.date), e.text, e.min ? signedHm(e.min) : '±0,00 h', hm(run)] }); }
   rows.push({ cells: [d.preview ? '' : ddmm(o.last), d.preview ? 'Stand jetzt' : 'Neuer Stand', '', `${hm(o.endBalance)} (${eur(o.endBalance)})`], bold: true, fill: [226, 226, 226], rule: 0.5 });
-  y = flowTable(doc, [['Datum', 20, 'left'], ['Vorgang', 92, 'left'], ['Stunden', 24, 'right'], ['Stand', 38, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
+  y = flowTable(doc, [['Datum', 20, 'left'], ['Vorgang', 92, 'left'], ['Stunden\nZu-/Abgang', 24, 'right'], ['Stand', 38, 'right']], rows, y, { cont: `Kontoauszug ${monthName}` });
   y += 4.5;
   if (o.endBalance === o.startBalance && !o.worked && !o.payments.length && !o.others.length && !o.received.length && !(o.advances || []).length) y = paragraph(doc, 'In diesem Monat hat sich am Überstundenkonto nichts geändert.', y, W, mx, { size: 8.5, lh: 4, color: 80 });
 
