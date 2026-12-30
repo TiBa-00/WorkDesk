@@ -635,3 +635,35 @@ table.grid.summary tfoot tr:last-child td { font-size: 12.5px; }
 /* Jahrestabelle: Stand am Monatsende klein unter dem Zu-/Abgang */
 table.grid.summary small.stand { display: block; font-size: 11px; font-weight: 400; color: var(--muted); line-height: 1.2; }
 table.grid.summary tr.carry-row td { color: var(--muted); font-size: 13px; }
+
+/* Einführung (tutorial.js) */
+#tutorial { position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; padding: 12px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+#tutorial .tut-card { background: var(--bg); color: var(--text); width: 100%; max-width: 560px; border-radius: 18px; padding: 18px 18px 14px; max-height: 88dvh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+#tutorial h2 { margin: 6px 0 8px; font-size: 22px; }
+#tutorial .tut-body p { margin: 8px 0; font-size: 16px; line-height: 1.4; }
+#tutorial .tut-body .ok-line { color: var(--green, #2e9e4f); font-weight: 600; }
+#tutorial .tut-dots { display: flex; gap: 6px; justify-content: center; }
+#tutorial .tut-dots span { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--text) 20%, transparent); }
+#tutorial .tut-dots span.on { background: var(--accent); }
+#tutorial .tut-nav { display: flex; gap: 10px; margin-top: 14px; }
+#tutorial .tut-nav .btn { flex: 1; margin: 0; }
+#tutorial .tut-body ul, #tutorial .tut-body ol { margin: 8px 0; padding-left: 22px; font-size: 16px; line-height: 1.4; }
+#tutorial .tut-body li { margin: 5px 0; }
+#tutorial .tut-dots { flex-wrap: wrap; }
+#tutorial.tour { background: transparent; }
+#tutorial.tour .tut-card { box-shadow: 0 -2px 30px rgba(0,0,0,.35); }
+#tutorial .tut-head { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+#tutorial .tut-bar { height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--text) 12%, transparent); margin: 6px 0 4px; overflow: hidden; }
+#tutorial .tut-bar span { display: block; height: 100%; background: var(--accent); }
+#tutorial .tut-kinds { display: grid; gap: 8px; }
+#tutorial .tut-kind { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; background: var(--card); border: 1.5px solid transparent; }
+#tutorial .tut-kind:has(input:checked) { border-color: var(--accent); }
+#tutorial .tut-kind input { margin-top: 3px; accent-color: var(--accent); }
+#tutorial .tut-kind small { display: block; color: var(--muted); font-size: 13.5px; }
+#tutorial .tut-check { display: flex; gap: 10px; align-items: center; padding: 8px 0; font-size: 16px; }
+#tutorial .tut-sum { background: var(--card); border-radius: 12px; padding: 4px 12px; }
+#tutorial .tut-sum div { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--text) 8%, transparent); }
+#tutorial .tut-sum div:last-child { border-bottom: 0; }
+#tutorial .field { background: var(--card); border-radius: 10px; }
+.tut-focus { outline: 3px solid var(--accent) !important; outline-offset: 3px; border-radius: 12px; position: relative; z-index: 5; box-shadow: 0 0 0 9999px rgba(0,0,0,.28); }
+#tutorial #tut-dots { display: none; }
