@@ -19,15 +19,22 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
   // Auslagen gibt es bei der Jahresabrechnung in Euro über „€ Auslage …“, nicht als Sonderleistung
   const kinds = Object.entries(L.SPECIAL_KINDS).filter(([k]) => !(yearlyOnly && k === 'advance'));
   const adv = L.isAdvance(v);
+  // Monat schon abgerechnet: Abrechnung bleibt wie verschickt, ein neuer Preis wird heute als Korrektur gebucht (fixOf)
+  const fixes = existing ? ctx.state.overtime.filter(t => t.fixOf === existing.id).sort((a, b) => a.date.localeCompare(b.date)) : [];
+  const nowCents = fixes.at(-1)?.amountCents ?? v.amountCents, nowMin = v.minutes - fixes.reduce((a, t) => a + t.minutes, 0);
+  const closed = !!existing && !yearlyOnly && v.offset && ctx.state.reports.some(r => r.employerId === e.id && r.year === Number(v.date.slice(0, 4)) && r.month === Number(v.date.slice(5, 7)));
+  const fixMin = cents => (cents ? nowMin - (adv ? -L.advanceMinutes(cents, v.wageCents, L.unit(e)) : L.specialMinutes(cents, v.wageCents, L.unit(e))) : 0);
   const form = openSheet({
     title: existing ? `${adv ? 'Auslage' : 'Sonderleistung'} bearbeiten` : adv ? 'Auslage erfassen' : 'Sonderleistung erfassen', submitLabel: 'Sichern',
-    body: `<div class="card">
-        <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}"></label>
+    body: `${closed ? `<p class="row-text small">ⓘ ${MONTHS[Number(v.date.slice(5, 7)) - 1]} ${v.date.slice(0, 4)} ist schon abgerechnet. Änderst du den Betrag, bleibt diese Abrechnung so, wie sie verschickt wurde: Der Unterschied wird heute als Korrektur aufs Überstundenkonto gebucht und erscheint mit Erklärung auf der nächsten Abrechnung.</p>` : ''}<div class="card">
+        <label class="field"><span>Datum</span><input type="date" name="date" value="${esc(v.date)}" ${closed ? 'readonly' : ''}></label>
         <label class="field"><span id="special-name">${adv ? 'Auslage' : 'Beschreibung'}</span><input name="description" value="${esc(v.description)}" placeholder="${adv ? 'z. B. Diesel getankt' : 'z. B. Tablet gekauft'}" autocomplete="off"></label>
         <div id="adv-presets" ${adv ? '' : 'hidden'}>${presetChips(e, 'advance', ctx.state)}</div>
         <div id="sp-presets" ${adv ? 'hidden' : ''}>${presetChips(e, 'special', ctx.state)}</div>
-        <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${v.amountCents ? L.formatAmount(v.amountCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
-        <label class="field"><span>Art</span><select name="kind">${kinds.map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="field"><span>Betrag €</span><input name="amount" inputmode="decimal" value="${nowCents ? L.formatAmount(nowCents, 100, 2) : ''}" placeholder="z. B. 816,00"></label>
+        ${fixes.map((t, i) => `<div class="row"><span class="muted">Korrigiert am ${t.date.slice(8, 10)}.${t.date.slice(5, 7)}.${t.date.slice(2, 4)}</span><span class="muted">${L.euro(t.oldCents ?? (i ? fixes[i - 1].amountCents : v.amountCents))} auf ${L.euro(t.amountCents)}</span></div>`).join('')}
+        ${closed ? '<label class="field"><span>Grund der Korrektur</span><input name="reason" placeholder="z. B. Steuer nachträglich abgezogen" autocomplete="off"></label><p class="row-text small" id="special-fix" hidden></p>' : ''}
+        <label class="field"><span>Art</span><select name="kind" ${closed ? 'disabled' : ''}>${kinds.map(([k, t]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         ${yearlyOnly ? '<div class="row"><span>Verrechnung</span><b>wird vom Jahresverdienst abgezogen</b></div>' : `<div class="row"><span>Mit Überstundenkonto verrechnet</span><b id="special-hours">–</b></div><p class="row-text small muted" id="special-round"></p>`}
         <label class="field"><span>Notiz</span><input name="note" value="${esc(v.note)}" placeholder="optional" autocomplete="off"></label></div>
       ${yearlyOnly ? '' : '<p class="card-foot">Stundenwert = Betrag ÷ Stundenlohn des Monats.'}${yearlyOnly ? '<p class="card-foot">' : ' '}Ob eine Sachleistung steuerlich anders zu behandeln ist, prüft WorkDesk nicht.</p>
@@ -39,6 +46,16 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
       if (!description) return 'Bitte eine Beschreibung eintragen.';
       const amountCents = L.parseAmount(el.amount.value, 100);
       if (!amountCents) return 'Bitte einen Betrag größer 0 eintragen.';
+      if (closed) { // nur Beschreibung/Notiz ändern; neuer Preis → Korrektur heute
+        const item = ctx.state.specials.find(x => x.id === existing.id), name = adv ? 'Auslage' : 'Sonderleistung', reason = el.reason.value.trim();
+        Object.assign(item, { description, note: el.note.value.trim() });
+        if (amountCents !== nowCents) ctx.state.overtime.push({ id: L.uuid(), employerId: e.id, date: L.dateKey(new Date()), minutes: fixMin(amountCents), kind: 'correction', fixOf: item.id,
+          amountCents, oldCents: nowCents, reportKey: null, createdAt: new Date().toISOString(),
+          note: `${name} ${description}: Preis korrigiert von ${L.euro(nowCents)} auf ${L.euro(amountCents)}${reason ? ` (${reason})` : ''}` });
+        ctx.commit(amountCents !== nowCents ? `Preis von „${description}“ korrigiert` : `${name} „${description}“`);
+        ctx.render();
+        return;
+      }
       const p = L.parseDate(el.date.value);
       const wage = L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0;
       const isAdv = el.kind.value === 'advance';
@@ -60,6 +77,9 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
     const wage = p ? L.settingsFor(e, p.year, p.month)?.hourlyWageCents || 0 : 0;
     const out = form.querySelector('#special-hours');
     if (!out) return; // Jahresabrechnung: kein Stundenwert
+    const fx = form.querySelector('#special-fix');
+    if (fx) { const d = cents && cents !== nowCents ? fixMin(cents) : null; fx.hidden = d === null;
+      fx.innerHTML = d === null ? '' : `<b>Korrektur heute: ${L.signedHours(d)}</b> ${d > 0 ? 'werden gutgeschrieben' : d < 0 ? 'werden nachbelastet' : '(gleiche Stunden)'} – zuerst bei dieser Sonderleistung, ein Rest geht aufs Überstundenkonto.`; }
     const isAdv = el.kind.value === 'advance';
     form.querySelector('#adv-presets').hidden = !isAdv;
     form.querySelector('#sp-presets').hidden = isAdv;
@@ -87,7 +107,7 @@ export function specialSheet(ctx, e, existing, presetDate, presetKind = 'goods')
   form.querySelector('[data-sheet-delete]')?.addEventListener('click', () => {
     if (!confirm(`„${existing.description}“ löschen? ${yearlyOnly ? '' : 'Die Verrechnung mit dem Überstundenkonto wird rückgängig gemacht.'}`)) return;
     ctx.state.specials = ctx.state.specials.filter(x => x.id !== existing.id);
-    ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== existing.id);
+    ctx.state.overtime = ctx.state.overtime.filter(t => t.specialId !== existing.id && t.fixOf !== existing.id);
     ctx.commit('Sonderleistung gelöscht');
     document.getElementById('sheet').close();
     ctx.render();
