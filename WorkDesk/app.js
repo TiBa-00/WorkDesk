@@ -33,12 +33,12 @@ import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidShee
 import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, takePickedPaid, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
-import { showTutorial, linkFile } from './tutorial.js';
+import { showTutorial, linkFile, applyKind, KINDS } from './tutorial.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.56';
+export const APP_VERSION = '1.57';
 
 let state;
 let loadFailed = false;
@@ -1107,6 +1107,8 @@ document.addEventListener('change', ev => {
     handleSignatureFile(t);
   } else if (t.id === 'logo-input') {
     handleLogoFile(CTX, t, host && employerById(host.dataset.employer), toast);
+  } else if (host && t.name === 'emp-kind') {
+    applyKind(employerById(host.dataset.employer), t.value); commit(`Abrechnungsart: ${KINDS[t.value].label}`); render();
   } else if (host && t.dataset.field && (t.type === 'checkbox' || t.tagName === 'SELECT')) {
     employerById(host.dataset.employer)[t.dataset.field] = t.type === 'checkbox' ? t.checked : ['allocationMaxMinutes', 'suggestCount', 'payReminderWeeks'].includes(t.dataset.field) ? Number(t.value) : t.value;
     commit(t.dataset.label || 'Einstellung');
