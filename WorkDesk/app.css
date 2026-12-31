@@ -673,3 +673,12 @@ table.grid.summary tr.carry-row td { color: var(--muted); font-size: 13px; }
 #tutorial.tour .tut-card { max-height: 46dvh; }
 body.tut-open main { padding-bottom: 55dvh; }
 #tutorial #tut-dots { display: none; }
+
+/* Abrechnungsart in den Einstellungen des Arbeitgebers */
+.kind-list { display: grid; gap: 8px; padding: 10px 12px; }
+.kind-opt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 12px; border: 1.5px solid color-mix(in srgb, var(--text) 10%, transparent); }
+.kind-opt:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.kind-opt input { margin-top: 3px; accent-color: var(--accent); }
+.kind-opt .block { font-size: 13.5px; margin-top: 2px; }
+.set-hint { font-size: 13px; line-height: 1.35; color: var(--muted); margin: -4px 0 0; padding-bottom: 12px; }
+.card > .set-hint { border-top: 0; }
