@@ -688,3 +688,7 @@ body.tut-open main { padding-bottom: 55dvh; }
 .note-line textarea:focus { outline: none; }
 .note-line .del { margin-top: 8px; }
 .row.note-line > span.bullet { flex: none; }
+/* „Abrechnung ansehen“ (Monat fertig): grünlich; „Abrechnung erstellen“ bleibt blau */
+.btn.view-done, .btn.primary.tint.view-done { background: color-mix(in srgb, #1f9d5c 15%, var(--card)); color: #178a4e; }
+:root[data-appearance="dark"] .btn.view-done { background: color-mix(in srgb, #2fbf71 18%, var(--card)); color: #4fd18a; }
+@media (prefers-color-scheme: dark) { :root:not([data-appearance="light"]) .btn.view-done { background: color-mix(in srgb, #2fbf71 18%, var(--card)); color: #4fd18a; } }
