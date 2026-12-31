@@ -5,6 +5,39 @@ import * as R from './reports.js';
 import * as store from './store.js';
 import { allocFor } from './tools.js';
 import { openSection } from './advances.js';
+
+// ---------- Bemerkungen in „Abrechnung erstellen“: mehrere Punkte; das versteckte Feld #close-note hält sie mit Zeilenumbruch zusammen ----------
+const noteLine = v => `<div class="row note-line"><span class="bullet">•</span><textarea class="close-note-line" rows="1" placeholder="z. B. Tablet erhalten (= 80 h)" aria-label="Bemerkung">${esc(v)}</textarea><button type="button" class="del" data-note-del aria-label="Bemerkung entfernen">−</button></div>`;
+const syncNotes = () => { const h = document.getElementById('close-note'); if (h) h.value = [...document.querySelectorAll('.close-note-line')].map(x => x.value.trim()).filter(Boolean).join('\n'); };
+export const closeNotesHtml = text => `<div id="close-notes">${String(text || '').split('\n').map(noteLine).join('')}</div><input type="hidden" id="close-note" value="${esc(text || '')}">
+  <button type="button" class="list-row plain accent" data-note-add>+ weitere Bemerkung</button>`;
+/** Entwurf wiederherstellen: Zeilen neu aufbauen. */
+export function setCloseNotes(text) {
+  const box = document.getElementById('close-notes');
+  if (box) { box.innerHTML = String(text || '').split('\n').map(noteLine).join(''); syncNotes(); fitNotes(); }
+}
+/** Feld so hoch wie der Text (lange Bemerkungen ganz sichtbar). */
+const fit = t => { t.style.height = 'auto'; t.style.height = `${t.scrollHeight}px`; };
+export const fitNotes = () => document.querySelectorAll('.close-note-line').forEach(fit);
+const addLine = (after = null) => {
+  const box = document.getElementById('close-notes'), html = noteLine('');
+  if (after) after.insertAdjacentHTML('afterend', html); else box.insertAdjacentHTML('beforeend', html);
+  (after ? after.nextElementSibling : box.lastElementChild).querySelector('textarea').focus();
+};
+if (typeof document !== 'undefined') {
+  document.addEventListener('input', ev => { if (ev.target.classList?.contains('close-note-line')) { syncNotes(); fit(ev.target); } });
+  // Eingabetaste: neue Bemerkung darunter statt Zeilenumbruch (jede Zeile ist ein eigener Punkt)
+  document.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target.classList?.contains('close-note-line')) { ev.preventDefault(); addLine(ev.target.closest('.note-line')); } });
+  document.addEventListener('click', ev => {
+    const add = ev.target.closest?.('[data-note-add]'), del = ev.target.closest?.('[data-note-del]');
+    if (add) addLine();
+    if (del) {
+      const lines = document.querySelectorAll('#close-notes .note-line');
+      if (lines.length > 1) del.closest('.note-line').remove(); else lines[0].querySelector('textarea').value = '';
+      syncNotes();
+    }
+  });
+}
 export { specialsLink, specialsView } from './advances.js';
 export const moneyList = openSection;
 
