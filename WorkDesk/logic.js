@@ -130,7 +130,7 @@ export function normalizeData(raw = {}) {
     overtime: list(raw.overtime)
       .filter(t => typeof t.employerId === 'string' && Number.isFinite(t.minutes))
       .map(t => ({ id: t.id || uuid(), employerId: t.employerId, date: t.date || '', minutes: t.minutes, note: t.note || '', createdAt: t.createdAt || null,
-        kind: t.kind || 'correction', reportKey: t.reportKey || null, specialId: t.specialId || null,
+        kind: t.kind || 'correction', reportKey: t.reportKey || null, specialId: t.specialId || null, ...(t.fixOf ? { fixOf: t.fixOf, oldCents: t.oldCents } : {}),
         // „Geld erhalten“: Betrag und Stundenlohn behalten (sonst stünde nach dem Neuladen 0,00 € da)
         ...(Number.isFinite(t.amountCents) ? { amountCents: t.amountCents } : {}), ...(Number.isFinite(t.wageCents) ? { wageCents: t.wageCents } : {}) })),
     reports: list(raw.reports).filter(r => typeof r.employerId === 'string' && Number.isInteger(r.year)).map(r => ({ ...r })),
@@ -354,7 +354,7 @@ export function wageConversions(state, employer, today = localISO()) {
   return out;
 }
 
-/** Übrige Buchungen eines Monats fürs Überstundenblatt (Korrekturen, Geld erhalten): ohne Abschluss, Sonderleistungen, Lohn-Umrechnung. */
+/** Übrige Buchungen eines Monats fürs Überstundenblatt (Korrekturen, Geld erhalten). */
 export const monthMoves = (state, employer, prefix, key) => state.overtime
   .filter(t => t.employerId === employer.id && (t.date || '').startsWith(prefix) && t.reportKey !== key && !t.specialId && t.kind !== 'wage' && t.kind !== 'closing')
   .sort((a, b) => a.date.localeCompare(b.date));
@@ -384,7 +384,7 @@ export function unbookedMinutes(state, employer) {
 export function specialLedger(state, employer, { extra = [], excludeKey = null, until = '9999' } = {}) {
   const specials = new Map(state.specials.filter(x => x.employerId === employer.id).map(x => [x.id, x]));
   const events = [...state.overtime.filter(t => t.employerId === employer.id && (!excludeKey || t.reportKey !== excludeKey))
-    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId, first: t.kind === 'wage', oldWage: t.oldWage, newWage: t.newWage })), ...extra]
+    .map(t => ({ date: t.date || '', minutes: t.minutes, specialId: t.specialId, fixOf: t.fixOf, cents: t.amountCents, first: t.kind === 'wage', oldWage: t.oldWage, newWage: t.newWage })), ...extra]
     .filter(ev => ev.date <= until)
     .sort((a, b) => a.date.localeCompare(b.date) || (b.first ? 1 : 0) - (a.first ? 1 : 0) || a.minutes - b.minutes); // Lohn-Umrechnung zuerst // am selben Tag erst Abzüge, dann Plusstunden
   const opening = employer.openingOvertimeMinutes || 0;
@@ -392,7 +392,17 @@ export function specialLedger(state, employer, { extra = [], excludeKey = null, 
   const queue = opening < 0 ? [{ total: -opening, remaining: -opening, doneDate: null }] : [];
   const items = new Map();
   const u = unit(employer);
-  for (const ev of events) {
+  for (let ev of events) {
+    if (ev.fixOf && items.has(ev.fixOf)) { // Preis korrigiert: zuerst bei dieser Sonderleistung, Rest wie Plusstunden
+      const it = items.get(ev.fixOf), i = queue.indexOf(it), d = ev.minutes, use = d < 0 ? Math.min(credit, -d) : Math.min(d, it.remaining);
+      it.total -= d;
+      (it.fixes ||= []).push({ date: ev.date, minutes: d, used: d < 0 ? use + d : use, cents: ev.cents });
+      if (d < 0) { credit -= use; it.remaining += -d - use; if (it.remaining) { it.doneDate = null; if (i < 0) queue.push(it); } continue; }
+      it.remaining -= use;
+      if (use && !it.remaining) { it.doneDate = ev.date; queue.splice(i, 1); }
+      if (d === use) continue;
+      ev = { ...ev, minutes: d - use };
+    }
     // Neuer Stundenlohn bei offenen Sonderleistungen: jede einzeln wertgleich umrechnen (abgerundet, zugunsten des Mitarbeiters);
     // der Rest der Konto-Umrechnung bleibt als Guthaben, damit der Stand genau zum Überstundenkonto passt.
     if (ev.first && ev.oldWage && ev.newWage && queue.length) {
@@ -440,7 +450,7 @@ export function yearSpecialsReport(state, employer, year) {
   const end = specialLedger(state, employer, { until: last });
   const start = specialLedger(state, employer, { until: prev });
   return state.specials
-    .filter(x => x.employerId === employer.id && !isAdvance(x) && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0)))
+    .filter(x => x.employerId === employer.id && !isAdvance(x) && x.date <= last && (x.date >= first || (x.offset && (start.items.get(x.id)?.remaining || 0) > 0) || end.items.get(x.id)?.fixes?.some(f => f.date >= first)))
     .sort((a, b) => a.date.localeCompare(b.date))
     .map(x => ({ special: x, carried: x.date < first, openBefore: x.date < first ? start.items.get(x.id)?.remaining ?? null : null, ...(end.items.get(x.id) || { total: 0, remaining: 0, doneDate: null }) }));
 }
@@ -480,7 +490,7 @@ export function settleInfo(state, employer, monthPrefix, c, always = !!employer.
   const end = specialLedger(state, employer, { ...opt, until: last });
   const rows = state.specials.filter(x => x.employerId === employer.id && x.offset && x.date <= last && end.items.has(x.id))
     .map(x => ({ special: x, ...end.items.get(x.id), openBefore: start.items.get(x.id)?.remaining ?? null }))
-    .filter(r => r.special.date >= first || (r.openBefore ?? 0) > 0)
+    .filter(r => r.special.date >= first || (r.openBefore ?? 0) > 0 || r.fixes?.some(f => f.date >= first))
     .sort((a, b) => a.special.date.localeCompare(b.special.date));
   // ohne Sonderleistung nur bei späterer Auszahlung, und nur wenn Stunden offen sind oder bewegt wurden
   if (!rows.length && !always) return null; // spätere Auszahlung: Blatt immer (Chef sieht den Stand)
@@ -502,7 +512,7 @@ export const runFor = (state, employerId) => (state.running || []).find(x => x.e
 export const specialsIn = (state, employerId, prefix) => (state.specials || [])
   .filter(x => x.employerId === employerId && (typeof prefix === 'string' ? x.date.startsWith(prefix) : inPeriod(prefix, x.date))).sort((a, b) => a.date.localeCompare(b.date));
 
-/** Jahresabrechnung ohne Überstundenkonto (alles in Euro): Übertrag + Verdienst − Sonderleistungen − Geld erhalten + Auslagen = noch auszuzahlen. */
+/** Jahresabrechnung in Euro: Übertrag + Verdienst − Sonderleistungen − Geld erhalten + Auslagen. */
 export function payout(total, specials, money = [], carry = 0) {
   const deducted = sumBy(specials, x => x.amountCents);
   const received = sumBy(money.filter(x => x.kind === 'received'), x => x.amountCents);
@@ -575,7 +585,7 @@ export const timeOfDate = date => minutesToTime(date.getHours() * 60 + date.getM
 
 /** Abrechnungstakt eines Arbeitgebers in Minuten: 15 (Viertelstunden, Standard) oder 1 (minutengenau). */
 export const unit = employer => (employer?.quarterHours === false ? 1 : 15);
-/** Uhrzeit für einen Überstundenverrechnung-Tag: Beginn zwischen 3:00 und 7:00 (je Tag fest, aber verschieden), Ende aus den Minuten. */
+/** Uhrzeit für einen Ausgleichstag: Beginn 3:00–7:00 (je Tag fest), Ende aus den Minuten. */
 export function earlyShift(employer, date, minutes) {
   let h = 2166136261; // FNV-1a über Arbeitgeber und Datum – gleiche Zeit in Vorschau und fertigem PDF
   for (const ch of `${employer?.id || ''}|${date}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
@@ -587,7 +597,7 @@ export function earlyShift(employer, date, minutes) {
 /** Auf den Takt abrunden. */
 export const floorUnit = (minutes, step = 15) => Math.floor(minutes / step) * step;
 
-/** Viertelstunden-Rundung für eine Uhrzeit "HH:MM" (Regel wie roundToQuarterHour); minutengenau bei employer.quarterHours === false. */
+/** Viertelstunden-Rundung einer Uhrzeit "HH:MM"; minutengenau bei quarterHours === false. */
 export function roundTime(text, employer) {
   const m = timeToMinutes(text);
   if (m === null) return '';
@@ -719,13 +729,13 @@ export function pickPaidDays(entries, target, step = 15, minutesOf = entryMinute
   return { keep: days.filter((_, i) => chosen.has(i)).map(d => d.date), bank: days.filter((_, i) => !chosen.has(i)).map(d => d.date), minutes: best.minutes, split: best.split };
 }
 
-/** Eigene Tage-Auswahl (Tabelle in der Abrechnung): je Datum Minuten (wertgleich) und ob teilbar (ein Eintrag, kein eigener Lohn). */
+/** Eigene Tage-Auswahl: je Datum Minuten (wertgleich) und ob teilbar. */
 export function selectionDays(list, minutesOf = entryMinutes) {
   const by = new Map();
   for (const x of list) by.set(x.date, [...(by.get(x.date) || []), x]);
   return [...by].sort((a, z) => a[0].localeCompare(z[0])).map(([date, l]) => ({ date, list: l, minutes: l.reduce((s, x) => s + minutesOf(x), 0), splittable: l.length === 1 && !hasOwnWage(l[0]) }));
 }
-/** Eigene Auswahl { off: [Daten aufs Konto], split: {date, keep} | null } → wie pickPaidDays: { keep, bank, minutes, split }. */
+/** Eigene Auswahl { off, split } → wie pickPaidDays. */
 export function selectionResult(days, sel) {
   const off = new Set(sel.off);
   let minutes = 0;
@@ -817,7 +827,7 @@ const keyShift = e => { const n = new Date(); return periodKeyOf(e, n.getFullYea
 export const viewKey = (e, viewYear) => viewYear + keyShift(e);
 export const viewYearOf = (e, key) => key - keyShift(e);
 const p2 = n => String(n).padStart(2, '0');
-/** Zeitraum: 12 Monate ab dem Startmonat. label „2027“ bzw. „2026/27“, name „Jahr 2027“ bzw. „Saison 2026/27“. */
+/** Zeitraum: 12 Monate ab dem Startmonat (label „2027“/„2026/27“). */
 export function period(e, key) {
   const s = seasonStart(e);
   const months = Array.from({ length: 12 }, (_, i) => ({ year: key + Math.floor((s - 1 + i) / 12), month: ((s - 1 + i) % 12) + 1 }));
@@ -1037,7 +1047,7 @@ const PDF_MAP = { '→': '->', '←': '<-', '⇒': '=>', '↔': '<->', '−': '-
 export const pdfSafe = text => String(text).replace(/[^\u0000-\u00ff]/gu, ch => (WIN_ANSI.includes(ch) ? ch : ch in PDF_MAP ? PDF_MAP[ch]
   : ch.normalize('NFKD').replace(/[^\u0000-\u00ff]/gu, ''))); // z. B. ő → o, Emoji → weg
 
-/** Erinnerung „Geld fehlt“: fertig gemeldete Events ohne abgeschlossene Auszahlung, die seit mindestens payReminderWeeks Wochen fertig sind. */
+/** Erinnerung „Geld fehlt“: Events, seit payReminderWeeks Wochen fertig, Auszahlung offen. */
 export function overdueEvents(state, employer, now = new Date()) {
   const w = Number(employer.payReminderWeeks ?? 4);
   if (!employer.docOnly || !w) return [];
