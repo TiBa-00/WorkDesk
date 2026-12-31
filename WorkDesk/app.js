@@ -30,7 +30,7 @@ import {
   setTimePicker,
 } from './ui.js';
 import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidSheet, paymentSheet, moneySheet, templateSheet } from './sheets.js';
-import { checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, takePickedPaid, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
+import { setCloseNotes, fitNotes, checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, takePickedPaid, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
 import { showTutorial, linkFile, applyKind, KINDS } from './tutorial.js';
@@ -38,7 +38,7 @@ import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEve
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.57';
+export const APP_VERSION = '1.58';
 
 let state;
 let loadFailed = false;
@@ -262,7 +262,7 @@ function restoreClosingDraft() {
     document.getElementById('close-paid').value = draft.paid;
     document.getElementById('close-euro').value = draft.euro;
   }
-  document.getElementById('close-note').value = draft.note;
+  setCloseNotes(draft.note);
   const sign = document.getElementById('close-sign');
   if (sign && draft.sign !== undefined) sign.checked = draft.sign;
   if (draft.mode === 'euro') showPaidMode('euro');
@@ -425,7 +425,7 @@ function finishClosing(e, m, c, d, bytes, blob, viewer, main, marked) {
   if (c.diff) {
     state.overtime.push({
       id: L.uuid(), employerId: e.id, date: d.overtime.date, minutes: c.diff, kind: 'closing', reportKey: c.key, createdAt: now,
-      note: `Abrechnung ${monthTitle(m)}${c.note ? ' – ' + c.note : ''}`,
+      note: `Abrechnung ${monthTitle(m)}${c.note ? ' – ' + c.note.replace(/\n/g, ' · ') : ''}`,
     });
   }
   state.reports.push(report);
@@ -514,7 +514,7 @@ function render() {
   else html = viewHome();
   main.innerHTML = html;
   wireRunStart(CTX, toast);
-  restoreClosingDraft();
+  restoreClosingDraft(); fitNotes();
   applyPickedPaid();
   updateClosing();
 }
@@ -910,7 +910,7 @@ const actions = {
     const x = state.specials.find(s => s.id === b.dataset.id);
     if (!x || !confirm(`„${x.description}“ löschen? Die Verrechnung mit dem Überstundenkonto wird zurückgenommen.`)) return;
     state.specials = state.specials.filter(s => s.id !== x.id);
-    state.overtime = state.overtime.filter(t => t.specialId !== x.id);
+    state.overtime = state.overtime.filter(t => t.specialId !== x.id && t.fixOf !== x.id);
     commit(`Sonderleistung „${x.description}“ gelöscht`);
     render();
   },
