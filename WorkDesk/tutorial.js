@@ -8,14 +8,22 @@ import { go } from './nav.js';
 /** Adresse der App ohne Zusätze (für Link-Datei und Hinweise). */
 export const appUrl = () => location.origin + location.pathname;
 
-const KINDS = {
+export const KINDS = {
   limit: { label: 'Monatlich mit Grenze', hint: 'z. B. Minijob: höchstens bis zur Grenze ausgezahlt, der Rest aufs Überstundenkonto' },
-  monthly: { label: 'Monatlich ohne Grenze', hint: 'jeden Monat alles abrechnen, Überstundenkonto nur bei Bedarf' },
-  later: { label: 'Spätere Auszahlung', hint: 'alles geht aufs Konto, Geld trägst du ein, wenn es kommt' },
-  yearly: { label: 'Nur Jahresabrechnung', hint: 'Stunden sammeln, einmal im Jahr abrechnen' },
+  monthly: { label: 'Monatlich ohne Grenze', hint: 'selten: angemeldet ohne Stundengrenze, jeden Monat alles abrechnen und auszahlen' },
+  later: { label: 'Nicht angemeldeter Job', hint: 'Geld kommt bar oder später: alle Stunden gehen aufs Konto, du trägst ein, was du bekommst – WorkDesk zieht es ab' },
+  yearly: { label: 'Nur Jahresabrechnung', hint: 'für Jobs mit wenigen Einsätzen im Jahr: Stunden sammeln, Geldeingänge jederzeit buchen, einmal im Jahr abrechnen' },
   event: { label: 'Event-Modus', hint: 'ohne Stundenlohn, z. B. Feste: Zeiten und Geld pro Event' },
 };
-const kindOf = e => (e.docOnly ? 'event' : e.payLater ? 'later' : !e.monthlyReportRequired ? 'yearly' : e.monthlyLimitEnabled ? 'limit' : 'monthly');
+/**
+ * Abrechnungsart setzen: dieselben Schalter wie früher einzeln (Event-Modus, Spätere Auszahlung, Monatliche Abrechnung, Grenze).
+ * Die Vorlage ändert nur die Einführung (withTemplate); in den Einstellungen wählst du sie selbst.
+ */
+export function applyKind(e, kind, withTemplate = false) {
+  Object.assign(e, { docOnly: kind === 'event', payLater: kind === 'later', monthlyReportRequired: kind !== 'yearly', monthlyLimitEnabled: kind === 'limit' });
+  if (withTemplate) e.template = kind === 'yearly' ? 'yearly' : e.template === 'yearly' ? 'monthly' : e.template;
+}
+export const kindOf = e => (e.docOnly ? 'event' : e.payLater ? 'later' : !e.monthlyReportRequired ? 'yearly' : e.monthlyLimitEnabled ? 'limit' : 'monthly');
 const amount = (v, scale, d) => (v ? L.formatAmount(v, scale, d) : '');
 const val = id => document.getElementById(id)?.value.trim() ?? '';
 
@@ -45,11 +53,13 @@ const MODULES = {
     { title: 'Abrechnen', skip: () => !!c.emp?.docOnly, ...on(c.emp, '', '[data-action=start-closing], [data-action=report][data-kind=pdf]'), body: `<p>Am Monatsende <b>Abrechnung erstellen</b>. Wie das genau läuft, erklärt der Teil zu deinem Modus.</p>
         <p><b>PDF</b> und <b>Excel / Numbers</b> machen jederzeit einen Zwischenstand, ohne etwas zu buchen.</p>` },
     { title: 'Zahnrad des Arbeitgebers', ...on(c.emp, '', '.topbar .icon-btn'), body: `<p>Jeder Arbeitgeber hat sein eigenes <b>Zahnrad</b> oben rechts.</p>` },
-    { title: 'Einstellungen des Arbeitgebers', ...on(c.emp, '/einstellungen', '[data-action=new-month], [data-field=template]'), body: `<p>Stundenlohn, Grenze und Kilometersatz über <b>+ Werte ab einem Monat festlegen</b>, dazu die <b>Vorlage</b> für den Stundenzettel.</p>
-        <p>Außerdem: Fahrtkosten, Standard-Tätigkeiten, Unterschrift, Farbe, Logo und <b>Kalender-Erinnerung hinzufügen …</b> fürs Monatsende.</p>` },
+    { title: 'Einstellungen des Arbeitgebers', ...on(c.emp, '/einstellungen', 'input[name=emp-kind]:checked'), body: `<p>Ganz oben die <b>Abrechnungsart</b>: Monatlich mit Grenze, Monatlich ohne Grenze, Nicht angemeldeter Job, Nur Jahresabrechnung oder Event-Modus. Darunter stehen nur die Einstellungen, die dazu passen.</p>
+        <p>Unter jedem Schalter steht kurz, was er macht.</p>` },
+    { title: 'Lohn und Vorlage', skip: () => !!c.emp?.docOnly, ...on(c.emp, '/einstellungen', '[data-action=new-month], [data-field=template]'), body: `<p>Stundenlohn, Grenze und Kilometersatz über <b>+ Werte ab einem Monat festlegen</b>, dazu die <b>Vorlage</b> für den Stundenzettel.</p>
+        <p>Weiter unten: Zeiterfassung, Bemerkungen, Sonderleistungen, Überstundenkonto, <b>Kalender-Erinnerung hinzufügen …</b>, Name und Adresse, Logo.</p>` },
   ] },
   limit: { title: 'Monatlich mit Grenze', steps: c => [
-    { title: 'Grenze und Überstundenkonto', ...on(c.emp, '/einstellungen', '[data-field=monthlyLimitEnabled], [data-action=new-month]'), body: `<p>Mit <b>Monatsobergrenze anwenden</b> wird höchstens bis zur <b>Grenze</b> ausgezahlt (z. B. 603 € beim Minijob). Die Grenze trägst du über <b>+ Werte ab einem Monat festlegen</b> ein.</p>
+    { title: 'Grenze und Überstundenkonto', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=limit], [data-action=new-month]'), body: `<p>Mit der Abrechnungsart <b>Monatlich mit Grenze</b> wird höchstens bis zur <b>Grenze</b> ausgezahlt (z. B. 603 € beim Minijob). Die Grenze trägst du über <b>+ Werte ab einem Monat festlegen</b> ein.</p>
         <p>Alles darüber geht aufs <b>Überstundenkonto</b>, auf Viertelstunden gerundet.</p>` },
     { title: 'Überstundenkonto', ...on(c.emp, '/einstellungen', '#ueberstunden'), body: `<p>Hier steht der <b>Kontostand</b> mit allen Korrekturen. Übernommene Überstunden aus der Zeit vor WorkDesk trägst du hier ein.</p>` },
     { title: 'Überstunden genommen', ...on(c.emp, '/einstellungen', '[data-field=allocationMaxMinutes], [data-field=allocationOnHolidays]'), body: `<p>Arbeitest du in einem Monat weniger, kommen Stunden vom Konto dazu. Auf dem Stundenzettel stehen sie an Tagen, an denen du nicht gearbeitet hast.</p>
@@ -61,14 +71,16 @@ const MODULES = {
         <p>Das PDF hat zwei Teile: den <b>Stundenzettel</b> und das <b>Überstundenblatt</b> mit Kontoauszug, Kasten zu Sonderleistungen und dem <b>Verlauf</b> des Jahres. Vor jeder Vorschau rechnet WorkDesk alles unabhängig nach.</p>` },
   ] },
   monthly: { title: 'Monatlich ohne Grenze', steps: c => [
+    { title: 'Abrechnungsart', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=monthly]'), body: `<p><b>Monatlich ohne Grenze</b> ist eher selten: eine angemeldete Stelle ohne Stundengrenze, jeden Monat wird alles ausgezahlt.</p>
+        <p>Kommt das Geld bar oder unregelmäßig, passt <b>Nicht angemeldeter Job</b> besser.</p>` },
     { title: 'Monat abrechnen', ...on(c.emp, '', '[data-action=start-closing]'), body: `<p>Am Monatsende tippst du auf <b>Abrechnung erstellen</b>. Ich zeige dir die Seite, gebucht wird dabei nichts.</p>` },
     { title: 'Auszahlung', ...on(c.emp, `/abschluss/${thisMonth()}`, '[data-action=custom-paid], [data-action=set-paid][data-min="0"]:not([data-label-h])'), body: `<p>Normalerweise wird alles ausgezahlt. Mit <b>Eigener Wert …</b> oder <b>Nichts auszahlen</b> geht der Rest aufs Überstundenkonto.</p>` },
     { title: 'Vorschau und senden', ...on(c.emp, `/abschluss/${thisMonth()}`, '[data-action=closing-preview]'), body: `<p><b>Vorschau</b>: genau so, wie es verschickt wird. <b>Text bearbeiten</b> ändert einzelne Texte.</p>
         <p><b>Buchen &amp; senden</b>: über das Teilen-Fenster (Mail, WhatsApp …).</p>` },
-    { title: 'Später eine Grenze?', ...on(c.emp, '/einstellungen', '[data-field=monthlyLimitEnabled], [data-action=new-month]'), body: `<p>Kommt eine Grenze dazu (z. B. Minijob), schaltest du <b>Monatsobergrenze anwenden</b> ein und trägst sie über <b>+ Werte ab einem Monat festlegen</b> ein. Ab dann läuft alles wie im Teil „Monatlich mit Grenze“.</p>` },
+    { title: 'Später eine Grenze?', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=limit], [data-action=new-month]'), body: `<p>Kommt eine Grenze dazu (z. B. Minijob), wählst du oben die Abrechnungsart <b>Monatlich mit Grenze</b> und trägst sie über <b>+ Werte ab einem Monat festlegen</b> ein. Ab dann läuft alles wie im Teil „Monatlich mit Grenze“.</p>` },
   ] },
-  later: { title: 'Spätere Auszahlung', steps: c => [
-    { title: 'Alles aufs Konto', ...on(c.emp, '/einstellungen', '[data-field=payLater]'), body: `<p>Mit <b>Spätere Auszahlung</b> geht die ganze Arbeitszeit aufs Überstundenkonto, als wäre noch nichts bezahlt.</p>` },
+  later: { title: 'Nicht angemeldeter Job', steps: c => [
+    { title: 'Alles aufs Konto', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=later]'), body: `<p>Bei einem <b>nicht angemeldeten Job</b> kommt das Geld bar oder später. Deshalb geht die ganze Arbeitszeit aufs Überstundenkonto, als wäre noch nichts bezahlt.</p>` },
     { title: 'Geld erhalten', ...on(c.emp, '', '[data-action=payment-new]'), body: `<p>Kommt Geld, tippst du auf <b>€ Geld erhalten …</b>. WorkDesk rechnet es in Stunden um und zieht sie vom Konto ab.</p>` },
     { title: 'Monatlicher Nachweis', ...on(c.emp, '', '[data-action=start-closing]'), body: `<p>Am Monatsende <b>Abrechnung erstellen</b>, auch wenn noch nichts ausgezahlt wird.</p>` },
     { title: 'Buchen und senden', ...on(c.emp, `/abschluss/${thisMonth()}`, '[data-action=closing-preview], #close-after'), body: `<p>Hier siehst du, was aufs Konto geht und den Stand danach. <b>Vorschau</b> → <b>Buchen &amp; senden</b>.</p>
@@ -76,8 +88,10 @@ const MODULES = {
     { title: 'Saison', ...on(c.emp, '/einstellungen', '[data-field=seasonStart]'), body: `<p>Mit <b>Jahresbericht beginnt im</b> stellst du eine Saison ein (z. B. November bis Oktober).</p>` },
   ] },
   yearly: { title: 'Nur Jahresabrechnung', steps: c => [
-    { title: 'Stunden sammeln', ...on(c.emp, '', '[data-action=stamp-in], [data-action=new-entry]'), body: `<p>Ohne <b>Monatliche Abrechnung</b> trägst du das ganze Jahr nur deine Zeiten (und Fahrten) ein. Oben auf der Seite stehen die Summen des Jahres.</p>` },
-    { title: 'Geld erhalten', ...on(c.emp, '', '[data-action=money][data-kind=received], [data-action=payment-new]'), body: `<p>Geld, das zwischendurch kommt, trägst du unter <b>€ Geld erhalten …</b> ein.</p>` },
+    { title: 'Abrechnungsart', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=yearly]'), body: `<p><b>Nur Jahresabrechnung</b> passt für Jobs mit wenigen Einsätzen oder Arbeitstagen im Jahr. Es gibt keine Monatsabrechnung: Du sammelst die Stunden und rechnest einmal im Jahr ab.</p>
+        <p>Geldeingänge buchst du trotzdem jederzeit. Mit der Vorlage <b>Jahresübersicht</b> wird der Stand in Euro geführt.</p>` },
+    { title: 'Stunden sammeln', ...on(c.emp, '', '[data-action=stamp-in], [data-action=new-entry]'), body: `<p>Du trägst das ganze Jahr nur deine Zeiten (und Fahrten) ein. Oben auf der Seite stehen die Summen des Jahres.</p>` },
+    { title: 'Geld erhalten', ...on(c.emp, '', '[data-action=money][data-kind=received], [data-action=payment-new]'), body: `<p>Jede Zahlung trägst du gleich unter <b>€ Geld erhalten …</b> ein, auch einzeln nach einem Einsatz. Der Stand zeigt dann jederzeit, was noch offen ist.</p>` },
     { title: 'Jahrestabelle', ...on(c.emp, '', 'a.table-btn[href*="/jahr/"]'), body: `<p>Die <b>Tabelle</b> des Jahres zeigt alle Monate mit Stunden und Geld.</p>` },
     { title: 'Jahresabschluss', ...on(c.emp, '', '[data-action=year-close], [data-action=year-notes]'), body: `<p>Am Ende des Jahres <b>Jahresabschluss erstellen</b>: ein PDF mit allen Einsätzen, Fahrten, der Monatsübersicht und dem Stand, dazu eine Excel-Datei.</p>
         <p><b>✎ Notizen</b> für den Bericht kannst du jederzeit vorher eintragen.</p>` },
@@ -85,7 +99,8 @@ const MODULES = {
   event: { title: 'Event-Modus', steps: c => {
     const ev = c.emp && (c.state.events || []).filter(x => x.employerId === c.emp.id && !x.settled).at(-1);
     return [
-      { title: 'Events', ...on(c.emp, '', '[data-action=event-new]'), body: `<p>Im Event-Modus gibt es keinen Stundenlohn und keine Abrechnung. Du legst Events an mit <b>+ Neues Event</b>, z. B. „Schützenfest Brilon“.</p>` },
+      { title: 'Abrechnungsart', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=event]'), body: `<p>Im <b>Event-Modus</b> gibt es keinen Stundenlohn, keine Abrechnung und kein Überstundenkonto. Die Einstellungen sind deshalb kürzer: Zeiterfassung, Einsatznachweis, Bemerkungen und die Erinnerung, wenn Geld fehlt.</p>` },
+      { title: 'Events', ...on(c.emp, '', '[data-action=event-new]'), body: `<p>Du legst Events an mit <b>+ Neues Event</b>, z. B. „Schützenfest Brilon“.</p>` },
       { title: 'Zeiten buchen', ...on(c.emp, '', '.event-pick, [data-action=stamp-in], [data-action=new-entry]'), body: `<p>Event wählen und <b>Kommen</b>/<b>Gehen</b> oder <b>+ Zeit eintragen</b>. Ohne laufendes Event legst du zuerst eins an.</p>` },
       { title: 'Geld bekommen', ...on(c.emp, '', '[data-action=event-pay]'), body: `<p><b>€ Geld bekommen …</b>: was du für ein Event bekommen hast. WorkDesk zeigt daraus deinen Stundenschnitt.</p>` },
       { title: 'Nachweise und Abschluss', ...(ev ? on(c.emp, `/event/${ev.id}`, '.big-pdf, [data-action=event-close], [data-action=event-settle]') : on(c.emp, '', '.list-row[href*="/alle"]')), body: `<p>Im Event: <b>📄 Ganzes Event als PDF</b> oder einzelne Buchungen als Einsatznachweis, auf Wunsch mit Unterschrift. Am Tag selbst gibt es auf der Arbeitgeberseite <b>Heute als PDF senden …</b></p>
@@ -113,7 +128,7 @@ const MODULES = {
   ] },
 };
 /** Für Einstellungen → Hilfe: einzeln aufrufbare Teile. */
-export const HELP_MODULES = [['ui', 'Die Oberfläche'], ['limit', 'Monatlich mit Grenze'], ['monthly', 'Monatlich ohne Grenze'], ['later', 'Spätere Auszahlung'],
+export const HELP_MODULES = [['ui', 'Die Oberfläche'], ['limit', 'Monatlich mit Grenze'], ['monthly', 'Monatlich ohne Grenze'], ['later', 'Nicht angemeldeter Job'],
   ['yearly', 'Nur Jahresabrechnung'], ['event', 'Event-Modus'], ['travel', 'Fahrtkosten'], ['specials', 'Sonderleistungen und Auslagen'], ['backup', 'Sichern und neues Handy']];
 
 // ---------- Einrichten (nur in der kompletten Einführung) ----------
@@ -144,8 +159,7 @@ function setupSteps(c) {
         if (!name) return dir > 0 && c.emp ? 'Bitte einen Namen eingeben.' : '';
         let e = c.emp;
         if (!e) { e = L.newEmployer(name); c.state.employers.push(e); c.emp = e; }
-        Object.assign(e, { name, docOnly: kind === 'event', payLater: kind === 'later', monthlyReportRequired: kind !== 'yearly', monthlyLimitEnabled: kind === 'limit',
-          template: kind === 'yearly' ? 'yearly' : e.template === 'yearly' ? 'monthly' : e.template });
+        e.name = name; applyKind(e, kind, true);
         c.commit(`Arbeitgeber „${name}“ eingerichtet`); c.render();
         return '';
       } },
@@ -182,7 +196,7 @@ function setupSteps(c) {
         ...(e.docOnly ? [] : [['Vorlage', L.TEMPLATE_INFO[e.template]?.name || e.template]])];
       return `<p><b>${esc(e.name)}</b> ist eingerichtet:</p>
         <div class="tut-sum">${rows.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
-        <p>Alles änderst du jederzeit über das <b>Zahnrad</b> auf der Seite des Arbeitgebers. Jetzt zeige ich dir die Oberfläche.</p>`;
+        <p>Alles änderst du jederzeit über das <b>Zahnrad</b> auf der Seite des Arbeitgebers, auch die Abrechnungsart. Jetzt zeige ich dir die Oberfläche.</p>`;
     } },
   ];
 }
