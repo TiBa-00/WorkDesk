@@ -85,12 +85,17 @@ export function specialsBlock(doc, rows, advances, y, W, mx, { title = 'Zur Info
   const older = r => r && first && r.special.date < first && r.openBefore != null;
   const inScope = c => c.date >= first && c.date <= last;
   const convDelta = r => (r.conv || []).filter(inScope).reduce((a, c) => a + c.from - c.to, 0);
-  const done = r => (older(r) ? r.openBefore : r.total) - convDelta(r) - r.remaining; // im Zeitraum abgearbeitet
+  // Preis nachträglich korrigiert (fixes): used = so viel weniger (minus: mehr) abzuarbeiten, der Rest wurde wieder gutgeschrieben
+  const fixes = r => r.fixes || [], fixUsed = r => fixes(r).filter(inScope).reduce((a, f) => a + f.used, 0);
+  const original = r => r.total + fixes(r).reduce((a, f) => a + f.minutes, 0);
+  const done = r => (older(r) ? r.openBefore : original(r)) - convDelta(r) - fixUsed(r) - r.remaining; // im Zeitraum abgearbeitet
+  const fixInfo = r => { let prev = r.special.amountCents; return fixes(r).map(f => { const from = prev; prev = f.cents ?? prev; return inScope(f) ? `Preis am ${day(f.date)} korrigiert: ${L.euro(from)} auf ${L.euro(prev)} – `
+    + (f.minutes < 0 ? `${hm(-f.minutes)} mehr abzuarbeiten` : [f.used ? `${hm(f.used)} weniger abzuarbeiten` : 'war schon abgearbeitet', f.minutes > f.used ? `${hm(f.minutes - f.used)} wieder gutgeschrieben` : ''].filter(Boolean).join(', ')) : ''; }).filter(Boolean); };
   const wageInfo = x => (wageNow && x.wageCents && x.wageCents !== wageNow ? `umgerechnet zu ${L.euro(x.wageCents)}/h` : ''); // ohne wageNow (Lohnwechsel im Jahr): steht in der Spalte €/h
   const convInfo = r => (r.conv || []).filter(inScope).map(c => `neuer Stundenlohn ab ${day(c.date)}: offen ${hm(c.from)} = ${hm(c.to)} (gleicher Geldwert)`);
   const spRow = r => ({ cells: [day(r.special.date), `Sonderleistung: ${r.special.description}`, hm(r.total), older(r) ? pos(r.openBefore) : '', done(r) ? `-${hm(done(r))}` : '', pos(r.remaining)],
-    under: { col: 2, text: `(${L.euro(r.special.amountCents)})` }, note: r.special.note,
-    info: [wageInfo(r.special), ...convInfo(r), !r.remaining && r.doneDate ? `abgearbeitet am ${day(r.doneDate)}` : ''].filter(Boolean).join(' · ') });
+    under: { col: 2, text: `(${L.euro(fixes(r).at(-1)?.cents ?? r.special.amountCents)})` }, note: r.special.note,
+    info: [wageInfo(r.special), ...convInfo(r), ...fixInfo(r), !r.remaining && r.doneDate ? `abgearbeitet am ${day(r.doneDate)}` : ''].filter(Boolean).join(' · ') });
   const advRow = x => ({ cells: [day(x.date), `Auslage: ${x.description}`, hm(-x.minutes), '', '', '–'], under: { col: 2, text: `(${L.euro(x.amountCents)})` }, note: x.note,
     info: [wageInfo(x), 'vom Mitarbeiter vorgestreckt, sofort gutgeschrieben'].filter(Boolean).join(' · ') });
   // wide (Überstundenblätter): Inhalt so breit wie die anderen Tabellen, Rahmen 4 mm außen – wie die übrigen Abschnitte
