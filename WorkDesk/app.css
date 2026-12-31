@@ -682,3 +682,9 @@ body.tut-open main { padding-bottom: 55dvh; }
 .kind-opt .block { font-size: 13.5px; margin-top: 2px; }
 .set-hint { font-size: 13px; line-height: 1.35; color: var(--muted); margin: -4px 0 0; padding-bottom: 12px; }
 .card > .set-hint { border-top: 0; }
+.note-line { align-items: flex-start; gap: 8px; }
+.note-line .bullet { padding-top: 11px; color: var(--muted); }
+.note-line textarea { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; color: inherit; resize: none; padding: 10px 0; line-height: 1.35; overflow: hidden; }
+.note-line textarea:focus { outline: none; }
+.note-line .del { margin-top: 8px; }
+.row.note-line > span.bullet { flex: none; }
