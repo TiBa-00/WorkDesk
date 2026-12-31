@@ -278,7 +278,7 @@ export function closingLinks(e, m, last, cls = 'btn primary tint closing-btn', w
       <button class="redo-link" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Alte Abrechnung ansehen</button>`;
   }
   if (!last) return `<a class="${cls}" data-action="start-closing" data-title="${monthTitle(m)}" href="${href}">Abrechnung erstellen</a>`;
-  return `<button class="${cls}" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Abrechnung ansehen</button>
+  return `<button class="${cls} view-done" data-action="report" data-scope="month" data-kind="pdf" data-month="${monthKey(m)}">Abrechnung ansehen</button>
     <a class="redo-link" data-action="start-closing" data-closed="1" data-title="${monthTitle(m)}" href="${href}"><span class="ok">✓</span> Erstellt am ${fmtDate(L.dateKey(new Date(last.createdAt)))}${last.version > 1 ? ` · Version ${last.version}` : ''} · <u>erneut erstellen</u></a>`;
 }
 
