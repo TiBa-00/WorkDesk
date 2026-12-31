@@ -502,7 +502,7 @@ export function addOvertimePage(doc, d) {
   }
 
   y = frameClose(doc, y);
-  if (o.remark) y = paragraph(doc, `Bemerkung: ${o.remark}`, y + 9, W, mx);
+  if (o.remark) y = remarkBox(doc, o.remark, y, W, mx);
   // kurzer Hinweis links – darf neben die Unterschrift (die steht rechts), dafür keine eigene Seite
   y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 274 });
   if (y > 278) doc.addPage('a4', 'portrait');
@@ -512,6 +512,25 @@ export function addOvertimePage(doc, d) {
 }
 
 /** Absatz vollständig umbrechen; reicht der Platz bis zur Unterschrift (262) nicht, auf neuer Seite weiter. Gibt y zurück. */
+/** Bemerkungen zur Abrechnung: eingerahmt wie die übrigen Abschnitte, Überschrift „Bemerkung:“, jede Bemerkung ein eigener Punkt. */
+function remarkBox(doc, text, y, W, mx) {
+  const items = String(text).split('\n').map(t => t.trim()).filter(Boolean);
+  if (!items.length) return y;
+  const lh = 4.6, gap = 1.4, tw = W - 2 * mx - 5;
+  doc.setFont('helvetica', 'normal').setFontSize(9.5);
+  const blocks = items.map(t => doc.splitTextToSize(t, tw)), content = blocks.reduce((a, b) => a + b.length * lh + gap, 0);
+  // Kasten endet spätestens bei 260 mm, über der Unterschrift (knapp: bis 2 mm näher an den Kasten darüber); sonst nächste Seite
+  const pull = Math.min(2, Math.max(0, y + content + 12.5 - 260));
+  y = otSection(doc, 'Bemerkung:', y - pull, content + 10.4) + 1.8;
+  for (const [n, b] of blocks.entries()) {
+    if (n && y + b.length * lh > 258) y = otSection(doc, 'Bemerkung: (Fortsetzung)', frameClose(doc, y - lh - gap), 20) + 1.8; // sehr viele Bemerkungen
+    doc.setFont('helvetica', 'normal').setFontSize(9.5).setTextColor(0).text('•', mx + 0.5, y);
+    b.forEach((t, k) => doc.text(t, mx + 5, y + k * lh));
+    y += b.length * lh + gap;
+  }
+  return frameClose(doc, y - lh - gap - 0.3);
+}
+
 export function paragraph(doc, text, y, W, mx, { size = 10, lh = 4.8, color = 0, bold = false, limit = 262 } = {}) {
   doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size).setTextColor(color);
   for (const t of doc.splitTextToSize(text, W - 2 * mx)) {
@@ -601,7 +620,7 @@ export function addSettlePage(doc, d) {
   y = frameClose(doc, y);
   y = specialsBlock(doc, o.rows, o.advances || [], y, W, mx, { first: o.first, last: o.last, wageNow: o.wage, startLabel: ddmm(dayBefore), doneLabel: `im ${monthName.slice(0, 3)}.`, wide: true });
   y = frameClose(doc, y);
-  if (d.overtime?.remark) y = paragraph(doc, `Bemerkung: ${d.overtime.remark}`, y + 9, W, mx);
+  if (d.overtime?.remark) y = remarkBox(doc, d.overtime.remark, y, W, mx);
   // kurzer Hinweis links – darf neben die Unterschrift (die steht rechts), dafür keine eigene Seite
   y = paragraph(doc, roundingNote(d), y + 7, W, mx, { size: 7.8, lh: 3.6, color: 110, limit: 274 });
   if (y > 278) doc.addPage('a4', 'portrait');
