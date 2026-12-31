@@ -20,11 +20,16 @@ function specialStatusText(S, e, x, items) {
 /** Offen = noch nicht erledigt: Sonderleistung mit Reststunden, Euro-Auslage noch nicht ausgezahlt. */
 const isOpen = (S, e, x, items) => e.template !== 'yearly' && x.offset && !L.isAdvance(x) && !!items.get(x.id)?.remaining;
 
+/** Nach einer Preis-Korrektur (fixOf): aktueller Betrag und Stunden. */
+function specialNow(st, x) {
+  const f = st.overtime.filter(t => t.fixOf === x.id).sort((a, b) => a.date.localeCompare(b.date));
+  return { cents: f.at(-1)?.amountCents ?? x.amountCents, minutes: x.minutes - f.reduce((a, t) => a + t.minutes, 0), fixed: f.length > 0 };
+}
 function specialRow(S, e, x, items) {
-  const open = isOpen(S, e, x, items), note = M.noteOf(x);
+  const open = isOpen(S, e, x, items), note = M.noteOf(x), now = specialNow(S.state, x);
   return `<div class="row special-row"><button class="del" data-action="del-special" data-id="${x.id}" aria-label="${esc(x.description)} löschen">−</button>
     <button class="list-row plain" data-action="edit-special" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${esc(x.description)}${note ? ` <span class="muted note-normal">· ${esc(note)}</span>` : ''}
-      <small class="muted block">${L.euro(x.amountCents)}${x.offset && x.minutes ? ` = ${L.isAdvance(x) ? L.signedHours(-x.minutes) : L.hours(x.minutes)}` : ''} · <span class="${open ? 'warn' : 'ok'}">${specialStatusText(S, e, x, items)}</span></small></span>
+      <small class="muted block">${L.euro(now.cents)}${x.offset && now.minutes ? ` = ${L.isAdvance(x) ? L.signedHours(-now.minutes) : L.hours(now.minutes)}` : ''}${now.fixed ? ` (korrigiert, ursprünglich ${L.euro(x.amountCents)})` : ''} · <span class="${open ? 'warn' : 'ok'}">${specialStatusText(S, e, x, items)}</span></small></span>
     <span class="chev">›</span></button></div>`;
 }
 /** Zeile „Geld erhalten“ / Auslage / Korrektur der Euro-Jahresabrechnung (antippen = bearbeiten). */
