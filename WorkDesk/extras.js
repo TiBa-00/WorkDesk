@@ -95,14 +95,16 @@ export function yearClosingInfo(S, e, year) {
 export const reportTitle = (r, e) => (r.month ? monthTitle(r) : e ? `${L.yearWord(e)}abschluss ${L.period(e, r.year).label}` : `Jahresabschluss ${r.year}`);
 
 /** Einstellungsabschnitt „Erinnerung“ im Arbeitgeber. */
-export function reminderSection(e, toggle, selectField, section) {
+export function reminderSection(e, toggle, selectField, section, hint) {
   const times = [];
   for (let h = 6; h <= 22; h++) for (const m of ['00', '30']) times.push([`${pad(h)}:${m}`, `${pad(h)}:${m} Uhr`]);
   return section('Erinnerung',
-    toggle('remindEnabled', 'Hinweis beim Öffnen der App', e.remindEnabled !== false)
+    toggle('remindEnabled', 'Hinweis beim Öffnen der App', e.remindEnabled !== false,
+      `Oben auf der Startseite steht „Zu erledigen“, wenn ${e.monthlyReportRequired ? 'ein Monat oder ' : ''}ein Jahr noch nicht abgerechnet ist.`)
     + selectField('remindTime', 'Uhrzeit im Kalender', e.remindTime || '18:00', times)
-    + `<button class="list-row plain accent" data-action="calendar-reminder" data-id="${e.id}">Kalender-Erinnerung hinzufügen …</button>`,
-    `Die App selbst kann keine Mitteilungen planen. Deshalb gibt es zwei Wege: Beim Öffnen von WorkDesk steht oben „Zu erledigen“, wenn ${e.monthlyReportRequired ? 'ein Monat oder ' : ''}ein Jahr noch nicht abgerechnet ist. Und „Kalender-Erinnerung hinzufügen“ erstellt eine Kalender-Datei${e.monthlyReportRequired ? ' mit einer Erinnerung am letzten Tag jedes Monats und' : ' mit'} einer am 31.12. Im Teilen-Fenster „Kalender“ wählen – oder „In Dateien sichern“ und die Datei in der Dateien-App antippen.`);
+    + `<button class="list-row plain accent" data-action="calendar-reminder" data-id="${e.id}">Kalender-Erinnerung hinzufügen …</button>`
+    + hint(`Erstellt eine Kalender-Datei mit ${e.monthlyReportRequired ? 'einer Erinnerung am letzten Tag jedes Monats und ' : ''}einer am 31.12. zur eingestellten Uhrzeit. Im Teilen-Fenster „Kalender“ wählen.`),
+    'Die App selbst kann keine Mitteilungen schicken, deshalb diese zwei Wege.');
 }
 
 /** Abschluss: welche ganzen Tage auf den Stundenzettel kommen und welche aufs Überstundenkonto. */
