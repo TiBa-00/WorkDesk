@@ -24,7 +24,7 @@ import {
   hoursMeter,
 } from './ui.js';
 import { presetsEditor } from './advances.js';
-import { reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection, pickView, closingView } from './extras.js';
+import { closeNotesHtml, reminderSection, breakdownHtml, dangerZone, closingLinks, logoSection, moneyList, euroAccountSection, pickView, closingView } from './extras.js';
 
 export function closingBase(S, e, m) {
   const key = L.closingKey(e.id, m.year, m.month);
@@ -120,8 +120,11 @@ export function viewClosing(S, e, m) {
     + `<button class="list-row plain accent" data-action="new-special" data-id="${e.id}" data-date="${monthKey(m)}-${String(Math.min(new Date().getDate(), L.daysInMonth(m.year, m.month))).padStart(2, '0')}">+ Sonderleistung erfassen</button>`,
     'Bereits mit dem Überstundenkonto verrechnet. Sie erscheinen auf dem Überstunden-Blatt für deinen Chef.');
 
-  html += section('Bemerkung', `<input id="close-note" class="note-input" value="${esc(b.last?.note || '')}" placeholder="z. B. Thermomix gekauft (=80 h)" autocomplete="off">`,
-    'Erscheint in der Jahresübersicht und auf dem Überstunden-Blatt.');
+  // Preis einer Sonderleistung in diesem Monat korrigiert: Erklärung als Bemerkung vorschlagen
+  const mk = monthKey(m), fixNotes = S.state.overtime.filter(t => t.employerId === e.id && t.fixOf && t.date.startsWith(mk))
+    .map(t => `${t.note}. Der Unterschied von ${L.hours(Math.abs(t.minutes))} wird ${t.minutes > 0 ? 'gutgeschrieben' : 'nachbelastet'}.`);
+  html += section('Bemerkung', closeNotesHtml(b.last ? b.last.note || '' : fixNotes.join('\n')),
+    'Jede Bemerkung steht als eigener Punkt im Kasten „Bemerkung:“ auf dem Überstunden-Blatt und in der Jahresübersicht.');
   html += section('Unterschrift', sig
     ? `<label class="row"><span>Unterschrift einsetzen</span><input type="checkbox" class="switch" id="close-sign" ${b.last ? (b.last.signed ? 'checked' : '') : 'checked'}></label>`
     : '<p class="row-text muted">Keine Unterschrift hinterlegt. <a href="#/einstellungen">In den Einstellungen hochladen</a>.</p>');
@@ -147,7 +150,7 @@ export function yearSummaryTable(S, e, year) {
     <td class="num">${m.worked || m.closed ? dh(m.worked) : '–'}</td>
     <td class="num ${m.paid !== null ? '' : 'muted'}">${m.paid !== null ? dh(m.paid) : m.open ? 'offen' : '–'}</td>
     <td class="num ${m.sonder ? '' : 'muted'}">${m.sonder ? signed(m.sonder) : '–'}</td>
-    <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) + (m.open ? '*' : '') : m.open ? 'offen' : '–'}${m.balance !== null ? `<small class="stand">${signed(m.balance)}</small>` : ''}</td></tr>${m.note ? `<tr class="note-row"><td colspan="${perMonth ? 6 : 5}">${esc(m.note)}</td></tr>` : ''}`).join('');
+    <td class="num b ${m.closed && m.overtime < 0 ? 'negative' : ''} ${m.closed ? '' : 'muted'}">${m.closed ? signed(m.overtime) + (m.open ? '*' : '') : m.open ? 'offen' : '–'}${m.balance !== null ? `<small class="stand">${signed(m.balance)}</small>` : ''}</td></tr>${m.note ? `<tr class="note-row"><td colspan="${perMonth ? 6 : 5}">${esc(m.note).replace(/\n/g, '<br>')}</td></tr>` : ''}`).join('');
   return `<h2 class="card-title">${p.word}übersicht${s.wages.length === 1 ? ` · ${L.euro(s.wages[0])}/h` : ''}</h2>
     <div class="table-wrap"><table class="grid summary"><thead><tr><th>Monat</th>${perMonth ? '<th class="num">€/h</th>' : ''}<th class="num">Gearb.</th><th class="num">Ausgez.</th><th class="num">Sond./ Ausl.</th><th class="num">Überst.<small class="stand">Stand</small></th></tr></thead>
     <tbody><tr class="carry-row"><td colspan="${perMonth ? 5 : 4}">Übertrag aus ${p.prevLabel}</td><td class="num"><small class="stand">${signed(s.carryIn)}</small></td></tr>${rows}</tbody><tfoot>
