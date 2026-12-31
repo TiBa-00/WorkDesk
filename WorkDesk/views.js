@@ -1,6 +1,6 @@
 // Seiten, die nur lesen: Einstellungen, Arbeitgeber-Einstellungen, Monatsabschluss, Jahresübersicht.
 // S = { state, undoInfo, persisted } aus app.js.
-import { HELP_MODULES } from './tutorial.js';
+import { HELP_MODULES, KINDS, kindOf } from './tutorial.js';
 import * as L from './logic.js';
 import {
   THEMES,
@@ -86,7 +86,7 @@ export function viewClosing(S, e, m) {
       row('Gearbeitet', `${dh(b.worked)} h · ${L.euro(b.list.reduce((s, x) => s + L.entryCents(e, x), 0))}`)
       + `<div class="row"><span>Aufs Überstundenkonto</span><b id="close-diff">–</b></div>
          <div class="row"><b>Konto danach</b><b id="close-after">–</b></div>`,
-      'Spätere Auszahlung: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
+      'Nicht angemeldeter Job: Die ganze Arbeitszeit geht aufs Konto, als wäre noch nichts bezahlt. Kommt Geld, trägst du es auf der Arbeitgeberseite unter „Geld erhalten“ ein.');
   } else html += section('Auszahlung',
     `<div class="segmented"><button class="selected" data-action="paid-mode" data-mode="hours">in Stunden</button><button data-action="paid-mode" data-mode="euro">in Euro</button></div>
      <div class="field" data-paid-input="hours"><span><b>Ausgezahlt (Std.)</b></span><div class="paid-row"><button class="step-btn" data-action="paid-step" data-step="-15" aria-label="0,25 h weniger">−0,25<small class="step-h"> h</small></button><input id="close-paid" inputmode="decimal" aria-label="Ausgezahlt (Std.)" value="${L.formatAmount(paid, 60, 2)}"><button class="step-btn" data-action="paid-step" data-step="15" aria-label="0,25 h mehr">+0,25<small class="step-h"> h</small></button></div></div>
@@ -174,93 +174,93 @@ export function viewEmployerSettings(S, e) {
     (a, b) => (a.date + a.createdAt).localeCompare(b.date + b.createdAt));
   const payMin = S.state.overtime.filter(t => t.employerId === e.id && t.kind === 'payment').reduce((t, x) => t + x.minutes, 0);
   const templates = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => [k, t.name]);
+  const k = kindOf(e), ev = k === 'event';
+  // Schalter mit Erklärung direkt darunter (grau), statt eines langen Textes unter dem ganzen Block
+  const tg = (field, label, checked, hint) => toggle(field, label, checked).replace('</span><input', `${hint ? `<small class="muted block">${hint}</small>` : ''}</span><input`);
+  const hint = t => (t ? `<p class="set-hint">${t}</p>` : '');
+  const noSig = !S.state.settings.signature ? ' <span class="warn">Lade zuerst deine Unterschrift in den allgemeinen Einstellungen hoch.</span>' : '';
 
   let html = header({ back: { href: `#/a/${e.id}`, label: e.name }, title: 'Einstellungen' }) + `<div data-employer="${e.id}">`;
 
-  html += section('Firmenlogo', logoSection(e), 'Foto, Screenshot oder Bild aus „Dateien“. Ränder werden automatisch abgeschnitten. Erscheint auf der Startseite und oben auf der Arbeitgeberseite.');
-  html += section('Stammdaten',
-    textField('name', 'Name', e.name)
-    + textField('street', 'Straße', e.street, 'placeholder="Straße und Nr."')
-    + textField('postalCode', 'PLZ', e.postalCode, 'inputmode="numeric"')
-    + textField('city', 'Ort', e.city)
-    + textField('contactPerson', 'Ansprechpartner', e.contactPerson, 'placeholder="optional"')
-    + textField('contractReference', 'Personal-Nr.', e.contractReference, 'placeholder="optional"')
-    + textField('costCenter', 'Kostenstelle', e.costCenter, 'placeholder="optional"')
-    + selectField('stateCode', 'Bundesland', e.stateCode, STATES)
-    + selectField('color', 'Farbe', e.color, colors, true));
+  // 1. Abrechnungsart: bestimmt, welche Einstellungen darunter überhaupt vorkommen
+  const KIND_TEXT = {
+    limit: 'Jeden Monat abrechnen. Ausgezahlt wird höchstens bis zur Grenze, der Rest geht aufs Überstundenkonto. In schwachen Monaten wird vom Konto aufgefüllt.',
+    monthly: 'Eher selten: eine angemeldete Stelle ohne Stundengrenze. Jeden Monat abrechnen, normalerweise wird alles ausgezahlt. Was du nicht auszahlen lässt, geht aufs Überstundenkonto. Kommt das Geld unregelmäßig, passt „Nicht angemeldeter Job“ besser.',
+    later: 'Für Jobs ohne Anmeldung, bei denen das Geld bar oder später kommt, oft nicht genau nach Stunden. Jeden Monat ein Nachweis, die ganze Arbeitszeit geht aufs Überstundenkonto. Kommt Geld, trägst du es mit „€ Geld erhalten …“ ein: WorkDesk rechnet es in Stunden um und zieht es ab, du siehst jederzeit, was noch offen ist.',
+    yearly: 'Für Jobs mit wenigen Einsätzen oder Arbeitstagen im Jahr. Keine Monatsabrechnung: Zeiten sammeln und einmal im Jahr abrechnen. ' + (e.template === 'yearly'
+      ? 'Geldeingänge buchst du jederzeit mit „€ Geld erhalten …“ auf der Seite des Arbeitgebers, der Stand wird in Euro geführt.'
+      : 'Damit du Geldeingänge jederzeit buchen kannst und der Stand in Euro geführt wird, wähle unten die Vorlage „Jahresübersicht“.'),
+    event: 'Kein Stundenlohn, keine Abrechnung, kein Überstundenkonto. Du legst Events an (z. B. „Schützenfest Brilon“), buchst darauf und trägst das Geld ein, das du dafür bekommst.',
+  };
+  html += section('Abrechnungsart', `<div class="kind-list">${Object.entries(KINDS).map(([v, x]) =>
+    `<label class="kind-opt"><input type="radio" name="emp-kind" value="${v}" ${v === k ? 'checked' : ''}><span><b>${x.label}</b><small class="muted block">${x.hint}</small></span></label>`).join('')}</div>`,
+  `${KIND_TEXT[k]} Beim Wechsel bleiben alle Einträge erhalten. Darunter stehen nur die Einstellungen, die zu dieser Art passen.`);
 
-  const starts = [['', 'Aus (Kommen/Gehen stempeln)']];
-  for (let mins = 300; mins <= 720; mins += 15) starts.push([L.minutesToTime(mins), `${L.minutesToTime(mins)} Uhr`]);
-  const takt = section('Abrechnungstakt', toggle('quarterHours', 'Viertelstunden-Takt (15 Minuten)', e.quarterHours !== false),
-    e.quarterHours !== false ? 'An: Stempelzeiten werden auf Viertelstunden gerundet, Auswahl der Uhrzeit in 15-Minuten-Schritten, Auszahlung auf Viertelstunden abgerundet.'
-      : 'Aus: minutengenau – keine Rundung beim Stempeln, Uhrzeit-Auswahl in Minuten, Auszahlung auf die Minute.');
-  const begin = section('Arbeitsbeginn', selectField('defaultStart', 'Standard-Beginn', e.defaultStart || '', starts),
-    'Mit festem Beginn gibt es statt „Kommen“ nur „Gehen“: gebucht wird vom Standard-Beginn bis jetzt, beides vor dem Sichern änderbar. Auch „Manuell eintragen“ ist damit vorausgefüllt. Gebuchte Einträge bleiben jederzeit bearbeitbar.');
-  const tail = `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
-    <p class="card-foot">Archivieren blendet den Arbeitgeber aus, alle Daten bleiben erhalten.</p>${dangerZone(e)}</div>`;
-  html += section('Art', toggle('docOnly', 'Event-Modus (ohne Stundenlohn)', !!e.docOnly),
-    e.docOnly ? 'An: kein Stundenlohn, keine Abrechnung, kein Überstundenkonto. Du legst Events an (z. B. „Schützenfest Brilon“), buchst darauf und trägst das Geld ein, das du dafür bekommst. Übersicht pro Jahr.'
-      : 'Für Arbeit ohne festen Stundenlohn, bei der hinterher ein Betrag gezahlt wird: Events statt Abrechnung. Deine bisherigen Daten bleiben erhalten.');
-  const payRemind = section('Erinnerung', selectField('payReminderWeeks', 'Geld fehlt – erinnern', String(e.payReminderWeeks ?? 4),
-    [['0', 'nie'], ['2', 'nach 2 Wochen'], ['4', 'nach 4 Wochen'], ['6', 'nach 6 Wochen'], ['8', 'nach 8 Wochen'], ['12', 'nach 12 Wochen']], true),
-  'Ist ein Event fertig gemeldet und die Auszahlung so lange noch nicht abgeschlossen, erscheint ein Hinweis auf der Startseite und beim Event.');
-  // Standard-Tätigkeiten und zuletzt verwendete Bemerkungen: auch im Event-Modus
-  const acts = section('Standard-Tätigkeiten',
-    e.activities.map(a =>
-      `<div class="row"><span>${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
-    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`
-    + toggle('warnNoNote', 'Warnen, wenn keine Bemerkung eingetragen ist', e.warnNoNote !== false)
-    + toggle('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false)
-    + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
-    'Standard-Tätigkeiten erscheinen beim Buchen immer zuerst, mit gelbem Stern. Auf Wunsch kommen die zuletzt verwendeten (andere als die Standards) dazu. Ist „Warnen“ aus, fragt die App beim Buchen und Abrechnen nicht mehr nach einer fehlenden Bemerkung.');
-  const sign = section('Unterschrift', toggle('autoSign', 'Unterschrift automatisch einsetzen', !!e.autoSign),
-    e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>'
-      : 'Setzt Datum und deine Unterschrift in die Einsatznachweise (einzelne Buchung, „Heute“, ganzes Event).');
-  if (e.docOnly) return html + payRemind + sign + acts + takt + begin + tail; // alles andere (Lohn, Abrechnung, Überstunden) ist hier egal
-  html += section('Abrechnung',
-    selectField('template', 'Vorlage', e.template, templates, true)
-    + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
-    + (e.template !== 'sauerwald'
-      ? toggle('signEmployee', 'Unterschrift Mitarbeiter', e.signEmployee) + toggle('signEmployer', 'Unterschrift Arbeitgeber', e.signEmployer)
-      : '')
-    + (e.template === 'sauerwald' || e.signEmployee ? toggle('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign) : '')
-    + toggle('monthlyReportRequired', 'Monatliche Abrechnung', e.monthlyReportRequired)
-    + toggle('splitPdf', e.payLater ? 'Verrechnungsblatt als eigene PDF' : 'Überstundenblatt als eigene PDF', !!e.splitPdf)
-    + toggle('monthlyLimitEnabled', 'Monatsobergrenze anwenden', e.monthlyLimitEnabled)
-    + toggle('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled)
-    + selectField('seasonStart', 'Jahresbericht beginnt im', String(L.seasonStart(e)), MONTHS.map((n, i) => [String(i + 1), n]), true),
-    [e.template === 'sauerwald' ? 'Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.' : '',
-      L.isSeason(e) ? `Saison ${MONTHS[L.seasonStart(e) - 1]} bis ${MONTHS[(L.seasonStart(e) + 10) % 12]}: Aus „Jahresbericht“ wird „Saisonbericht“, Übertrag und Abschluss gelten für die Saison.` : '',
-      e.monthlyReportRequired ? '' : 'Ohne monatliche Abrechnung steht auf der Arbeitgeberseite die Jahresabrechnung oben.',
-      e.splitPdf ? 'Beim Teilen der Monatsabrechnung entstehen zwei Dateien (Stundenzettel und zweites Blatt) – nur wenn das Gerät beide auf einmal senden kann, sonst eine. Die Vorschau bleibt gleich.' : '',
-      e.autoSign && !S.state.settings.signature ? '<span class="warn">Lade zuerst deine Unterschrift in den Einstellungen hoch.</span>' : ''].filter(Boolean).join(' '));
-
-  html += takt + begin;
-  html += reminderSection(e, toggle, selectField, section);
-  if (!e.docOnly) html += section('Sonderleistungen', presetsEditor(e, 'special') + toggle('recentSpecialsEnabled', 'Die 5 zuletzt benutzten vorschlagen', e.recentSpecialsEnabled !== false),
-    'Standards (★) und – wenn eingeschaltet – die 5 zuletzt benutzten Namen erscheinen im Fenster zum Antippen. Gilt für Sonderleistungen und Auslagen.');
-  if (!e.docOnly) html += section('Auslagen', toggle('advancesEnabled', 'Auslagen als Schnellwahl auf der Startseite', L.advancesOn(e)) + presetsEditor(e, 'advance'), e.template === 'yearly'
-    ? 'An: Neben „€ Geld erhalten“ erscheint der Knopf „€ Auslage …“ – eine Schnellwahl, die Auslage steht genauso unter „Sonderleistungen“. Sie erhöht „Auszuzahlen“ und steht mit Name und Notiz in der Jahresübersicht. Standard-Auslagen erscheinen im Fenster als Vorschläge mit Stern.'
-    : 'An: Auf der Startseite erscheint der Knopf „€ Auslage …“ – eine Schnellwahl, die Auslage steht genauso unter „Sonderleistungen“. Monat mit Grenze oder „Spätere Auszahlung“: sofort in Stunden umgerechnet (aufgerundet, zu deinen Gunsten) und dem Überstundenkonto gutgeschrieben. Monat ohne Grenze: in Euro, kommt mit der nächsten Abrechnung zur Auszahlung dazu. Standard-Auslagen erscheinen im Fenster als Vorschläge mit Stern.');
-  if (e.template !== 'yearly') html += section('Bezahlung', toggle('payLater', 'Spätere Auszahlung', e.payLater),
-    'Für Arbeitgeber, die nicht sofort oder nicht den genauen Betrag zahlen (z. B. bar, später). Beim Abrechnen geht die ganze Arbeitszeit aufs Konto, als wäre noch nichts bezahlt. Unter „Zeiterfassung“ erscheint dann der Knopf „€ Geld erhalten“: Betrag eintragen, er wird in Stunden umgerechnet und vom Konto abgezogen.');
-
-  html += section('Stundenlohn, Grenze, Kilometersatz',
+  // 2. Geld: Werte ab einem Monat
+  if (!ev) html += section(['Stundenlohn', k === 'limit' && 'Grenze', e.travelEnabled && 'Kilometersatz'].filter(Boolean).join(', '),
     settings.map(s =>
       `<button class="list-row plain" data-action="edit-month" data-key="${s.year}-${s.month}"><span class="grow">ab ${monthTitle(s)}</span><span class="muted">${L.euro(s.hourlyWageCents)} / Std.</span><span class="chev">›</span></button>`).join('')
     + `<button class="list-row plain accent" data-action="new-month">+ Werte ab einem Monat festlegen</button>`,
-    'Ein Eintrag gilt ab seinem Monat, bis ein neuerer folgt.');
+    'Ein Eintrag gilt ab seinem Monat, bis ein neuerer folgt. Lohnerhöhung: einfach einen neuen Monat anlegen, ältere Monate bleiben richtig.');
 
-  html += acts;
+  // 3. Zeiterfassung
+  const starts = [['', 'Aus']];
+  for (let mins = 300; mins <= 720; mins += 15) starts.push([L.minutesToTime(mins), `${L.minutesToTime(mins)} Uhr`]);
+  html += section('Zeiterfassung',
+    tg('quarterHours', 'Viertelstunden-Takt', e.quarterHours !== false, e.quarterHours !== false
+      ? `Stempelzeiten auf die Viertelstunde gerundet, Uhrzeiten in 15-Minuten-Schritten${ev ? '' : ', Auszahlung auf Viertelstunden abgerundet'}.`
+      : `Minutengenau: keine Rundung beim Stempeln, Uhrzeiten in Minuten${ev ? '' : ', Auszahlung auf die Minute'}.`)
+    + selectField('defaultStart', 'Standard-Beginn', e.defaultStart || '', starts, true)
+    + hint(e.defaultStart
+      ? `Neben „Kommen“ gibt es zusätzlich „Gehen“: Ein Tipp darauf trägt ${e.defaultStart} Uhr bis jetzt ein, vor dem Sichern änderbar. „Kommen“ stempelt wie immer. „Manuell eintragen“ ist mit ${e.defaultStart} Uhr vorausgefüllt.`
+      : 'Mit festem Beginn gibt es neben „Kommen“ zusätzlich „Gehen“, das ab dem Standard-Beginn bis jetzt einträgt – praktisch, wenn du das Einstempeln vergessen hast.')
+    + (ev ? '' : tg('travelEnabled', 'Fahrtkosten erfassen', e.travelEnabled,
+      'Pro Eintrag Kilometer eintragen oder die Strecke ab deiner Heimatadresse ausrechnen lassen. Kilometergeld als eigene Spalte, kommt mit in die Abrechnung.')));
 
-  // Jahresabrechnung in Euro (z. B. ViBa): kein Überstundenkonto, keine Ausgleichstage – Stand in Euro
-  if (e.template === 'yearly') html += euroAccountSection(S, e);
-  else html += section('Überstundenverrechnung',
-    `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600, 780].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
-    + toggle('allocationOnHolidays', 'Auch an Feiertagen', e.allocationOnHolidays),
-    'Gilt, wenn bei der Abrechnung mehr ausgezahlt als gearbeitet wird. Jeder Tag bekommt mindestens 2 und höchstens 13 Stunden. Feiertage nach Bundesland in den Stammdaten.');
+  // 4. Stundenzettel bzw. Einsatznachweis
+  if (ev) html += section('Einsatznachweis', tg('autoSign', 'Unterschrift automatisch einsetzen', !!e.autoSign,
+    'Setzt Datum und deine Unterschrift in die Einsatznachweise (einzelne Buchung, „Heute“, ganzes Event).' + (e.autoSign ? noSig : '')));
+  else html += section(k === 'later' ? 'Stundenzettel und Verrechnung' : 'Stundenzettel',
+    selectField('template', 'Vorlage', e.template, templates, true)
+    + navButton('Vorschau der Vorlage', 'preview-template', `data-template="${e.template}" data-name="${esc(e.name)}"`)
+    + (e.template !== 'sauerwald'
+      ? tg('signEmployee', 'Unterschriftszeile Mitarbeiter', e.signEmployee, 'Leere Zeile „Datum, Unterschrift Mitarbeiter“ unten auf dem Zettel.')
+        + tg('signEmployer', 'Unterschriftszeile Arbeitgeber', e.signEmployer, 'Leere Zeile „Datum, Unterschrift Arbeitgeber“ zum Gegenzeichnen.')
+      : hint('Der Sauerwald-Zettel hat seine eigene Unterschriftszeile.'))
+    + (e.template === 'sauerwald' || e.signEmployee ? tg('autoSign', 'Unterschrift automatisch einsetzen', e.autoSign, 'Setzt das heutige Datum und deine hinterlegte Unterschrift in die Mitarbeiter-Zeile.' + (e.autoSign ? noSig : '')) : '')
+    + (k === 'yearly' ? '' : tg('splitPdf', k === 'later' ? 'Verrechnungsblatt als eigene PDF' : 'Überstundenblatt als eigene PDF', !!e.splitPdf,
+      'Beim Senden zwei Dateien (Stundenzettel und zweites Blatt), wenn das Gerät beide auf einmal teilen kann, sonst eine. Die Vorschau bleibt gleich.'))
+    + selectField('seasonStart', 'Jahresbericht beginnt im', String(L.seasonStart(e)), MONTHS.map((n, i) => [String(i + 1), n]), true)
+    + hint(L.isSeason(e) ? `Saison ${MONTHS[L.seasonStart(e) - 1]} bis ${MONTHS[(L.seasonStart(e) + 10) % 12]}: Aus „Jahresbericht“ wird „Saisonbericht“, Übertrag und Abschluss gelten für die Saison.`
+      : 'Januar = normales Kalenderjahr. Ein anderer Monat macht daraus eine Saison, z. B. November bis Oktober.'));
 
-  if (e.template !== 'yearly') html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
+  // 5. Bemerkungen
+  html += section('Bemerkungen',
+    e.activities.map(a =>
+      `<div class="row"><span>★ ${esc(a.title)}</span><button class="del" data-action="del-activity" data-act="${a.id}" aria-label="${esc(a.title)} entfernen">−</button></div>`).join('')
+    + `<div class="inline-add"><input id="new-activity" placeholder="Neue Standard-Tätigkeit" autocomplete="off"><button data-action="add-activity">Hinzufügen</button></div>`
+    + tg('warnNoNote', 'Warnen, wenn keine Bemerkung eingetragen ist', e.warnNoNote !== false, ev ? 'Fragt beim Buchen nach, wenn die Bemerkung fehlt.' : 'Fragt beim Buchen nach und zeigt in der Abrechnung „Mindestens ein Eintrag hat keine Bemerkung“.')
+    + tg('suggestRecent', 'Zuletzt verwendete zusätzlich vorschlagen', e.suggestRecent !== false, 'Unter den Standard-Tätigkeiten erscheinen deine letzten eigenen Bemerkungen zum Antippen.')
+    + (e.suggestRecent !== false ? `<label class="field"><span>Wie viele</span><select data-field="suggestCount" data-label="Anzahl Vorschläge">${[3, 5, 10, 15, 20].map(v => `<option value="${v}" ${v === (Number(e.suggestCount) || 10) ? 'selected' : ''}>die letzten ${v}</option>`).join('')}</select></label>` : ''),
+    'Standard-Tätigkeiten (★) stehen beim Buchen immer zuerst.');
+
+  // 6. Sonderleistungen und Auslagen
+  if (!ev) html += section('Sonderleistungen und Auslagen', presetsEditor(e, 'special') + presetsEditor(e, 'advance')
+    + tg('recentSpecialsEnabled', 'Die 5 zuletzt benutzten vorschlagen', e.recentSpecialsEnabled !== false, 'Zusätzlich zu den Standards (★), für Sonderleistungen und Auslagen.')
+    + tg('advancesEnabled', 'Knopf „€ Auslage …“ auf der Arbeitgeberseite', L.advancesOn(e), k === 'yearly'
+      ? 'Schnellwahl unter „Zeiterfassung“. Die Auslage erhöht „Auszuzahlen“ und steht mit Name und Notiz in der Jahresübersicht.'
+      : k === 'monthly' ? 'Schnellwahl unter „Zeiterfassung“. Ohne Grenze in Euro: kommt mit der nächsten Abrechnung zur Auszahlung dazu.'
+        : 'Schnellwahl unter „Zeiterfassung“. Sofort in Stunden umgerechnet (aufgerundet, zu deinen Gunsten) und dem Überstundenkonto gutgeschrieben.'),
+    'Auslagen gibt es immer auch auf der Seite „Sonderleistungen“, der Schalter blendet nur die Schnellwahl ein.');
+
+  // 7. Überstunden bzw. Stand in Euro
+  if (!ev && e.template === 'yearly') html += euroAccountSection(S, e);
+  else if (!ev) {
+    if (k !== 'later') html += section('Überstunden genommen',
+      `<label class="field"><span>Höchstens pro Tag</span><select data-field="allocationMaxMinutes" data-label="Ausgleich pro Tag">${[240, 360, 480, 600, 780].map(v => `<option value="${v}" ${v === (e.allocationMaxMinutes || 480) ? 'selected' : ''}>${v / 60} Std.</option>`).join('')}</select></label>`
+      + tg('allocationOnHolidays', 'Auch an Feiertagen', e.allocationOnHolidays, 'Feiertage nach dem Bundesland in den Stammdaten.'),
+      'Wird mehr ausgezahlt als gearbeitet, verteilt WorkDesk die Stunden vom Konto auf freie Tage: mindestens 2 Stunden pro Tag, höchstens so viel wie oben eingestellt.');
+    html += `<section id="ueberstunden"><h2 class="card-title">Überstundenkonto</h2><div class="card">
      ${row('Übernommene Überstunden', L.hours(e.openingOvertimeMinutes), otClass(e.openingOvertimeMinutes))}
      ${e.openingOvertimeNote ? row('Quelle', e.openingOvertimeNote) : ''}
      ${corrections.map(t => `<div class="row"><span>${t.date ? fmtDate(t.date) : ''} · ${esc(t.note || 'Korrektur')}</span>
@@ -270,11 +270,32 @@ export function viewEmployerSettings(S, e) {
      <div class="row"><b>Kontostand</b><b class="${bal < 0 ? 'negative' : ''}">${L.hours(bal)}</b></div>
      ${navButton('Übernommene Überstunden ändern', 'ot-opening')}${navButton('Korrektur buchen', 'ot-correct')}${navButton('Kontostand festlegen', 'ot-set')}</div>
      <p class="card-foot">Die Werte lassen sich nur über diese drei Knöpfe ändern. Jede Korrektur bleibt als eigene Zeile sichtbar.</p></section>`;
+  }
 
-  html += tail;
+  // 8. Erinnerung
+  html += ev ? section('Erinnerung', selectField('payReminderWeeks', 'Geld fehlt – erinnern', String(e.payReminderWeeks ?? 4),
+    [['0', 'nie'], ['2', 'nach 2 Wochen'], ['4', 'nach 4 Wochen'], ['6', 'nach 6 Wochen'], ['8', 'nach 8 Wochen'], ['12', 'nach 12 Wochen']], true),
+  'Ist ein Event abgeschlossen und die Auszahlung so lange noch nicht erledigt, erscheint ein Hinweis auf der Startseite und beim Event.')
+    : reminderSection(e, tg, selectField, section, hint);
+
+  // 9. Arbeitgeber: Stammdaten, Logo, Farbe
+  html += section('Arbeitgeber',
+    textField('name', 'Name', e.name)
+    + textField('street', 'Straße', e.street, 'placeholder="Straße und Nr."')
+    + textField('postalCode', 'PLZ', e.postalCode, 'inputmode="numeric"')
+    + textField('city', 'Ort', e.city)
+    + textField('contactPerson', 'Ansprechpartner', e.contactPerson, 'placeholder="optional"')
+    + textField('contractReference', 'Personal-Nr.', e.contractReference, 'placeholder="optional"')
+    + textField('costCenter', 'Kostenstelle', e.costCenter, 'placeholder="optional"')
+    + selectField('stateCode', 'Bundesland', e.stateCode, STATES)
+    + hint('Das Bundesland bestimmt die Feiertage.')
+    + selectField('color', 'Farbe', e.color, colors, true));
+  html += section('Firmenlogo', logoSection(e), 'Foto, Screenshot oder Bild aus „Dateien“. Ränder werden automatisch abgeschnitten. Erscheint auf der Startseite und oben auf der Arbeitgeberseite.');
+
+  html += `<button class="btn" data-action="toggle-archive">${e.archived ? 'Wieder aktivieren' : 'Archivieren'}</button>
+    <p class="card-foot">Archivieren blendet den Arbeitgeber aus, alle Daten bleiben erhalten.</p>${dangerZone(e)}</div>`;
   return html;
 }
-
 
 export function viewSettings(S) {
   const swatches = Object.entries(THEMES).map(([k, t]) =>
@@ -290,27 +311,24 @@ export function viewSettings(S) {
   const hasExamples = S.state.entries.some(e => e.example);
 
   return header({ back: { href: '#/', label: 'Übersicht' }, title: 'Einstellungen' })
-    + section('Mitarbeiter', `<label class="field"><span>Name</span><input data-setting="personName" data-label="Name" value="${esc(S.state.settings.personName)}" placeholder="Vor- und Nachname" autocomplete="name"></label>`,
-      'Steht auf allen Stundenzetteln.')
+    + section('Mitarbeiter', `<label class="field"><span>Name</span><input data-setting="personName" data-label="Name" value="${esc(S.state.settings.personName)}" placeholder="Vor- und Nachname" autocomplete="name"></label><label class="field"><span>Heimatadresse</span><input data-setting="homeAddress" data-label="Heimatadresse" value="${esc(S.state.settings.homeAddress)}" autocomplete="street-address"></label>`,
+      'Der Name steht auf allen Stundenzetteln. Die Heimatadresse ist der Startpunkt, wenn WorkDesk Fahrtstrecken ausrechnet.')
     + section('Unterschrift', (S.state.settings.signature
         ? `<div class="sig-preview"><img src="${S.state.settings.signature.dataUrl}" alt="Deine Unterschrift"></div>
            <div class="btn-row"><label class="btn">Ersetzen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>
            <button class="btn danger-text" data-action="sig-remove">Entfernen</button></div>`
         : `<label class="btn">Unterschrift hochladen …<input type="file" id="signature-input" accept="image/png,image/*" class="visually-hidden"></label>`),
       'PNG oder Foto der Unterschrift auf weißem Papier. Ränder und heller Hintergrund werden automatisch entfernt. Pro Arbeitgeber einschalten mit „Unterschrift automatisch einsetzen“.')
+    + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
+      + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
     + section('Vorlagen', templates + `<div class="tpl"><div><b>Event-Modus</b><small class="muted">Jahresübersicht der Events und Einsatznachweis (ganzes Event mit Stand und Verdienst)</small></div>
       <div class="btn-row"><button class="btn slim" data-action="event-tpl-preview" data-kind="year">Jahresübersicht</button><button class="btn slim" data-action="event-tpl-preview" data-kind="proof">Einsatznachweis</button></div></div>`,
-      'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Für ein ganz neues Layout ein Foto des gewünschten Zettels schicken, dann wird es als weitere Vorlage eingebaut.')
+      'Bei „Anpassen“ lassen sich Überschrift und Hinweistext ändern. Welche Vorlage ein Arbeitgeber benutzt, stellst du in seinen Einstellungen ein.')
     + section('Standardtexte', S.state.settings.presetTexts.map((t, i) =>
         `<div class="row"><button class="del" data-action="preset-del" data-index="${i}" aria-label="${esc(t)} löschen">−</button><span class="grow">${esc(t)}</span></div>`).join('')
       + `<button class="list-row plain accent" data-action="preset-add">+ Standardtext</button>`,
       'Texte, die du beim Bearbeiten eines PDFs in der Vorschau per Auswahl einsetzen kannst, z. B. häufige Touren oder Bemerkungen.')
-    + section('Arbeitgeber', `<button class="list-row plain accent" data-action="new-employer">+ Neuer Arbeitgeber</button>`
-      + archived.map(e => navLink(`${e.name} (archiviert)`, `#/a/${e.id}/einstellungen`)).join(''))
-    + (!location.search.includes('demo') ? '' : section('Beispieldaten', hasExamples
-        ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
-        : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
-      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.'))
+    + section('Rundungsregel', `<p class="row-text">Bei Arbeitgebern mit Viertelstunden-Takt werden beim Stempeln Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
     + section('Rechenprüfung', `<label class="row"><span>Vor jeder Vorschau nachrechnen</span><input type="checkbox" class="switch" data-action="toggle-check" ${S.state.settings.checkEnabled === false ? '' : 'checked'}></label>`,
       'Bevor eine Abrechnung, ein Zwischen-PDF oder ein Jahresbericht als Vorschau erscheint, rechnet WorkDesk alles noch einmal unabhängig nach (dauert nur Tausendstelsekunden): Stundenzettel, Überstundenblatt, Konto, Euro-Beträge, Grenze, Sonderleistungen, Auslagen, Übertrag. Stimmt alles, siehst du unten kurz „Prüfung erfolgreich“. Stimmt etwas nicht, erscheint ein Fenster mit der Stelle.')
     + section('Erscheinungsbild', `<div class="swatches">${swatches}</div><div class="segmented">${modes}</div>`,
@@ -324,12 +342,14 @@ export function viewSettings(S) {
     + section('Hilfe', `<button class="btn primary" data-action="tutorial">Komplette Einführung</button>`
       + HELP_MODULES.map(([k, t]) => `<button class="list-row plain" data-action="tutorial" data-module="${k}"><span class="grow">${t}</span><span class="chev">›</span></button>`).join(''),
       'Die komplette Einführung richtet auch einen Arbeitgeber ein. Die einzelnen Teile erklären nur, ohne etwas zu ändern.')
-    + section('Fahrtkosten', `<label class="field"><span>Heimatadresse</span><input data-setting="homeAddress" data-label="Heimatadresse" value="${esc(S.state.settings.homeAddress)}" autocomplete="street-address"></label>`,
-      'Standard-Startadresse für Fahrten.')
-    + section('Rundungsregel', `<p class="row-text">Beim Stempeln werden Beginn und Ende getrennt auf die nächste Viertelstunde gerundet (bis Minute 7 ab, ab Minute 8 auf). Die echte Stempelzeit bleibt gespeichert. Bitte prüfe, ob das zu deinen vertraglichen und rechtlichen Vorgaben passt.</p>`)
+    + (!location.search.includes('demo') ? '' : section('Beispieldaten', hasExamples
+        ? `<button class="btn danger-text" data-action="examples-remove">Beispieldaten entfernen</button>`
+        : `<button class="btn" data-action="examples-load">Beispieldaten für Sauerwald laden</button>`,
+      'Erfundene Einträge von Oktober bis Dezember 2026 mit 17 € Stundenlohn, zum Ausprobieren von Tabelle, Stundenzettel und Jahresabrechnung. Sie sind markiert und lassen sich mit einem Tipp wieder entfernen.'))
     + section('Info', row('Version', S.version) + row('Speicher', S.persisted ? 'dauerhaft' : 'normal')
       + `<button class="btn" data-action="check-update">Nach Update suchen</button>`,
       'Lädt die neueste Version der App. Deine Daten bleiben dabei erhalten.')
+
     + dangerZone(null);
 }
 
@@ -406,7 +426,7 @@ export function viewYearReport(S, year) {
           <b class="${r.otMin < 0 ? 'negative' : ''}">${L.hours(r.otMin)}${r.otCents ? `<small class="muted block">entspricht ${L.euro(r.otCents)}</small>` : ''}</b></div>` : ''));
   }
   html += `<p class="card-foot">Ø Stundenlohn = ausgezahltes Geld ÷ ausgezahlte Stunden aller Arbeitgeber (bei Events: nur Events, für die schon Geld und Stunden eingetragen sind) – ohne Fahrtkosten, Sonderleistungen und noch nicht ausgezahlte Überstunden.</p>
-    <p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei „Spätere Auszahlung“ das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
+    <p class="card-foot">Verdient = abgerechnete Monate (ausgezahlte Stunden × Stundenlohn), bei nicht angemeldeten Jobs das erhaltene Geld, plus Fahrtkosten. „Noch nicht abgerechnet“ schätzt offene Monate mit den gearbeiteten Stunden. Sonderleistungen sind Sachwerte und nicht im Verdienst enthalten. „Aktuelle Überstunden“ sind alle noch nicht ausgezahlten Stunden (Überstundenkonto und noch nicht abgerechnete Monate); der Geldwert ist mit dem jeweiligen Stundenlohn gerechnet.</p>`;
   return html;
 }
 
@@ -490,7 +510,7 @@ export function viewMonthTable(S, e, m, fromClosing = false) {
   const pv = choose && !e.payLater ? pickView(S.state, e, m, closingBase(S, e, m)) : null;
   if (pv) S.selectMode = false; // Auswahl-Tabelle: nur Tage antippen, nichts bearbeiten
   const cv = fromClosing && !choose ? closingView(L.closingKey(e.id, m.year, m.month)) : null; // Stand der Abrechnung zum Ansehen/Bearbeiten
-  if (choose && !pv) html += `<div class="pick-hint">${e.payLater ? 'Bei „Spätere Auszahlung“ geht die ganze Arbeitszeit aufs Konto – hier gibt es nichts zu wählen.'
+  if (choose && !pv) html += `<div class="pick-hint">${e.payLater ? 'Bei einem nicht angemeldeten Job geht die ganze Arbeitszeit aufs Konto – hier gibt es nichts zu wählen.'
     : 'In diesem Monat gibt es noch keine Arbeitstage zum Wählen.'}</div>`;
   if (cv) html += `<div class="pick-hint">So wird gerade abgerechnet. Zeile antippen zum Bearbeiten. <a class="link-strong" href="#/a/${e.id}/monat/${monthKey(m)}/abschluss/waehlen">Tage wählen ›</a></div>
       <div class="pick-legend"><span><i class="lg-off"></i>aufs Konto</span><span><i class="lg-split"></i>aufgeteilt</span><span><i class="lg-alloc"></i>Überstundentag</span><span><i class="lg-mark"></i>markiert</span></div>`;
