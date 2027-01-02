@@ -118,6 +118,7 @@ export function homeHints(S, today = new Date()) {
 
 /** Jahresbox: grüner Hinweis, wenn abgeschlossen, und Knopf „Jahresabschluss erstellen“. */
 export function yearClosingInfo(S, e, year) {
+  if (e.salaried) return ''; // Gehalt: Jahresübersicht als PDF/Excel, kein Jahresabschluss nötig
   const last = L.reportsFor(S.state.reports, e.id, year, 0).at(-1);
   return (last ? `<button class="list-row plain done-row" data-action="open-report" data-id="${last.id}"><span class="grow"><b class="ok">✓ ${L.yearWord(e)}abschluss erstellt</b> <small class="muted">${fmtDate(L.dateKey(new Date(last.createdAt)))}</small></span><span class="chev">›</span></button>` : '')
     + yearNotesButton(e, year)
@@ -181,6 +182,7 @@ export function yearCard(S, e, year) {
 /** Knöpfe unter „Kommen/Gehen“: „€ Geld erhalten …“ (Jahresabrechnung in Euro / Spätere Auszahlung) und – mit Schalter „Auslagen“ – „€ Auslage …“. */
 export function moneyButtons(e) {
   if (e.docOnly) return '';
+  if (e.salaried) return `<button class="btn money-btn" data-action="salary-extra" data-id="${e.id}">€ Extra erhalten …</button>`; // Gehalt: Bonus, Trinkgeld …
   const recv = e.template === 'yearly' ? `<button class="btn money-btn" data-action="money" data-id="${e.id}" data-kind="received">€ Geld erhalten …</button>`
     : e.payLater ? `<button class="btn money-btn" data-action="payment-new" data-id="${e.id}">€ Geld erhalten …</button>` : '';
   const adv = L.advancesOn(e) ? `<button class="btn money-btn advance-btn" data-action="money" data-id="${e.id}" data-kind="advance">€ Auslage …</button>` : '';
