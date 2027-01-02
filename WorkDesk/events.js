@@ -46,13 +46,14 @@ export function docEmployer(S, e, stamp, r) {
   const st = S.state;
   const open = evsOf(st, e).filter(x => !x.closed).sort((a, b) => byNewest(st, a, b));
   const runEv = r && evsOf(st, e).find(x => x.id === r.eventId);
+  const unsettled = evsOf(st, e).some(x => !x.settled);
+  // „€ Geld bekommen …“ direkt unter Kommen/Gehen (wie „Geld erhalten“ beim nicht angemeldeten Job), solange ein Event noch nicht ausbezahlt ist
+  const pay = unsettled ? `<button class="btn money-btn" data-action="event-pay" data-id="${e.id}">€ Geld bekommen …</button>` : '';
   let box;
-  if (r) box = `${runEv ? `<p class="row-text">Eingestempelt auf <b>${esc(runEv.name)}</b></p>` : ''}${stamp}`;
+  if (r) box = `${runEv ? `<p class="row-text">Eingestempelt auf <b>${esc(runEv.name)}</b></p>` : ''}${stamp}${pay}`;
   else if (open.length) {
-    box = `<label class="field event-pick"><span>Event</span>${eventSelect('#stamp-event', open, '')}</label>${stamp}`;
-  } else box = '<p class="row-text muted">Noch kein laufendes Event. Lege eins an, dann kannst du darauf stempeln oder Zeiten eintragen.</p>';
-  const todays = st.entries.filter(x => x.employerId === e.id && x.date === today() && x.eventId);
-  if (todays.length && !r) box += `<button class="btn" data-action="event-proof" data-id="${e.id}" data-today="1">Heute als PDF senden …</button>`;
+    box = `<label class="field event-pick"><span>Event</span>${eventSelect('#stamp-event', open, '')}</label>${stamp}${pay}`;
+  } else box = `<p class="row-text muted">Noch kein laufendes Event. Lege eins an, dann kannst du darauf stempeln oder Zeiten eintragen.</p>${pay}`;
   let html = section('Zeiterfassung', `<div class="stamp-box">${box}</div>`);
   const year = new Date().getFullYear();
   const shown = evsOf(st, e).filter(x => !x.settled).map(x => L.eventInfo(st, x))
@@ -60,7 +61,6 @@ export function docEmployer(S, e, stamp, r) {
   const all = evsOf(st, e).length;
   html += section('Laufende und offene Events', (shown.map(i => eventRow(e, i)).join('') || '<p class="row-text muted">Keine laufenden oder offenen Events.</p>')
     + `<button class="list-row plain accent" data-action="event-new" data-id="${e.id}">+ Neues Event</button>
-       <button class="list-row plain accent" data-action="event-pay" data-id="${e.id}">€ Geld bekommen …</button>
        <a class="list-row" href="#/a/${e.id}/alle"><span class="grow">Alle Events anzeigen${all ? ` <small class="muted">(${all})</small>` : ''}</span><span class="chev">›</span></a>`,
   'Laufende Events oben. Ist das Geld vollständig da, tippst du im Event auf „Auszahlung abgeschlossen“ – dann steht es nur noch unter „Alle Events“.');
   const y = L.eventsYear(st, e, year);
@@ -111,7 +111,7 @@ function foldRow(e, i, href) {
   return `<details class="ev-fold"><summary><span class="grow"><b>${esc(i.ev.name)}</b><small class="muted block">${span(i)}${i.days ? ` · ${i.days} ${i.days === 1 ? 'Tag' : 'Tage'}` : ''}</small></span><span class="chip-s ${statusCls(i)}">${status(i)}</span></summary>
     <div class="ev-more"><div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
     <div class="row"><span>Geld bekommen</span><b>${L.euro(i.paid)}</b></div>
-    <div class="row"><span>Pro Stunde</span><b>${perHour(i.perHour)}</b></div>
+    <div class="row"><span>Ø pro Stunde</span><b>${perHour(i.perHour)}</b></div>
     ${i.ev.note ? `<p class="row-text"><b>Notiz:</b> ${esc(i.ev.note)}</p>` : ''}${days.length ? `<p class="row-text note-days">${days.map(x => `<span class="block"><b>${fmtDate(x.date)}:</b> ${esc(x.note)}</span>`).join('')}</p>` : ''}
     <a class="list-row plain accent" href="${href}"><span class="grow">Event öffnen</span><span class="chev">›</span></a></div></details>`;
 }
@@ -130,13 +130,14 @@ function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
       ? `${runStartHtml(e, r)}<button class="btn primary big" data-action="stamp-out">Gehen</button><button class="btn subtle" data-action="stamp-cancel">Stempeln verwerfen</button>`
       : r ? `<p class="row-text">Du bist gerade auf <b>${other ? esc(other.name) : 'ein anderes Event'}</b> eingestempelt. Erst dort „Gehen“, dann kannst du hier „Kommen“.</p>${other ? `<a class="list-row plain accent" href="#/a/${e.id}/event/${other.id}"><span class="grow">Zu „${esc(other.name)}“</span><span class="chev">›</span></a>` : ''}`
         : `<input type="hidden" id="stamp-event" value="${ev.id}"><button class="btn primary big" data-action="stamp-in" data-id="${e.id}">Kommen</button>`;
-    html += section('Zeiterfassung', `<div class="stamp-box">${box}</div>`);
+    const pay = ev.settled ? '' : `<button class="btn money-btn" data-action="event-pay" data-id="${e.id}" data-event="${ev.id}">€ Geld bekommen …</button>`;
+    html += section('Zeiterfassung', `<div class="stamp-box">${box}${pay}</div>`);
   }
   html += section('Überblick', `<div class="row"><span>Status</span><b class="${statusCls(i)}">${status(i)}</b></div>
     <div class="row"><span>Zeitraum</span><span>${span(i)}</span></div>
     <div class="row"><span>Gearbeitet</span><b>${L.hours(i.minutes)}${i.days ? ` <small class="muted">an ${i.days} ${i.days === 1 ? 'Tag' : 'Tagen'}</small>` : ''}</b></div>
     <div class="row"><span>Geld bekommen</span><b>${L.euro(i.paid)}</b></div>
-    <div class="row"><span>Pro Stunde</span><b>${perHour(i.perHour)}</b></div>
+    <div class="row"><span>Ø pro Stunde</span><b>${perHour(i.perHour)}</b></div>
     ${ev.note ? `<p class="row-text"><b>Notiz:</b> ${esc(ev.note)}</p>` : ''}`);
   html += section('Zeiten', i.list.map(x => `<div class="row ev-entry"><button class="list-row plain grow" data-action="edit-entry" data-id="${x.id}"><span class="grow">${fmtDate(x.date)} · ${L.shortTime(x.start)}–${L.shortTime(x.end)}${x.breakMinutes ? ` <small class="muted">(${x.breakMinutes} min Pause)</small>` : ''}${x.note ? `<small class="muted block">${esc(x.note)}</small>` : ''}</span><b>${L.hours(L.entryMinutes(x))}</b></button>
       <button class="mini-btn" data-action="event-proof" data-id="${e.id}" data-event="${ev.id}" data-entry="${x.id}" aria-label="Diese Buchung als PDF">PDF</button></div>`).join('')
@@ -145,7 +146,8 @@ function eventView(S, e, id, back = { href: `#/a/${e.id}`, label: e.name }) {
   html += section('Geld bekommen', i.payments.map(p => `<div class="row">${ev.settled ? '' : `<button class="del" data-action="event-pay-del" data-event="${ev.id}" data-pay="${p.id}" aria-label="Zahlung löschen">−</button>`}
       <span class="grow">${fmtDate(p.date)}${p.note ? `<small class="muted block">${esc(p.note)}</small>` : ''}</span><b>${L.euro(p.amountCents)}</b></div>`).join('')
     + (ev.settled ? `<p class="row-text small muted">Auszahlung abgeschlossen – für weitere Zahlungen erst „Auszahlung wieder öffnen“.</p>`
-      : `<button class="list-row plain accent" data-action="event-pay" data-id="${e.id}" data-event="${ev.id}">€ Geld bekommen …</button>`));
+      : ev.closed ? `<button class="list-row plain accent" data-action="event-pay" data-id="${e.id}" data-event="${ev.id}">€ Geld bekommen …</button>` : '') // offenes Event: Knopf oben unter Kommen/Gehen
+    || '<p class="row-text muted">Noch kein Geld eingetragen.</p>');
   html += ev.closed && !ev.settled ? `<button class="btn primary" data-action="event-settle" data-event="${ev.id}">✓ Auszahlung abgeschlossen</button>` : '';
   html += ev.settled ? `<p class="card-foot">Auszahlung abgeschlossen${ev.settledAt ? ` am ${fmtDate(ev.settledAt.slice(0, 10))}` : ''}.</p>` : '';
   html += `<div class="btn-row">${ev.settled ? `<button class="btn" data-action="event-unsettle" data-event="${ev.id}">Auszahlung wieder öffnen</button>` : ev.closed ? `<button class="btn" data-action="event-reopen" data-event="${ev.id}">Wieder öffnen</button>` : `<button class="btn primary" data-action="event-close" data-event="${ev.id}">Event abschließen</button>`}
