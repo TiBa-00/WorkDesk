@@ -127,8 +127,10 @@ export function reportSheets(d) {
     rows: [
       [{ v: title, s: 'bold' }], ['Mitarbeiter', d.person], [], head, ...rows, [],
       [{ v: 'Summe Stunden', s: 'bold' }, '', '', '', '', { v: minutes / 60, s: 'numBold' }, ...(travel ? ['', { v: kmT / 10, s: 'numBold' }, { v: travelC / 100, s: 'eurBold' }] : [])],
-      ...(yearly ? [] : [['Stundenlohn', { v: d.wageCents / 100, s: 'eur' }]]),
-      [{ v: 'Vergütung', s: 'bold' }, { v: pay / 100, s: 'eurBold' }],
+      // Gehalt: festes Gehalt und Extras, daraus der Stundenlohn (kein Stundenlohn × Stunden)
+      ...(d.salary && !yearly ? [['Gehalt', { v: d.salary.salaryCents / 100, s: 'eur' }], ...d.salary.extras.map(x => [`Extra ${L.shortDate(x.date)}`, { v: x.amountCents / 100, s: 'eur' }, x.note || '']),
+        [{ v: 'Zusammen bekommen', s: 'bold' }, { v: d.salary.totalCents / 100, s: 'eurBold' }], [{ v: 'Stundenlohn (ausgerechnet)', s: 'bold' }, d.salary.perHour === null ? '–' : { v: d.salary.perHour / 100, s: 'eurBold' }]]
+        : d.salary ? [] : [...(yearly ? [] : [['Stundenlohn', { v: d.wageCents / 100, s: 'eur' }]]), [{ v: 'Vergütung', s: 'bold' }, { v: pay / 100, s: 'eurBold' }]]),
       ...(travel ? [[{ v: 'Gesamt mit Fahrtkosten', s: 'bold' }, { v: (pay + travelC) / 100, s: 'eurBold' }]] : []),
       // Sonderleistungen / Sonderausgaben (bereits erhalten) werden abgezogen
       ...((d.specials || []).length || d.account ? [[],
@@ -142,6 +144,16 @@ export function reportSheets(d) {
     ],
   };
   if (!yearly) return [main];
+  if (d.salary) { // Gehalt: Monate mit Stunden, Gehalt, Extras, Summe und ausgerechnetem Stundenlohn
+    const y = d.salary, eur = c => ({ v: c / 100, s: 'eur' }), ph = c => (c === null ? '–' : eur(c));
+    return [{ name: `${per.word}übersicht`, widths: [16, 11, 12, 12, 12, 12],
+      rows: [[{ v: `${d.employer.name} – ${per.word}übersicht ${per.label}`, s: 'bold' }], ['Mitarbeiter', d.person], [],
+        ['Monat', 'Stunden', 'Gehalt', 'Extras', 'Summe', 'Ø €/h'].map(v => ({ v, s: 'bold' })),
+        ...y.months.map(m => [mName(m.year, m.month), { v: m.minutes / 60, s: 'num' }, eur(m.salaryCents), eur(m.extraCents), eur(m.totalCents), ph(m.perHour)]),
+        [{ v: per.label, s: 'bold' }, { v: y.minutes / 60, s: 'numBold' }, { v: y.salaryCents / 100, s: 'eurBold' }, { v: y.extraCents / 100, s: 'eurBold' }, { v: y.totalCents / 100, s: 'eurBold' },
+          y.perHour === null ? '–' : { v: y.perHour / 100, s: 'eurBold' }],
+        ...(y.extraCents ? [[], [{ v: 'Extras', s: 'bold' }], ...y.months.flatMap(m => m.extras).map(x => [L.shortDate(x.date) + x.date.slice(0, 4), x.note || '', eur(x.amountCents)])] : [])] }, main];
+  }
   if (d.summary) {
     const s = d.summary;
     const hrs = m => ({ v: m / 60, s: 'num' });

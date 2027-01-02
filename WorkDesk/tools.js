@@ -178,6 +178,7 @@ export function buildClosingData(state, e, m, c) {
   const specials = state.specials.filter(x => x.employerId === e.id && x.offset && x.date.startsWith(monthKey(m)));
   const specialSum = specials.reduce((s, x) => s + x.minutes, 0);
   const { carryIn, history, period } = L.periodHistory(state, e, m, c.key, c.diff); // Verlauf im Jahr bzw. in der Saison
+  if (d.salary) d.salary.remark = c.note; // Gehalt: Bemerkungen auf der Übersicht
   d.overtime = {
     before: c.before + specialSum, after: c.after, worked: c.worked, paid: c.paid, wageCents: c.wage,
     allocations: c.allocations, credited: c.credited, specials, carryIn, history, period, remark: c.note, banked, settle: L.settleInfo(state, e, monthKey(m), c, false),
