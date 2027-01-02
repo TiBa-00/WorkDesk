@@ -3,7 +3,9 @@ import * as L from './logic.js';
 // Jahresübersicht mit Überstundenkonto steht in yearpdf.js (Datei sonst zu groß zum Hochladen)
 import { yearTablePDF, euroYearPDF } from './yearpdf.js';
 import { specialsBlock, defsFor } from './infobox.js';
-export { specialsBlock, defsFor };
+import * as G from './gehalt.js';
+import { addSalaryPage, salaryYearPDF } from './gehaltpdf.js'; // Abrechnungsart „Gehalt“
+export { specialsBlock, defsFor, otHeader, otSection, flowTable, frameClose, remarkBox };
 
 const fmtWage = cents => (cents % 100 === 0 ? String(cents / 100) : L.formatAmount(cents, 100, 2)) + ' €/h';
 
@@ -183,6 +185,8 @@ export function reportData(state, employer, year, month, yearly, template = empl
     account: template === 'yearly' && yearly ? L.yearAccount(state, employer, year) : null,
     yearSpecials: yearly && template !== 'yearly' ? L.yearSpecialsReport(state, employer, year) : [],
     yearAdvances: yearly && template !== 'yearly' ? L.yearAdvancesReport(state, employer, year) : [],
+    salary: G.isSalaried(employer) ? (yearly ? G.salaryYear(state, employer, year) : G.salaryMonth(state, employer, year, month)) : null,
+    salaryHistory: G.isSalaried(employer) && !yearly ? G.salaryHistory(state, employer, year, month) : null,
   };
 }
 
@@ -195,11 +199,12 @@ export function reportFileName(d, ext) {
 export function buildPDF(jsPDF, d, overrides = null) {
   const texts = [];
   const J = trackedPDF(jsPDF, overrides, texts);
-  const doc = d.yearly && d.summary ? yearTablePDF(J, d)
+  const doc = d.salary ? (d.yearly ? salaryYearPDF(J, d) : monthlyPDF(J, d)) : d.yearly && d.summary ? yearTablePDF(J, d)
     : d.yearly ? euroYearPDF(J, d) : d.template === 'yearly' ? overviewPDF(J, d)
     : d.template === 'sauerwald' ? sauerwaldPDF(J, d) : monthlyPDF(J, d);
   doc.__mainPages = doc.getNumberOfPages(); // danach: Überstundenblatt bzw. Verrechnung (als eigene PDF teilbar)
-  if (d.overtime && !d.payLater) addOvertimePage(doc, d);
+  if (d.salary && !d.yearly) addSalaryPage(doc, d); // Gehalt: Übersicht mit Stundenlohn statt Überstundenblatt
+  else if (d.overtime && !d.payLater) addOvertimePage(doc, d);
   if (d.settle) addSettlePage(doc, d); // spätere Auszahlung: Verrechnung der Sonderleistungen auf eigenem Blatt
   addFreeTexts(doc, overrides?.__added, texts);
   doc.__texts = texts;
@@ -289,6 +294,7 @@ const pad2 = n => String(n).padStart(2, '0');
 
 // Überstundenblätter: jeder Abschnitt in einem Rahmen (wie der Info-Kasten). otSection öffnet, frameClose schließt.
 let FR = null;
+export const resetFrame = () => { FR = null; }; // neues Blatt ohne offenen Rahmen
 function frameClose(doc, y) {
   if (!FR) return y;
   const now = doc.getNumberOfPages(), y1 = y + 3.5;
@@ -774,7 +780,7 @@ export function monthlyPDF(jsPDF, d) {
   doc.text(d.employer.name, mx, 28.5);
   doc.setTextColor(0);
 
-  const info = [['Mitarbeiter', d.person || ''], ['Monat', `${L.MONTH_NAMES[d.month - 1]} ${d.year}`], ['Stundenlohn', L.euro(d.wageCents)]];
+  const info = [['Mitarbeiter', d.person || ''], ['Monat', `${L.MONTH_NAMES[d.month - 1]} ${d.year}`], d.salary ? ['Gehalt', L.euro(d.salary.salaryCents)] : ['Stundenlohn', L.euro(d.wageCents)]];
   info.forEach(([k, v], i) => {
     doc.setFontSize(8.5).setTextColor(110).text(k, 128, 17 + i * 6.2);
     doc.setFontSize(10).setTextColor(0).text(v, W - mx, 17 + i * 6.2, { align: 'right' });
@@ -786,7 +792,8 @@ export function monthlyPDF(jsPDF, d) {
   const groups = d.credited ? [] : wageGroups(d, allocTotal);
   const sumRows = [['Arbeitstage', String(days.size)], ['Stunden gearbeitet', `${L.decimalHours(worked)} h`],
     ...(allocTotal ? [['+ Überstundenverrechnung', `${L.decimalHours(allocTotal)} h`]] : []),
-    ...(d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']]
+    ...(d.salary ? [['Gehalt', L.euro(d.salary.salaryCents)], ...(d.salary.extraCents ? [['+ Extras', L.euro(d.salary.extraCents)]] : [])]
+      : d.credited ? [['nicht ausgezahlt', 'Überstundenkonto']]
       : groups.length > 1 ? groups.map(g => [`${L.decimalHours(g.m)} h × ${L.euro(g.w)}`, L.euro(g.cents)]) : [['× Stundenlohn', L.euro(d.wageCents)]])];
   const tableEnd = Math.min(232, 268 - 12 - 8 - sumRows.length * 6 - 2);
   const top = 42, headH = 7;
@@ -862,8 +869,8 @@ export function monthlyPDF(jsPDF, d) {
   rows.forEach(([k, v]) => { doc.text(k, 125, y); doc.text(v, W - mx, y, { align: 'right' }); y += 6; });
   doc.setLineWidth(0.3).line(125, y - 3.6, W - mx, y - 3.6);
   doc.setFont('helvetica', 'bold').setFontSize(11.5);
-  doc.text('Betrag', 125, y + 1.5);
-  doc.text(L.euro(d.credited ? 0 : groups.length > 1 ? groups.reduce((s, g) => s + g.cents, 0) : L.payCents(total, d.wageCents)), W - mx, y + 1.5, { align: 'right' });
+  doc.text(d.salary ? 'Stundenlohn' : 'Betrag', 125, y + 1.5);
+  doc.text(d.salary ? G.fmtPerHour(d.salary.perHour) : L.euro(d.credited ? 0 : groups.length > 1 ? groups.reduce((s, g) => s + g.cents, 0) : L.payCents(total, d.wageCents)), W - mx, y + 1.5, { align: 'right' });
 
   signatures(doc, mx, W - mx, 268, d, Math.max(6, Math.min(11, 268 - (y + 4))));
   footer(doc, `${d.employer.name} · ${texts.title} ${L.MONTH_NAMES[d.month - 1]} ${d.year}`);
