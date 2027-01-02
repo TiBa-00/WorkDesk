@@ -14,16 +14,17 @@ export const KINDS = {
   later: { label: 'Nicht angemeldeter Job', hint: 'Geld kommt bar oder später: alle Stunden gehen aufs Konto, du trägst ein, was du bekommst – WorkDesk zieht es ab' },
   yearly: { label: 'Nur Jahresabrechnung', hint: 'für Jobs mit wenigen Einsätzen im Jahr: Stunden sammeln, Geldeingänge jederzeit buchen, einmal im Jahr abrechnen' },
   event: { label: 'Event-Modus', hint: 'ohne Stundenlohn, z. B. Feste: Zeiten und Geld pro Event' },
+  salary: { label: 'Gehalt', hint: 'festes Gehalt im Monat: du schreibst die Stunden auf, WorkDesk rechnet daraus deinen Stundenlohn aus' },
 };
 /**
  * Abrechnungsart setzen: dieselben Schalter wie früher einzeln (Event-Modus, Spätere Auszahlung, Monatliche Abrechnung, Grenze).
  * Die Vorlage ändert nur die Einführung (withTemplate); in den Einstellungen wählst du sie selbst.
  */
 export function applyKind(e, kind, withTemplate = false) {
-  Object.assign(e, { docOnly: kind === 'event', payLater: kind === 'later', monthlyReportRequired: kind !== 'yearly', monthlyLimitEnabled: kind === 'limit' });
-  if (withTemplate) e.template = kind === 'yearly' ? 'yearly' : e.template === 'yearly' ? 'monthly' : e.template;
+  Object.assign(e, { docOnly: kind === 'event', payLater: kind === 'later', monthlyReportRequired: kind !== 'yearly', monthlyLimitEnabled: kind === 'limit', salaried: kind === 'salary' });
+  if (withTemplate || kind === 'salary') e.template = kind === 'yearly' ? 'yearly' : kind === 'salary' || e.template === 'yearly' ? 'monthly' : e.template;
 }
-export const kindOf = e => (e.docOnly ? 'event' : e.payLater ? 'later' : !e.monthlyReportRequired ? 'yearly' : e.monthlyLimitEnabled ? 'limit' : 'monthly');
+export const kindOf = e => (e.salaried ? 'salary' : e.docOnly ? 'event' : e.payLater ? 'later' : !e.monthlyReportRequired ? 'yearly' : e.monthlyLimitEnabled ? 'limit' : 'monthly');
 const amount = (v, scale, d) => (v ? L.formatAmount(v, scale, d) : '');
 const val = id => document.getElementById(id)?.value.trim() ?? '';
 
@@ -55,7 +56,7 @@ const MODULES = {
     { title: 'Zahnrad des Arbeitgebers', ...on(c.emp, '', '.topbar .icon-btn'), body: `<p>Jeder Arbeitgeber hat sein eigenes <b>Zahnrad</b> oben rechts.</p>` },
     { title: 'Einstellungen des Arbeitgebers', ...on(c.emp, '/einstellungen', 'input[name=emp-kind]:checked'), body: `<p>Ganz oben die <b>Abrechnungsart</b>: Monatlich mit Grenze, Monatlich ohne Grenze, Nicht angemeldeter Job, Nur Jahresabrechnung oder Event-Modus. Darunter stehen nur die Einstellungen, die dazu passen.</p>
         <p>Unter jedem Schalter steht kurz, was er macht.</p>` },
-    { title: 'Lohn und Vorlage', skip: () => !!c.emp?.docOnly, ...on(c.emp, '/einstellungen', '[data-action=new-month], [data-field=template]'), body: `<p>Stundenlohn, Grenze und Kilometersatz über <b>+ Werte ab einem Monat festlegen</b>, dazu die <b>Vorlage</b> für den Stundenzettel.</p>
+    { title: 'Lohn und Vorlage', skip: () => !!c.emp?.docOnly || !!c.emp?.salaried, ...on(c.emp, '/einstellungen', '[data-action=new-month], [data-field=template]'), body: `<p>Stundenlohn, Grenze und Kilometersatz über <b>+ Werte ab einem Monat festlegen</b>, dazu die <b>Vorlage</b> für den Stundenzettel.</p>
         <p>Weiter unten: Zeiterfassung, Bemerkungen, Sonderleistungen, Überstundenkonto, <b>Kalender-Erinnerung hinzufügen …</b>, Name und Adresse, Logo.</p>` },
   ] },
   limit: { title: 'Monatlich mit Grenze', steps: c => [
@@ -103,11 +104,22 @@ const MODULES = {
       { title: 'Events', ...on(c.emp, '', '[data-action=event-new]'), body: `<p>Du legst Events an mit <b>+ Neues Event</b>, z. B. „Schützenfest Brilon“.</p>` },
       { title: 'Zeiten buchen', ...on(c.emp, '', '.event-pick, [data-action=stamp-in], [data-action=new-entry]'), body: `<p>Event wählen und <b>Kommen</b>/<b>Gehen</b> oder <b>+ Zeit eintragen</b>. Ohne laufendes Event legst du zuerst eins an.</p>` },
       { title: 'Geld bekommen', ...on(c.emp, '', '[data-action=event-pay]'), body: `<p><b>€ Geld bekommen …</b>: was du für ein Event bekommen hast. WorkDesk zeigt daraus deinen Stundenschnitt.</p>` },
-      { title: 'Nachweise und Abschluss', ...(ev ? on(c.emp, `/event/${ev.id}`, '.big-pdf, [data-action=event-close], [data-action=event-settle]') : on(c.emp, '', '.list-row[href*="/alle"]')), body: `<p>Im Event: <b>📄 Ganzes Event als PDF</b> oder einzelne Buchungen als Einsatznachweis, auf Wunsch mit Unterschrift. Am Tag selbst gibt es auf der Arbeitgeberseite <b>Heute als PDF senden …</b></p>
+      { title: 'Nachweise und Abschluss', ...(ev ? on(c.emp, `/event/${ev.id}`, '.big-pdf, [data-action=event-close], [data-action=event-settle]') : on(c.emp, '', '.list-row[href*="/alle"]')), body: `<p>Im Event: <b>📄 Ganzes Event als PDF</b> oder einzelne Buchungen als Einsatznachweis, auf Wunsch mit Unterschrift.</p>
           <p><b>Event abschließen</b> und <b>✓ Auszahlung abgeschlossen</b>, wenn alles bezahlt ist. Offene Events erinnern dich nach einigen Wochen.</p>` },
       { title: 'Jahresübersicht', ...on(c.emp, `/events/${new Date().getFullYear()}`, '[data-action=event-report]'), body: `<p>Alle Events des Jahres mit Stunden, Geld und €/h, als <b>PDF</b> oder <b>Excel</b>. Nicht bezahlte Events stehen im nächsten Jahr unter „Noch offen aus Vorjahren“.</p>` },
     ];
   } },
+  salary: { title: 'Gehalt', steps: c => [
+    { title: 'Abrechnungsart', ...on(c.emp, '/einstellungen', 'input[name=emp-kind][value=salary]'), body: `<p>Bei <b>Gehalt</b> bekommst du jeden Monat einen festen Betrag. Du schreibst nur deine Stunden auf, WorkDesk rechnet daraus aus, was du pro Stunde verdienst.</p>
+        <p>Es gibt kein Überstundenkonto und keine Grenze.</p>` },
+    { title: 'Gehalt eintragen', ...on(c.emp, '/einstellungen', '[data-action=new-month]'), body: `<p>Dein Gehalt trägst du über <b>+ Gehalt ab einem Monat festlegen</b> ein. Bekommst du später mehr, legst du einfach einen neuen Monat an.</p>` },
+    { title: 'Stunden aufschreiben', ...on(c.emp, '', '[data-action=stamp-in], [data-action=new-entry]'), body: `<p>Wie immer: <b>Kommen</b>/<b>Gehen</b> oder <b>Manuell eintragen</b>.</p>` },
+    { title: 'Extras', ...on(c.emp, '', '.stamp-box [data-action=salary-extra]'), body: `<p>Bekommst du etwas zusätzlich (Bonus, Trinkgeld, Weihnachtsgeld), tippst du auf <b>€ Extra erhalten …</b>. Es kommt zum Gehalt des Monats dazu.</p>` },
+    { title: 'Dein Stundenlohn', ...on(c.emp, '', '.salary-rate'), body: `<p>Oben auf der Seite siehst du jederzeit: gearbeitete Stunden, Gehalt, Extras und den <b>Stundenlohn</b> des Monats (alles Bekommene ÷ Stunden).</p>` },
+    { title: 'Abrechnung', ...on(c.emp, '', '[data-action=start-closing]'), body: `<p>Am Monatsende <b>Abrechnung erstellen</b>: Das PDF hat den Stundenzettel und eine Übersicht mit Gehalt, Extras, Stundenlohn und dem Verlauf im Jahr.</p>
+        <p>Danach kannst du es jederzeit mit <b>Abrechnung ansehen</b> öffnen.</p>` },
+    { title: 'Jahresübersicht', ...on(c.emp, '', 'a.table-btn[href*="/jahr/"]'), body: `<p>Die <b>Tabelle</b> des Jahres zeigt alle Monate mit Stunden, Geld und Stundenlohn, dazu den Durchschnitt. Als PDF oder Excel über die Knöpfe darunter.</p>` },
+  ] },
   travel: { title: 'Fahrtkosten', steps: c => [
     { title: 'Heimatadresse', route: '#/einstellungen', focus: '[data-setting=homeAddress]', body: `<p>Deine <b>Heimatadresse</b> ist der Startpunkt für Fahrten. Daraus rechnet WorkDesk die Strecke aus.</p>` },
     { title: 'Kilometer', ...on(c.emp, '/einstellungen', '[data-field=travelEnabled], [data-action=new-month]'), body: `<p><b>Fahrtkosten erfassen</b> schaltest du pro Arbeitgeber ein. Den Satz pro Kilometer legst du über <b>+ Werte ab einem Monat festlegen</b> fest.</p>` },
@@ -129,7 +141,7 @@ const MODULES = {
 };
 /** Für Einstellungen → Hilfe: einzeln aufrufbare Teile. */
 export const HELP_MODULES = [['ui', 'Die Oberfläche'], ['limit', 'Monatlich mit Grenze'], ['monthly', 'Monatlich ohne Grenze'], ['later', 'Nicht angemeldeter Job'],
-  ['yearly', 'Nur Jahresabrechnung'], ['event', 'Event-Modus'], ['travel', 'Fahrtkosten'], ['specials', 'Sonderleistungen und Auslagen'], ['backup', 'Sichern und neues Handy']];
+  ['yearly', 'Nur Jahresabrechnung'], ['event', 'Event-Modus'], ['salary', 'Gehalt'], ['travel', 'Fahrtkosten'], ['specials', 'Sonderleistungen und Auslagen'], ['backup', 'Sichern und neues Handy']];
 
 // ---------- Einrichten (nur in der kompletten Einführung) ----------
 
@@ -167,23 +179,25 @@ function setupSteps(c) {
       const e = c.emp, m = L.displayMonth(new Date()), s = L.settingsFor(e, m.year, m.month) || {};
       const tpl = Object.entries(L.TEMPLATE_INFO).map(([k, t]) => `<option value="${k}" ${e.template === k ? 'selected' : ''}>${t.name}</option>`).join('');
       return `<p>Gilt ab <b>${L.MONTH_NAMES[m.month - 1]} ${m.year}</b>. Ändert sich später etwas (z. B. ein neuer Stundenlohn), legst du neue Werte ab einem Monat an; alte Monate bleiben richtig.</p>
-        <label class="field"><span>Stundenlohn €</span><input id="tut-wage" inputmode="decimal" placeholder="z. B. 13,90" value="${amount(s.hourlyWageCents, 100, 2)}"></label>
+        ${e.salaried ? `<label class="field"><span>Gehalt € im Monat</span><input id="tut-wage" inputmode="decimal" placeholder="z. B. 450,00" value="${amount(s.salaryCents, 100, 2)}"></label>
+          <p class="muted">Dein festes Gehalt. Daraus und aus deinen Stunden rechnet WorkDesk jeden Monat den Stundenlohn aus.</p>`
+    : `<label class="field"><span>Stundenlohn €</span><input id="tut-wage" inputmode="decimal" placeholder="z. B. 13,90" value="${amount(s.hourlyWageCents, 100, 2)}"></label>`}
         ${e.monthlyLimitEnabled ? `<label class="field"><span>Grenze € im Monat</span><input id="tut-limit" inputmode="decimal" placeholder="z. B. 603" value="${amount(s.limitKind === 'earnings' ? s.limitValue : 0, 100, 2)}"></label>
           <p class="muted">Höchstens so viel wird im Monat ausgezahlt, der Rest geht aufs Überstundenkonto.</p>` : ''}
         <label class="tut-check"><input type="checkbox" id="tut-travel" ${e.travelEnabled ? 'checked' : ''}><span><b>Fahrtkosten</b> (Kilometergeld)</span></label>
         <label class="field"><span>€ pro km</span><input id="tut-rate" inputmode="decimal" placeholder="z. B. 0,30" value="${amount(s.kilometerRateMillis, 1000, 3)}"></label>
-        <label class="field"><span>Vorlage</span><select id="tut-tpl">${tpl}</select></label>
-        <p class="muted">Die Vorlage bestimmt, wie der Stundenzettel aussieht. Eine Vorschau gibt es in den Einstellungen des Arbeitgebers.</p>`;
+        ${e.salaried ? '' : `<label class="field"><span>Vorlage</span><select id="tut-tpl">${tpl}</select></label>
+        <p class="muted">Die Vorlage bestimmt, wie der Stundenzettel aussieht. Eine Vorschau gibt es in den Einstellungen des Arbeitgebers.</p>`}`;
     }, leave: dir => {
       const e = c.emp, wage = L.parseAmount(val('tut-wage'), 100);
-      if (!(wage > 0)) return dir > 0 ? 'Bitte einen Stundenlohn größer 0 eingeben.' : '';
+      if (!(wage > 0)) return dir > 0 ? (e.salaried ? 'Bitte dein Gehalt im Monat eingeben.' : 'Bitte einen Stundenlohn größer 0 eingeben.') : '';
       const limit = document.getElementById('tut-limit') ? L.parseAmount(val('tut-limit') || '0', 100) : 0;
       const rate = L.parseAmount(val('tut-rate') || '0', 1000);
       if (limit === null || rate === null) return 'Bitte die Zahlen prüfen.';
       const m = L.displayMonth(new Date());
       let t = e.monthSettings.find(x => x.year === m.year && x.month === m.month);
       if (!t) { t = { ...L.DEFAULT_MONTH, year: m.year, month: m.month }; e.monthSettings.push(t); }
-      Object.assign(t, { hourlyWageCents: wage, limitKind: 'earnings', limitValue: e.monthlyLimitEnabled ? limit : 0, kilometerRateMillis: rate, updatedAt: new Date().toISOString() });
+      Object.assign(t, { ...(e.salaried ? { salaryCents: wage, hourlyWageCents: 0 } : { hourlyWageCents: wage }), limitKind: 'earnings', limitValue: e.monthlyLimitEnabled ? limit : 0, kilometerRateMillis: rate, updatedAt: new Date().toISOString() });
       e.travelEnabled = !!document.getElementById('tut-travel')?.checked;
       e.template = document.getElementById('tut-tpl')?.value || e.template;
       c.commit(`Werte für „${e.name}“ gespeichert`); c.render();
@@ -191,9 +205,9 @@ function setupSteps(c) {
     } },
     { title: 'Eingerichtet', skip: () => !c.emp, body: () => {
       const e = c.emp, m = L.displayMonth(new Date()), s = L.settingsFor(e, m.year, m.month);
-      const rows = [['Art', KINDS[kindOf(e)].label], ...(e.docOnly ? [] : [['Stundenlohn', s ? L.euro(s.hourlyWageCents) : '–']]),
+      const rows = [['Art', KINDS[kindOf(e)].label], ...(e.docOnly ? [] : e.salaried ? [['Gehalt im Monat', s ? L.euro(s.salaryCents || 0) : '–']] : [['Stundenlohn', s ? L.euro(s.hourlyWageCents) : '–']]),
         ...(e.monthlyLimitEnabled && s ? [['Grenze', L.euro(s.limitValue)]] : []), ...(e.travelEnabled && s ? [['Kilometergeld', `${L.formatAmount(s.kilometerRateMillis, 1000, 3)} € / km`]] : []),
-        ...(e.docOnly ? [] : [['Vorlage', L.TEMPLATE_INFO[e.template]?.name || e.template]])];
+        ...(e.docOnly || e.salaried ? [] : [['Vorlage', L.TEMPLATE_INFO[e.template]?.name || e.template]])];
       return `<p><b>${esc(e.name)}</b> ist eingerichtet:</p>
         <div class="tut-sum">${rows.map(([k, v]) => `<div><span>${k}</span><b>${esc(v)}</b></div>`).join('')}</div>
         <p>Alles änderst du jederzeit über das <b>Zahnrad</b> auf der Seite des Arbeitgebers, auch die Abrechnungsart. Jetzt zeige ich dir die Oberfläche.</p>`;
@@ -227,7 +241,7 @@ export function showTutorial(ctx, module = '') {
       return steps.map(s => ({ ...s, part: MODULES[module].title }));
     }
     const e = firstEmp(), k = e ? kindOf(e) : 'limit';
-    const mods = ['ui', k, ...(e?.travelEnabled && k !== 'event' ? ['travel'] : []), ...(k !== 'event' ? ['specials'] : []), 'backup'];
+    const mods = ['ui', k, ...(e?.travelEnabled && k !== 'event' ? ['travel'] : []), ...(k !== 'event' && k !== 'salary' ? ['specials'] : []), 'backup'];
     return [...setupSteps(c).map(s => ({ ...s, part: '1 · Einrichten' })),
       ...mods.flatMap((m, n) => MODULES[m].steps({ emp: e, state: ctx.state }).map(s => ({ ...s, part: n === 0 ? '2 · Oberfläche' : `3 · ${MODULES[m].title}` }))),
       { title: 'Fertig', part: 'Fertig', last: true, route: '#/', body: `<p>Das war's. Alle Teile dieser Einführung findest du einzeln unter <b>Einstellungen → Hilfe</b>, auch die anderen Modi.</p>${e ? '' : '<p>Jetzt deinen ersten Arbeitgeber anlegen?</p>'}` }];
