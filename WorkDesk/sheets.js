@@ -128,7 +128,8 @@ export function monthSheet(ctx, employer, existing) {
       <label class="field"><span>Monat</span><select name="month" ${dis}>${monthOpts}</select></label>
       <label class="field"><span>Jahr</span><select name="year" ${dis}>${yearOpts}</select></label></div>
     <h2 class="card-title">Werte</h2><div class="card">
-      <label class="field"><span>Stundenlohn €</span><input name="wage" inputmode="decimal" placeholder="z. B. 13,90" value="${src ? L.formatAmount(src.hourlyWageCents, 100, 2) : ''}"></label>`;
+      ${employer.salaried ? `<label class="field"><span>Gehalt € im Monat</span><input name="salary" inputmode="decimal" placeholder="z. B. 450,00" value="${src?.salaryCents ? L.formatAmount(src.salaryCents, 100, 2) : ''}"></label>`
+    : `<label class="field"><span>Stundenlohn €</span><input name="wage" inputmode="decimal" placeholder="z. B. 13,90" value="${src ? L.formatAmount(src.hourlyWageCents, 100, 2) : ''}"></label>`}`;
   if (employer.monthlyLimitEnabled) {
     body += `<label class="field"><span>Grenze nach</span><select name="limitKind"><option value="earnings" ${kind === 'earnings' ? 'selected' : ''}>Verdienst (€)</option><option value="hours" ${kind === 'hours' ? 'selected' : ''}>Stunden</option></select></label>
       <label class="field"><span>Grenze</span><input name="limit" inputmode="decimal" placeholder="€ oder Stunden" value="${src ? L.formatAmount(src.limitValue, kind === 'earnings' ? 100 : 60, 2) : ''}"></label>`;
@@ -145,10 +146,11 @@ export function monthSheet(ctx, employer, existing) {
     onSubmit: f => {
       const el = f.elements;
       const limitKind = el.limitKind ? el.limitKind.value : kind;
-      const wage = L.parseAmount(el.wage.value, 100);
+      const wage = el.wage ? L.parseAmount(el.wage.value, 100) : 0, salary = el.salary ? L.parseAmount(el.salary.value, 100) : (src?.salaryCents || 0);
+      if (employer.salaried && !(salary > 0)) return 'Bitte dein Gehalt im Monat eingeben (z. B. 450,00).';
       const limit = el.limit ? L.parseAmount(el.limit.value, limitKind === 'earnings' ? 100 : 60) : (src?.limitValue ?? 0);
       const rate = el.rate ? L.parseAmount(el.rate.value, 1000) : (src?.kilometerRateMillis ?? 0);
-      if (!(wage > 0) || limit === null || rate === null) return 'Bitte einen Stundenlohn größer 0 eingeben und die Zahlen prüfen.';
+      if ((!employer.salaried && !(wage > 0)) || limit === null || rate === null) return 'Bitte einen Stundenlohn größer 0 eingeben und die Zahlen prüfen.';
       const year = existing ? existing.year : Number(el.year.value);
       const month = existing ? existing.month : Number(el.month.value);
       let target = existing || employer.monthSettings.find(m => m.year === year && m.month === month);
@@ -156,7 +158,7 @@ export function monthSheet(ctx, employer, existing) {
         target = { ...L.DEFAULT_MONTH, year, month };
         employer.monthSettings.push(target);
       }
-      Object.assign(target, { hourlyWageCents: wage, limitKind, limitValue: limit, kilometerRateMillis: rate, updatedAt: new Date().toISOString() });
+      Object.assign(target, { hourlyWageCents: wage, ...(employer.salaried ? { salaryCents: salary } : {}), limitKind, limitValue: limit, kilometerRateMillis: rate, updatedAt: new Date().toISOString() });
       ctx.commit(`Werte ab ${monthTitle({ year, month })}`);
       ctx.render();
     },

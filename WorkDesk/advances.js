@@ -42,6 +42,7 @@ const paymentRow = t => `<div class="row"><button class="del" data-action="payme
 
 /** Arbeitgeberseite: nur ein Knopf zur Liste, mit kurzer Zusammenfassung. */
 export function specialsLink(S, e) {
+  if (e.salaried) return ''; // Gehalt: keine Sonderleistungen (kein Überstundenkonto)
   const st = S.state, list = st.specials.filter(x => x.employerId === e.id);
   const items = specialStates(st, e);
   const open = e.template === 'yearly' ? [] : list.filter(x => x.offset && items.get(x.id)?.remaining);
