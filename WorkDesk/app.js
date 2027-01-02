@@ -33,12 +33,13 @@ import { yearNotesSheet, monthSheet, overtimeSheet, specialSheet, customPaidShee
 import { setCloseNotes, fitNotes, checkAllocations, longCheck, longRunNote, offerBackup, otHint, previewTemplate, splitOf, pdfBuilder, markCache, loadMarks, saveMark, otRow, previewOvertime, ownWageField, ownWageOf, reminderIcs, homeHints, yearClosingInfo, reportTitle, bankedInfo, yearCard, moneyButtons, markField, manualPick, takePickedPaid, pickActions, allocSheet, wipe, closingLinks, logoHtml, handleLogoFile, runStartHtml, wireRunStart, specialsLink, specialsView } from './extras.js';
 import { routeFields, wireRoute, routePoints, routeLine } from './route.js';
 import { initNav, go } from './nav.js';
+import { salaryStats, salaryActions } from './gehaltui.js';
 import { showTutorial, linkFile, applyKind, KINDS } from './tutorial.js';
 import { docEmployer, eventPage, eventField, eventOf, eventActions, addSampleEvents, homeEvents } from './events.js';
 import { viewSettings, viewEmployerSettings, closingBase, viewClosing, viewYearReport, viewMonthTable, viewYearTable, paymentsSection } from './views.js';
 
 const TABLE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>';
-export const APP_VERSION = '1.59';
+export const APP_VERSION = '1.60';
 
 let state;
 let loadFailed = false;
@@ -211,6 +212,7 @@ function viewEmployer(e) {
   const days = new Set(list.map(x => x.date)).size;
   const limit = L.monthLimitMinutes(e, now.year, now.month);
   let stats = hoursMeter(minutes, limit, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0, `${days} ${days === 1 ? 'Arbeitstag' : 'Arbeitstage'}`, list.reduce((s, x) => s + L.entryCents(e, x), 0));
+  if (e.salaried) stats = salaryStats(S(), e, now); // Gehalt: Stunden, Gehalt, Extras, Stundenlohn
   const bal = L.overtimeBalance(e, state.overtime);
   // wie bei allen Arbeitgebern: nur abgerechnete Stunden; bei „Geld später erhalten“ auch bei 0 zeigen (Zahlungen ziehen sofort ab)
   if (e.payLater || bal !== 0) stats += otRow(bal, L.settingsFor(e, now.year, now.month)?.hourlyWageCents || 0) + otHint(e);
@@ -291,6 +293,7 @@ function readClosing(e, m) {
   const b = closingBase(S(), e, m);
   const extra = { note: document.getElementById('close-note')?.value.trim() || '', sign: !!document.getElementById('close-sign')?.checked };
   // Spätere Auszahlung: nichts ausgezahlt, alles aufs Konto, keine gelbe Markierung, keine Ausgleichstage.
+  if (e.salaried) return { ...b, ...extra, paid: b.worked, diff: 0, after: b.before, need: 0, held: 0, capped: '', allocations: [], credited: false }; // Gehalt: kein Konto
   if (e.payLater) return { ...b, ...extra, paid: 0, diff: b.worked, after: b.before + b.worked, need: 0, held: 0, capped: '', allocations: [], credited: false };
   const raw = paidFromInputs(b);
   let paid = raw === null ? null : L.floorUnit(raw, b.unit);
@@ -334,6 +337,7 @@ function updateClosing(fromAllocInput = false) {
   const [y, mo] = host.dataset.month.split('-').map(Number);
   const m = { year: y, month: mo };
   const c = readClosing(e, m);
+  if (e.salaried) return;
   const set = (id, text, cls = '') => { const el = document.getElementById(id); el.textContent = text; el.className = cls; };
   const section = document.getElementById('alloc-section');
   if (typeof c === 'string') { ['close-amount', 'close-diff', 'close-after'].forEach(id => document.getElementById(id) && set(id, '–')); return; }
@@ -811,6 +815,7 @@ const actions = {
   ...pickActions(CTX, closingBase),
   ...moreActions(CTX, allocSheet),
   ...eventActions(CTX),
+  ...salaryActions(CTX),
   'undo': () => undo(),
   'set-paid': b => {
     const { e, m } = closingPage();
